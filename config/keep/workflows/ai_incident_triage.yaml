@@ -1,0 +1,192 @@
+# =============================================================================
+#  Keep workflow — AI trijaža Zabbix incidenta (Hydra AIOps)
+# =============================================================================
+#  Tok:
+#    1. Okida se na DEDUPLIKOVAN Zabbix alarm (Keep sam odbacuje duplikate)
+#       koji je u stanju "firing" i ima ozbiljnost High ili Disaster.
+#    2. Šalje kontekst alarma HolmesGPT-u (POST /api/chat).
+#       HolmesGPT samo ČITA Zabbix, NetBox, ClickHouse i Kubernetes.
+#    3. Šalje email L2/L3 inženjerima: alarm + AI analiza.
+#    4. Upisuje izveštaj u ClickHouse (hydra.ai_reports) preko Vector-a,
+#       za prikaz i statistiku u Superset-u.
+#    5. Ako bilo šta ne uspe (npr. AI server nedostupan), on-failure šalje
+#       email sa samim alarmom, da incident ne bi ostao neprimećen.
+#
+#  Ovaj fajl je ŠABLON. install.sh zamenjuje __HYDRA_*__ vrednosti i
+#  upisuje gotov workflow u runtime/keep/workflows/.
+#
+#  Zabbix ozbiljnosti → Keep: Disaster=critical, High=high,
+#  Average/Warning=warning, Information=info, Not classified=low.
+# =============================================================================
+workflow:
+  id: hydra-ai-incident-triage
+  name: "Hydra: AI trijaža Zabbix incidenta"
+  description: >-
+    Za svaki novi Zabbix alarm ozbiljnosti High/Disaster pokreće HolmesGPT
+    read-only istragu, šalje AI izveštaj L2/L3 timu i arhivira ga u ClickHouse.
+  disabled: false
+
+  triggers:
+    - type: alert
+      # CEL filter: samo Zabbix, samo aktivni, samo High i Disaster
+      cel: 'source.contains("zabbix") && status == "firing" && (severity == "critical" || severity == "high")'
+
+  consts:
+    mail_from: "__HYDRA_MAIL_FROM__"
+    keep_url: "https://keep.__HYDRA_DOMAIN__"
+    zabbix_url: "__HYDRA_ZABBIX_WEB_URL__"
+    ai_model: "__HYDRA_AI_MODEL__"
+
+  # ---------------------------------------------------------------------------
+  # Ako istraga ili slanje ne uspe — inženjeri ipak dobijaju alarm
+  # ---------------------------------------------------------------------------
+  on-failure:
+    provider:
+      type: smtp
+      config: "{{ providers.hydra-smtp }}"
+      with:
+        from_email: "{{ consts.mail_from }}"
+        from_name: "Hydra AIOps"
+        to_email: __HYDRA_MAIL_TO_YAML__
+        subject: "[Hydra] {{ alert.severity }} | {{ alert.hostname }} | {{{ alert.name }}} (AI analiza NIJE uspela)"
+        body: |
+          AI analiza za ovaj alarm nije uspela (AI server ili neki izvor podataka nije dostupan).
+          Alarm je ipak primljen i obrađen u Keep-u — molimo ručnu trijažu.
+
+          Alarm:        {{{ alert.name }}}
+          Host:         {{ alert.hostname }} ({{ alert.ip_address }})
+          Ozbiljnost:   {{ alert.severity }}
+          Vreme:        {{ alert.lastReceived }}
+          Zabbix event: {{ alert.id }}
+          Opis:         {{{ alert.description }}}
+
+          Keep:   {{ consts.keep_url }}
+          Zabbix: {{ consts.zabbix_url }}
+
+          -- Hydra AIOps (automatska poruka)
+
+  # ---------------------------------------------------------------------------
+  # KORAK: HolmesGPT istraga (read-only)
+  # ---------------------------------------------------------------------------
+  steps:
+    - name: holmes-rca
+      provider:
+        type: http
+        with:
+          url: "http://holmes:5050/api/chat"
+          method: POST
+          # Agentska istraga sa lokalnim modelom može trajati nekoliko minuta
+          timeout: 900
+          headers:
+            Content-Type: "application/json"
+          body:
+            ask: |
+              Ti si L2/L3 SRE asistent u zatvorenom (air-gapped) data centru.
+              Imaš ISKLJUČIVO read-only pristup. Ne predlaži i ne izvršavaj automatske
+              izmene na infrastrukturi; inženjer odlučuje i radi ručno.
+
+              Istraži sledeći Zabbix alarm i pronađi najverovatniji uzrok (root cause):
+
+              - Naziv alarma:      {{{ alert.name }}}
+              - Host (Zabbix):     {{ alert.hostname }}
+              - IP adresa:         {{ alert.ip_address }}
+              - Ozbiljnost:        {{ alert.severity }}
+              - Vreme (UTC):       {{ alert.lastReceived }}
+              - Zabbix event ID:   {{ alert.id }}
+              - Zabbix trigger ID: {{ alert.triggerId }}
+              - Okruženje:         {{ alert.environment }}
+              - Opis triggera:     {{{ alert.description }}}
+              - Poruka:            {{{ alert.message }}}
+
+              Uputstvo za istragu:
+              1. Zabbix (zabbix_request): detalji eventa i triggera, drugi aktivni problemi
+                 na istom hostu i susednim uređajima u poslednjih 60 minuta, relevantne metrike.
+              2. NetBox (netbox_request): šta je ovaj uređaj, gde je (rek/lokacija), interfejsi,
+                 povezani kablovi i uređaji na drugom kraju, VLAN-ovi i IP adrese.
+              3. ClickHouse (tabela hydra.logs): syslog poruke za ovaj host i povezane uređaje
+                 u prozoru od 30 minuta pre do 10 minuta posle vremena alarma.
+                 UVEK filtriraj po vremenu i hostu i koristi LIMIT.
+              4. Ako je host Kubernetes čvor ili servis, proveri i Kubernetes.
+              5. Ako je alarm mrežni (interfejs, link, BGP/OSPF, STP, VLAN, port-channel),
+                 prati skill "l2-network-triage".
+
+              Odgovor napiši na srpskom (latinica), u ovom formatu:
+
+              ## Sažetak
+              (2-3 rečenice: šta se desilo i koliki je uticaj)
+
+              ## Najverovatniji uzrok
+              (uzrok + nivo sigurnosti: visok / srednji / nizak)
+
+              ## Dokazi
+              (konkretni nalazi iz Zabbix-a, NetBox-a, logova — sa vremenima)
+
+              ## Pogođeni sistemi
+              (uređaji, portovi, servisi, korisnici)
+
+              ## Preporučeni sledeći koraci za inženjera
+              (numerisano; prvo provere, zatim moguće ručne radnje)
+
+              ## Šta nije moglo da se proveri
+              (izvori koji nisu bili dostupni ili podaci koji nedostaju)
+
+  # ---------------------------------------------------------------------------
+  # AKCIJE: email + arhiva u ClickHouse
+  # ---------------------------------------------------------------------------
+  actions:
+    - name: email-l2-l3
+      provider:
+        type: smtp
+        config: "{{ providers.hydra-smtp }}"
+        with:
+          from_email: "{{ consts.mail_from }}"
+          from_name: "Hydra AIOps"
+          to_email: __HYDRA_MAIL_TO_YAML__
+          subject: "[Hydra AI] {{ alert.severity }} | {{ alert.hostname }} | {{{ alert.name }}}"
+          body: |
+            ============================================================
+             HYDRA AIOps — AI analiza incidenta
+            ============================================================
+            Alarm:        {{{ alert.name }}}
+            Host:         {{ alert.hostname }} ({{ alert.ip_address }})
+            Ozbiljnost:   {{ alert.severity }}
+            Vreme:        {{ alert.lastReceived }}
+            Zabbix event: {{ alert.id }}
+
+            {{{ steps.holmes-rca.results.body.analysis }}}
+
+            ------------------------------------------------------------
+            Keep:   {{ consts.keep_url }}
+            Zabbix: {{ consts.zabbix_url }}
+            Model:  {{ consts.ai_model }}
+
+            Napomena: analizu je napravio AI sa read-only pristupom.
+            Proverite nalaze pre bilo kakve izmene na infrastrukturi.
+            -- Hydra AIOps (automatska poruka)
+
+    - name: archive-ai-report
+      provider:
+        type: http
+        with:
+          # Vector (interni port, nije izložen van Hydra servera) prosleđuje
+          # izveštaj u ClickHouse tabelu hydra.ai_reports, uz disk bafer.
+          url: "http://vector:8688/"
+          method: POST
+          timeout: 30
+          headers:
+            Content-Type: "application/json"
+          body:
+            alert_fingerprint: "{{ alert.fingerprint }}"
+            alert_name: "{{{ alert.name }}}"
+            alert_source: "zabbix"
+            zabbix_event_id: "{{ alert.id }}"
+            zabbix_trigger_id: "{{ alert.triggerId }}"
+            host: "{{ alert.hostname }}"
+            host_ip: "{{ alert.ip_address }}"
+            severity: "{{ alert.severity }}"
+            environment: "{{ alert.environment }}"
+            alert_started_at: "{{ alert.lastReceived }}"
+            alert_description: "{{{ alert.description }}}"
+            ai_analysis: "{{{ steps.holmes-rca.results.body.analysis }}}"
+            ai_model: "{{ consts.ai_model }}"
+            notified_to: "__HYDRA_MAIL_TO_CSV__"

@@ -1,0 +1,33 @@
+# ---------------------------------------------------------------------------
+# Hydra AIOps — fajlovi koji NIKADA ne idu u git
+# ---------------------------------------------------------------------------
+
+# Konfiguracija okruženja (IP adrese, korisnička imena, domeni)
+.env
+
+# Sve tajne: lozinke, tokeni, ključevi, kubeconfig
+secrets/*
+!secrets/.gitkeep
+
+# TLS sertifikati i privatni ključevi
+certs/*
+!certs/.gitkeep
+
+# Generisani fajlovi (renderovani iz šablona, sadrže lozinke ili lokalne podatke)
+runtime/
+out/
+
+# Offline paket Docker slika (više GB)
+offline-bundle/*.tar.gz
+offline-bundle/*.sha256
+offline-bundle/*.txt
+
+# Lokalni rezervni fajlovi
+*.bak
+*.swp
+*~
+.DS_Store
+
+# Python keš
+__pycache__/
+*.pyc

@@ -1,0 +1,40 @@
+# =============================================================================
+#  HolmesGPT 0.49 — glavna konfiguracija (Hydra AIOps)
+# =============================================================================
+#  Model, API adresa i limiti konteksta dolaze iz promenljivih okruženja
+#  (MODEL, OPENAI_API_BASE, OVERRIDE_MAX_CONTENT_SIZE, OVERRIDE_MAX_OUTPUT_TOKEN)
+#  — vidi docker-compose.yml.
+# =============================================================================
+
+# Maksimalan broj koraka (poziva alata) po jednoj istrazi.
+# Qwen3.6-35B-A3B je brz (3B aktivnih parametara), ali duge petlje povećavaju
+# rizik od neispravnih poziva alata — 30 je dobar balans.
+max_steps: 30
+
+# Hydra alati: Zabbix, NetBox (HTTP, samo dozvoljene metode) i ClickHouse (read-only SQL)
+custom_toolsets:
+  - /etc/holmes/custom_toolsets.yaml
+
+# Hydra "skills" (nekadašnji runbook-ovi) — <ime>/SKILL.md
+custom_skill_paths:
+  - /etc/holmes/skills
+
+# Ugrađeni alati — eksplicitno isključujemo sve što piše ili izlazi na internet
+toolsets:
+  # Izvršavanje shell komandi — ISKLJUČENO (zero-trust, read-only)
+  bash:
+    enabled: false
+  # Preuzimanje web stranica — ISKLJUČENO (air-gapped)
+  internet:
+    enabled: false
+  # Komercijalna Robusta platforma — ne koristi se
+  robusta:
+    enabled: false
+  # Prometheus ne postoji u ovoj arhitekturi (metrike su u Zabbix-u)
+  prometheus/metrics:
+    enabled: false
+  # Kubernetes — samo čitanje; radi tek kada postoji read-only kubeconfig
+  kubernetes/core:
+    enabled: true
+  kubernetes/logs:
+    enabled: true

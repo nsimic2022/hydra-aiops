@@ -1,0 +1,44 @@
+# =============================================================================
+#  Keep workflow — arhiva životnog ciklusa Zabbix alarma (za MTTR)
+# =============================================================================
+#  Svaka promena stanja Zabbix alarma (firing / acknowledged / resolved) se
+#  upisuje u ClickHouse tabelu hydra.alert_events preko Vector-a.
+#  Na osnovu toga ClickHouse pogled hydra.v_incident_mttr računa vreme do
+#  rešavanja (MTTR), koje Superset prikazuje na dashboard-u.
+#
+#  Ovaj workflow NE poziva AI — radi za SVE ozbiljnosti i ne opterećuje
+#  AI server.
+# =============================================================================
+workflow:
+  id: hydra-alert-events-archive
+  name: "Hydra: arhiva Zabbix alarma (MTTR)"
+  description: >-
+    Upisuje svaku promenu stanja Zabbix alarma u ClickHouse (hydra.alert_events)
+    radi izračunavanja MTTR-a i trendova u Superset-u.
+  disabled: false
+
+  triggers:
+    - type: alert
+      cel: 'source.contains("zabbix")'
+
+  actions:
+    - name: archive-alert-event
+      provider:
+        type: http
+        with:
+          url: "http://vector:8689/"
+          method: POST
+          timeout: 30
+          headers:
+            Content-Type: "application/json"
+          body:
+            alert_fingerprint: "{{ alert.fingerprint }}"
+            zabbix_event_id: "{{ alert.id }}"
+            zabbix_trigger_id: "{{ alert.triggerId }}"
+            alert_name: "{{{ alert.name }}}"
+            host: "{{ alert.hostname }}"
+            host_ip: "{{ alert.ip_address }}"
+            severity: "{{ alert.severity }}"
+            status: "{{ alert.status }}"
+            environment: "{{ alert.environment }}"
+            event_time: "{{ alert.lastReceived }}"

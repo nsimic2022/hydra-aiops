@@ -1,0 +1,583 @@
+# =============================================================================
+#  HYDRA AIOps — Hydra server (Docker Compose)
+# =============================================================================
+#  Pokretanje:   ./install.sh  (Opcija 2)   ili   docker compose up -d
+#  Zahteva:      Docker Engine 24+ i Docker Compose v2.24+
+#
+#  Mreže:
+#    hydra_edge      — Traefik i aplikacije; odlazni saobraćaj ka AI serveru,
+#                      Storage serveru, Zabbix-u, AD-u, SMTP-u i K8s API-ju.
+#    hydra_internal  — internal: true (BEZ izlaza van hosta). Samo PostgreSQL,
+#                      Redis i aplikacije koje ih koriste.
+#
+#  Tajne:  sve lozinke i ključevi su fajlovi u ./secrets/ (chmod 600) i ulaze
+#          u kontejnere isključivo kao Docker Secrets (/run/secrets/<ime>).
+#          Za slike koje ne čitaju *_FILE promenljive koristi se mali wrapper
+#          skript koji tajnu učita iz /run/secrets tek u trenutku pokretanja.
+# =============================================================================
+
+name: ${COMPOSE_PROJECT_NAME:-hydra-aiops}
+
+# -----------------------------------------------------------------------------
+# Zajednička podešavanja (YAML anchors)
+# -----------------------------------------------------------------------------
+x-logging: &default-logging
+  driver: json-file
+  options:
+    max-size: "20m"
+    max-file: "5"
+
+x-hardening: &hardening
+  restart: unless-stopped
+  logging: *default-logging
+  security_opt:
+    - no-new-privileges:true
+
+x-pg-dependency: &pg-dependency
+  postgres:
+    condition: service_healthy
+    # Ako je PostgreSQL na spoljnom DB serveru (profil "localdb" isključen),
+    # ova zavisnost se preskače.
+    required: false
+
+# NetBox i netbox-worker dele istu konfiguraciju
+x-netbox: &netbox-base
+  <<: *hardening
+  image: ${NETBOX_IMAGE}
+  user: "netbox:root"
+  environment: &netbox-env
+    TZ: ${TZ:-UTC}
+    # --- Baza i Redis ---
+    DB_HOST: ${PG_HOST:-postgres}
+    DB_PORT: ${PG_PORT:-5432}
+    DB_NAME: netbox
+    DB_USER: netbox
+    REDIS_HOST: redis
+    REDIS_DATABASE: "0"
+    REDIS_CACHE_HOST: redis
+    REDIS_CACHE_DATABASE: "1"
+    # --- Web ---
+    ALLOWED_HOSTS: "netbox.${HYDRA_DOMAIN} netbox localhost"
+    CSRF_TRUSTED_ORIGINS: "https://netbox.${HYDRA_DOMAIN}"
+    LOGIN_REQUIRED: "True"
+    SKIP_SUPERUSER: "true"
+    # --- SSO: korisnik stiže iz Authelia zaglavlja preko Traefika ---
+    REMOTE_AUTH_ENABLED: "True"
+    REMOTE_AUTH_BACKEND: "netbox.authentication.RemoteUserBackend"
+    REMOTE_AUTH_HEADER: "HTTP_REMOTE_USER"
+    REMOTE_AUTH_USER_EMAIL: "HTTP_REMOTE_EMAIL"
+    REMOTE_AUTH_AUTO_CREATE_USER: "True"
+    REMOTE_AUTH_GROUP_SYNC_ENABLED: "True"
+    REMOTE_AUTH_GROUP_HEADER: "HTTP_REMOTE_GROUPS"
+    REMOTE_AUTH_GROUP_SEPARATOR: ","
+    REMOTE_AUTH_AUTO_CREATE_GROUPS: "True"
+    REMOTE_AUTH_SUPERUSER_GROUPS: ${LDAP_ADMINS_GROUP}
+    REMOTE_AUTH_STAFF_GROUPS: ${LDAP_ADMINS_GROUP}
+  secrets: &netbox-secrets
+    # netbox-docker čita tačno ova imena iz /run/secrets/
+    - source: pg_netbox_password
+      target: db_password
+    - source: redis_password
+      target: redis_password
+    - source: redis_password
+      target: redis_cache_password
+    - source: netbox_secret_key
+      target: secret_key
+    - source: netbox_api_token_pepper
+      target: api_token_pepper_1
+  volumes:
+    - ./config/netbox/extra.py:/etc/netbox/config/extra.py:ro
+    - netbox_media:/opt/netbox/netbox/media:rw
+    - netbox_reports:/opt/netbox/netbox/reports:rw
+    - netbox_scripts:/opt/netbox/netbox/scripts:rw
+  networks:
+    - hydra_edge
+    - hydra_internal
+
+# Superset i superset-init dele istu sliku i konfiguraciju
+x-superset: &superset-base
+  <<: *hardening
+  image: ${SUPERSET_IMAGE}
+  build:
+    context: ./config/superset
+    args:
+      SUPERSET_BASE_IMAGE: ${SUPERSET_BASE_IMAGE}
+  environment: &superset-env
+    TZ: ${TZ:-UTC}
+    SUPERSET_CONFIG_PATH: /app/pythonpath/superset_config.py
+    HYDRA_DOMAIN: ${HYDRA_DOMAIN}
+    HYDRA_ADMIN_USER: ${HYDRA_ADMIN_USER}
+    PG_HOST: ${PG_HOST:-postgres}
+    PG_PORT: ${PG_PORT:-5432}
+    CLICKHOUSE_HOST: ${CLICKHOUSE_HOST}
+    CLICKHOUSE_HTTP_PORT: ${CLICKHOUSE_HTTP_PORT:-8123}
+  secrets:
+    - superset_secret_key
+    - pg_superset_password
+    - redis_password
+    - ch_ro_password
+  volumes:
+    - ./config/superset/superset_config.py:/app/pythonpath/superset_config.py:ro
+    - ./config/superset/superset-init.sh:/hydra/superset-init.sh:ro
+  networks:
+    - hydra_edge
+    - hydra_internal
+
+services:
+
+  # ===========================================================================
+  #  ULAZ: Traefik (jedini servis izložen na portovima 80/443)
+  # ===========================================================================
+  traefik:
+    <<: *hardening
+    image: ${TRAEFIK_IMAGE}
+    read_only: true
+    # Namerno BEZ montiranja /var/run/docker.sock — rute su definisane u
+    # config/traefik/dynamic.yml (file provider), što je bezbednije.
+    environment:
+      TZ: ${TZ:-UTC}
+      HYDRA_DOMAIN: ${HYDRA_DOMAIN}
+      ZABBIX_SOURCE_CIDRS: ${ZABBIX_SOURCE_CIDRS}
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./config/traefik/traefik.yml:/etc/traefik/traefik.yml:ro
+      - ./config/traefik/dynamic.yml:/etc/traefik/dynamic/dynamic.yml:ro
+      - ./certs:/certs:ro
+    healthcheck:
+      test: ["CMD", "traefik", "healthcheck", "--ping"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+    networks:
+      - hydra_edge
+
+  # ===========================================================================
+  #  SSO: Authelia (Active Directory / LDAP)
+  # ===========================================================================
+  authelia:
+    <<: *hardening
+    image: ${AUTHELIA_IMAGE}
+    depends_on:
+      <<: *pg-dependency
+      redis:
+        condition: service_healthy
+    environment:
+      TZ: ${TZ:-UTC}
+      # Uključuje {{ env "..." }} šablone u configuration.yml
+      X_AUTHELIA_CONFIG_FILTERS: template
+      HYDRA_DOMAIN: ${HYDRA_DOMAIN}
+      PG_HOST: ${PG_HOST:-postgres}
+      PG_PORT: ${PG_PORT:-5432}
+      LDAP_URL: ${LDAP_URL}
+      LDAP_TLS_SERVER_NAME: ${LDAP_TLS_SERVER_NAME}
+      LDAP_TLS_SKIP_VERIFY: ${LDAP_TLS_SKIP_VERIFY:-false}
+      LDAP_BASE_DN: ${LDAP_BASE_DN}
+      LDAP_BIND_USER: ${LDAP_BIND_USER}
+      LDAP_USERS_GROUP: ${LDAP_USERS_GROUP}
+      LDAP_ADMINS_GROUP: ${LDAP_ADMINS_GROUP}
+      # Tajne se čitaju iz fajlova (Authelia nativno podržava *_FILE)
+      AUTHELIA_IDENTITY_VALIDATION_RESET_PASSWORD_JWT_SECRET_FILE: /run/secrets/authelia_jwt_secret
+      AUTHELIA_SESSION_SECRET_FILE: /run/secrets/authelia_session_secret
+      AUTHELIA_STORAGE_ENCRYPTION_KEY_FILE: /run/secrets/authelia_storage_encryption_key
+      AUTHELIA_STORAGE_POSTGRES_PASSWORD_FILE: /run/secrets/pg_authelia_password
+      AUTHELIA_SESSION_REDIS_PASSWORD_FILE: /run/secrets/redis_password
+      AUTHELIA_AUTHENTICATION_BACKEND_LDAP_PASSWORD_FILE: /run/secrets/ldap_bind_password
+    secrets:
+      - authelia_jwt_secret
+      - authelia_session_secret
+      - authelia_storage_encryption_key
+      - pg_authelia_password
+      - redis_password
+      - ldap_bind_password
+    volumes:
+      - ./config/authelia/configuration.yml:/config/configuration.yml:ro
+      # CA sertifikat AD domain controllera (za LDAPS). Stavi .crt/.pem u certs/trusted/
+      - ./certs/trusted:/config/certificates:ro
+      - authelia_data:/data
+    networks:
+      - hydra_edge
+      - hydra_internal
+
+  # ===========================================================================
+  #  PORTAL: Homer (statična početna strana sa linkovima)
+  # ===========================================================================
+  homer:
+    <<: *hardening
+    image: ${HOMER_IMAGE}
+    environment:
+      TZ: ${TZ:-UTC}
+      INIT_ASSETS: "0"
+    volumes:
+      # Renderuje install.sh iz config/homer/config.yml.tpl
+      - ./runtime/homer/config.yml:/www/assets/config.yml:ro
+    networks:
+      - hydra_edge
+
+  # ===========================================================================
+  #  ALERT MANAGER: Keep (API + UI)
+  # ===========================================================================
+  keep-api:
+    <<: *hardening
+    image: ${KEEP_API_IMAGE}
+    depends_on:
+      <<: *pg-dependency
+    # Wrapper učitava tajne iz /run/secrets i zatim pokreće originalni Keep entrypoint
+    entrypoint: ["/bin/sh", "/hydra/keep-api-entrypoint.sh"]
+    environment:
+      TZ: ${TZ:-UTC}
+      PORT: "8080"
+      PG_HOST: ${PG_HOST:-postgres}
+      PG_PORT: ${PG_PORT:-5432}
+      # --- SSO preko Authelia zaglavlja (Keep "OAuth2Proxy" režim) ---
+      AUTH_TYPE: OAUTH2PROXY
+      KEEP_OAUTH2_PROXY_USER_HEADER: remote-user
+      KEEP_OAUTH2_PROXY_ROLE_HEADER: remote-groups
+      KEEP_OAUTH2_PROXY_AUTO_CREATE_USER: "true"
+      KEEP_OAUTH2_PROXY_ADMIN_ROLES: ${LDAP_ADMINS_GROUP}
+      KEEP_OAUTH2_PROXY_NOC_ROLES: ${LDAP_USERS_GROUP}
+      # --- Skladište i provisioning ---
+      SECRET_MANAGER_TYPE: FILE
+      SECRET_MANAGER_DIRECTORY: /state
+      KEEP_WORKFLOWS_DIRECTORY: /hydra/workflows
+      KEEP_PROVIDERS: /tmp/hydra/providers.json
+      KEEP_PROVIDERS_INSTALL_WEBHOOKS: "false"
+      # Najviše 4 workflow-a paralelno → štiti AI server od "oluje" alarma
+      KEEP_MAX_WORKFLOW_WORKERS: "4"
+      # --- SMTP (lozinka dolazi iz secrets/smtp_password) ---
+      SMTP_HOST: ${SMTP_HOST}
+      SMTP_PORT: ${SMTP_PORT:-587}
+      SMTP_ENCRYPTION: ${SMTP_ENCRYPTION:-TLS}
+      SMTP_USER: ${SMTP_USER:-}
+      # --- Air-gapped: bez telemetrije i spoljnih servisa ---
+      PUSHER_DISABLED: "true"
+      POSTHOG_DISABLED: "true"
+      SENTRY_DISABLED: "true"
+    secrets:
+      - pg_keep_password
+      - keep_zabbix_api_key
+      - smtp_password
+    volumes:
+      - ./config/keep/keep-api-entrypoint.sh:/hydra/keep-api-entrypoint.sh:ro
+      # Renderuje install.sh iz config/keep/workflows/
+      - ./runtime/keep/workflows:/hydra/workflows:ro
+      - keep_state:/state
+    healthcheck:
+      test: ["CMD", "python3", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/', timeout=5)"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 120s
+    networks:
+      - hydra_edge
+      - hydra_internal
+
+  keep-ui:
+    <<: *hardening
+    image: ${KEEP_UI_IMAGE}
+    depends_on:
+      - keep-api
+    entrypoint:
+      - /bin/sh
+      - -c
+      - 'NEXTAUTH_SECRET="$$(cat /run/secrets/keep_nextauth_secret)"; export NEXTAUTH_SECRET; exec /app/entrypoint.sh'
+    environment:
+      TZ: ${TZ:-UTC}
+      AUTH_TYPE: OAUTH2PROXY
+      API_URL: http://keep-api:8080
+      NEXTAUTH_URL: https://keep.${HYDRA_DOMAIN}
+      KEEP_OAUTH2_PROXY_USER_HEADER: remote-user
+      KEEP_OAUTH2_PROXY_EMAIL_HEADER: remote-email
+      KEEP_OAUTH2_PROXY_ROLE_HEADER: remote-groups
+      PUSHER_DISABLED: "true"
+      POSTHOG_DISABLED: "true"
+      SENTRY_DISABLED: "true"
+      NEXT_TELEMETRY_DISABLED: "1"
+    secrets:
+      - keep_nextauth_secret
+    networks:
+      - hydra_edge
+
+  # ===========================================================================
+  #  AI AGENT: HolmesGPT (STRIKTNO read-only; NIJE izložen kroz Traefik)
+  # ===========================================================================
+  holmes:
+    <<: *hardening
+    image: ${HOLMES_IMAGE}
+    working_dir: /app
+    entrypoint: ["/bin/sh", "/hydra/holmes-entrypoint.sh"]
+    cap_drop:
+      - ALL
+    environment:
+      TZ: ${TZ:-UTC}
+      HOLMES_HOST: 0.0.0.0
+      HOLMES_PORT: "5050"
+      HOLMES_CONFIGPATH_DIR: /etc/holmes
+      # --- LLM na AI serveru (OpenAI-kompatibilan vLLM API) ---
+      MODEL: openai/${AI_LLM_MODEL}
+      OPENAI_API_BASE: ${AI_LLM_BASE_URL}
+      OVERRIDE_MAX_CONTENT_SIZE: ${AI_MAX_CONTEXT:-131072}
+      OVERRIDE_MAX_OUTPUT_TOKEN: ${AI_MAX_OUTPUT:-16384}
+      # Podrazumevano uključeni ugrađeni alati: SAMO Kubernetes čitanje.
+      # (bez "internet", "robusta" i sl. — air-gapped i read-only)
+      ENABLED_BY_DEFAULT_TOOLSETS: "kubernetes/core,kubernetes/logs"
+      # --- Izvori podataka (tokeni/lozinke stižu iz /run/secrets) ---
+      ZABBIX_ORIGIN: ${ZABBIX_ORIGIN}
+      ZABBIX_API_PATH: ${ZABBIX_API_PATH}
+      ZABBIX_API_URL: ${ZABBIX_API_URL}
+      ZABBIX_VERIFY_SSL: ${ZABBIX_VERIFY_SSL:-true}
+      NETBOX_URL: http://netbox:8080
+      CLICKHOUSE_HOST: ${CLICKHOUSE_HOST}
+      CLICKHOUSE_HTTP_PORT: ${CLICKHOUSE_HTTP_PORT:-8123}
+      K8S_ENABLED: ${K8S_ENABLED:-false}
+    secrets:
+      - zabbix_api_token
+      - netbox_ro_token
+      - ch_ro_password
+      - llm_api_key
+      - kubeconfig
+    volumes:
+      - ./config/holmes/holmes-entrypoint.sh:/hydra/holmes-entrypoint.sh:ro
+      - ./config/holmes/config.yaml:/etc/holmes/config.yaml:ro
+      - ./config/holmes/custom_toolsets.yaml:/etc/holmes/custom_toolsets.yaml:ro
+      - ./config/holmes/skills:/etc/holmes/skills:ro
+    tmpfs:
+      - /tmp:size=512m
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:5050/healthz', timeout=5)"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 60s
+    networks:
+      - hydra_edge
+
+  # ===========================================================================
+  #  SOURCE OF TRUTH: NetBox
+  # ===========================================================================
+  netbox:
+    <<: *netbox-base
+    depends_on:
+      <<: *pg-dependency
+      redis:
+        condition: service_healthy
+    healthcheck:
+      test: /opt/netbox/health.sh
+      start_period: 180s
+      timeout: 5s
+      interval: 15s
+      retries: 5
+
+  netbox-worker:
+    <<: *netbox-base
+    depends_on:
+      netbox:
+        condition: service_healthy
+    command:
+      - /opt/netbox/venv/bin/python
+      - /opt/netbox/netbox/manage.py
+      - rqworker
+    healthcheck:
+      test: ps -aux | grep -v grep | grep -q rqworker || exit 1
+      start_period: 20s
+      timeout: 3s
+      interval: 15s
+
+  # ===========================================================================
+  #  BI: Apache Superset (+ jednokratna inicijalizacija)
+  # ===========================================================================
+  superset-init:
+    <<: *superset-base
+    restart: "no"
+    depends_on:
+      <<: *pg-dependency
+      redis:
+        condition: service_healthy
+    command: ["/bin/sh", "/hydra/superset-init.sh"]
+
+  superset:
+    <<: *superset-base
+    depends_on:
+      superset-init:
+        condition: service_completed_successfully
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8088/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 60s
+
+  # ===========================================================================
+  #  LOGOVI: Vector (syslog/HTTP → filter → batch → ClickHouse)
+  # ===========================================================================
+  vector:
+    <<: *hardening
+    image: ${VECTOR_IMAGE}
+    entrypoint: ["/bin/sh", "/hydra/vector-entrypoint.sh"]
+    environment:
+      TZ: ${TZ:-UTC}
+      CLICKHOUSE_HOST: ${CLICKHOUSE_HOST}
+      CLICKHOUSE_HTTP_PORT: ${CLICKHOUSE_HTTP_PORT:-8123}
+      VECTOR_LOG: info
+    secrets:
+      - ch_writer_password
+    ports:
+      # Syslog sa mrežne opreme i servera
+      - "514:514/udp"
+      - "514:514/tcp"
+      # JSON logovi aplikacija (HTTP POST)
+      - "8687:8687/tcp"
+      # NAPOMENA: 8688/8689 (AI izveštaji i događaji iz Keep-a) NISU izloženi
+      # na hostu — dostupni su samo kontejnerima na mreži hydra_edge.
+    volumes:
+      - ./config/vector/vector.toml:/etc/vector/vector.toml:ro
+      - ./config/vector/vector-entrypoint.sh:/hydra/vector-entrypoint.sh:ro
+      - vector_data:/var/lib/vector
+    tmpfs:
+      # Adresa ClickHouse-a i lozinka za Vector "directory" secret backend (samo RAM)
+      - /run/hydra-vector:size=1m,mode=0700
+    healthcheck:
+      # Vector API (gRPC, samo 127.0.0.1 unutar kontejnera) prihvata konekcije → Vector radi
+      test: ["CMD", "bash", "-c", "exec 3<>/dev/tcp/127.0.0.1/8686"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 20s
+    networks:
+      - hydra_edge
+
+  # ===========================================================================
+  #  BAZE: PostgreSQL 16 i Redis 7 (samo izolovana mreža hydra_internal)
+  # ===========================================================================
+  postgres:
+    <<: *hardening
+    image: ${POSTGRES_IMAGE}
+    # Profil "localdb": izostavi ga (COMPOSE_PROFILES=) ako je PostgreSQL na DB serveru
+    profiles: ["localdb"]
+    shm_size: 256mb
+    environment:
+      TZ: ${TZ:-UTC}
+      POSTGRES_USER: postgres
+      POSTGRES_DB: postgres
+      POSTGRES_PASSWORD_FILE: /run/secrets/pg_superuser_password
+      POSTGRES_INITDB_ARGS: "--auth-host=scram-sha-256"
+    secrets:
+      - pg_superuser_password
+      - pg_netbox_password
+      - pg_keep_password
+      - pg_superset_password
+      - pg_authelia_password
+    volumes:
+      - pg_data:/var/lib/postgresql/data
+      - ./config/postgres/init:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -q -U postgres -d postgres"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 30s
+    networks:
+      - hydra_internal
+
+  redis:
+    <<: *hardening
+    image: ${REDIS_IMAGE}
+    # Lozinka se upisuje u privremeni konfiguracioni fajl (ne vidi se u "ps")
+    command:
+      - /bin/sh
+      - -c
+      - |
+        umask 077
+        printf 'requirepass %s\nappendonly yes\ndir /data\n' "$$(cat /run/secrets/redis_password)" > /tmp/redis.conf
+        exec redis-server /tmp/redis.conf
+    secrets:
+      - redis_password
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ["CMD-SHELL", "REDISCLI_AUTH=\"$$(cat /run/secrets/redis_password)\" redis-cli ping | grep -q PONG"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    networks:
+      - hydra_internal
+
+# -----------------------------------------------------------------------------
+# Mreže
+# -----------------------------------------------------------------------------
+networks:
+  hydra_edge:
+    name: hydra_edge
+    driver: bridge
+  hydra_internal:
+    name: hydra_internal
+    driver: bridge
+    internal: true
+
+# -----------------------------------------------------------------------------
+# Trajni podaci
+# -----------------------------------------------------------------------------
+volumes:
+  pg_data:
+  redis_data:
+  authelia_data:
+  keep_state:
+  netbox_media:
+  netbox_reports:
+  netbox_scripts:
+  vector_data:
+
+# -----------------------------------------------------------------------------
+# Docker Secrets — fajlove generiše install.sh (32 bajta entropije, chmod 600)
+# -----------------------------------------------------------------------------
+secrets:
+  # PostgreSQL
+  pg_superuser_password:
+    file: ./secrets/pg_superuser_password
+  pg_netbox_password:
+    file: ./secrets/pg_netbox_password
+  pg_keep_password:
+    file: ./secrets/pg_keep_password
+  pg_superset_password:
+    file: ./secrets/pg_superset_password
+  pg_authelia_password:
+    file: ./secrets/pg_authelia_password
+  # Redis
+  redis_password:
+    file: ./secrets/redis_password
+  # Aplikacioni ključevi
+  netbox_secret_key:
+    file: ./secrets/netbox_secret_key
+  netbox_api_token_pepper:
+    file: ./secrets/netbox_api_token_pepper
+  superset_secret_key:
+    file: ./secrets/superset_secret_key
+  keep_nextauth_secret:
+    file: ./secrets/keep_nextauth_secret
+  keep_zabbix_api_key:
+    file: ./secrets/keep_zabbix_api_key
+  authelia_jwt_secret:
+    file: ./secrets/authelia_jwt_secret
+  authelia_session_secret:
+    file: ./secrets/authelia_session_secret
+  authelia_storage_encryption_key:
+    file: ./secrets/authelia_storage_encryption_key
+  # ClickHouse nalozi (kreiraju se na Storage serveru iz out/clickhouse_init.sql)
+  ch_ro_password:
+    file: ./secrets/ch_ro_password
+  ch_writer_password:
+    file: ./secrets/ch_writer_password
+  # Uneti ručno tokom instalacije
+  zabbix_api_token:
+    file: ./secrets/zabbix_api_token
+  netbox_ro_token:
+    file: ./secrets/netbox_ro_token
+  ldap_bind_password:
+    file: ./secrets/ldap_bind_password
+  smtp_password:
+    file: ./secrets/smtp_password
+  llm_api_key:
+    file: ./secrets/llm_api_key
+  kubeconfig:
+    file: ./secrets/kubeconfig

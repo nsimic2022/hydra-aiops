@@ -1,0 +1,185 @@
+# =============================================================================
+#  Traefik v3 — DINAMIČKA konfiguracija (rute, middleware-i, TLS)
+# =============================================================================
+#  Ovaj fajl koristi Go šablone: {{ env "HYDRA_DOMAIN" }} se popunjava iz
+#  promenljivih okruženja Traefik kontejnera (vidi docker-compose.yml).
+#
+#  Adrese (primer HYDRA_DOMAIN=hydra.firma.lan):
+#    https://portal.hydra.firma.lan    → Homer (početna strana)
+#    https://auth.hydra.firma.lan      → Authelia (prijava)
+#    https://keep.hydra.firma.lan      → Keep UI
+#    https://netbox.hydra.firma.lan    → NetBox
+#    https://superset.hydra.firma.lan  → Superset
+#    https://keep-api.hydra.firma.lan/alerts/event/zabbix → prijem Zabbix webhook-a
+#
+#  HolmesGPT i Vector interni portovi NAMERNO nemaju rutu.
+# =============================================================================
+{{ $domain := env "HYDRA_DOMAIN" }}
+http:
+  routers:
+
+    # --- Authelia login strana (javna, bez forward-auth) ---------------------
+    authelia:
+      rule: "Host(`auth.{{ $domain }}`)"
+      entryPoints: [websecure]
+      middlewares: [strip-identity-headers, security-headers]
+      service: authelia
+      tls: {}
+
+    # --- Portal ---------------------------------------------------------------
+    portal:
+      rule: "Host(`portal.{{ $domain }}`)"
+      entryPoints: [websecure]
+      middlewares: [strip-identity-headers, authelia, security-headers]
+      service: homer
+      tls: {}
+
+    # --- Keep UI --------------------------------------------------------------
+    keep:
+      rule: "Host(`keep.{{ $domain }}`)"
+      entryPoints: [websecure]
+      middlewares: [strip-identity-headers, authelia, security-headers]
+      service: keep-ui
+      tls: {}
+
+    # --- Keep API: SAMO prijem Zabbix webhook-a ------------------------------
+    # Bez SSO (Zabbix nije korisnik), ali:
+    #   1) dozvoljeni su samo IP-ovi Zabbix servera/proxy-ja (ipAllowList)
+    #   2) dozvoljena je samo putanja /alerts/event/zabbix
+    #   3) Keep proverava X-API-KEY (secrets/keep_zabbix_api_key)
+    #   4) Remote-* zaglavlja se brišu da niko ne bi lažirao identitet
+    keep-zabbix-webhook:
+      rule: "Host(`keep-api.{{ $domain }}`) && PathPrefix(`/alerts/event/zabbix`) && Method(`POST`)"
+      entryPoints: [websecure]
+      middlewares: [strip-identity-headers, zabbix-only, webhook-ratelimit, security-headers]
+      service: keep-api
+      tls: {}
+
+    # --- NetBox ---------------------------------------------------------------
+    netbox:
+      rule: "Host(`netbox.{{ $domain }}`)"
+      entryPoints: [websecure]
+      middlewares: [strip-identity-headers, authelia, security-headers]
+      service: netbox
+      tls: {}
+
+    # --- Superset -------------------------------------------------------------
+    superset:
+      rule: "Host(`superset.{{ $domain }}`)"
+      entryPoints: [websecure]
+      middlewares: [strip-identity-headers, authelia, security-headers]
+      service: superset
+      tls: {}
+
+  middlewares:
+
+    # Briše identitetska zaglavlja koja je poslao KLIJENT. Ako je korisnik
+    # prijavljen, Authelia ih zatim postavlja ponovo (authResponseHeaders).
+    # Bez ovoga bi neko mogao da pošalje "Remote-User: admin" direktno.
+    strip-identity-headers:
+      headers:
+        customRequestHeaders:
+          Remote-User: ""
+          Remote-Groups: ""
+          Remote-Email: ""
+          Remote-Name: ""
+          X-Forwarded-User: ""
+          X-Forwarded-Email: ""
+          X-Forwarded-Groups: ""
+
+    # SSO: svaki zahtev se proverava kod Authelia-e
+    authelia:
+      forwardAuth:
+        address: "http://authelia:9091/api/authz/forward-auth"
+        trustForwardHeader: true
+        maxResponseBodySize: 8192
+        authResponseHeaders:
+          - Remote-User
+          - Remote-Groups
+          - Remote-Email
+          - Remote-Name
+
+    # Sigurnosna zaglavlja. CSP sadrži SAMO frame-ancestors (dozvoljava
+    # ugradnju u iFrame isključivo sa istog domena/portala) i ne menja
+    # ostale CSP politike koje aplikacije same postavljaju.
+    security-headers:
+      headers:
+        stsSeconds: 31536000
+        stsIncludeSubdomains: true
+        forceSTSHeader: true
+        contentTypeNosniff: true
+        referrerPolicy: "same-origin"
+        customFrameOptionsValue: "SAMEORIGIN"
+        contentSecurityPolicy: "frame-ancestors 'self' https://portal.{{ $domain }}"
+        permissionsPolicy: "camera=(), microphone=(), geolocation=(), payment=(), usb=()"
+        customResponseHeaders:
+          Server: ""
+          X-Powered-By: ""
+
+    # Samo Zabbix server(i) smeju da šalju webhook
+    zabbix-only:
+      ipAllowList:
+        sourceRange:
+{{- range $cidr := splitList "," (env "ZABBIX_SOURCE_CIDRS") }}
+          - "{{ trim $cidr }}"
+{{- end }}
+
+    # Zaštita od poplave webhook-ova (npr. pogrešno podešena Zabbix akcija)
+    webhook-ratelimit:
+      rateLimit:
+        average: 50
+        period: 1s
+        burst: 200
+
+  services:
+    authelia:
+      loadBalancer:
+        servers:
+          - url: "http://authelia:9091"
+    homer:
+      loadBalancer:
+        servers:
+          - url: "http://homer:8080"
+    keep-ui:
+      loadBalancer:
+        servers:
+          - url: "http://keep-ui:3000"
+    keep-api:
+      loadBalancer:
+        servers:
+          - url: "http://keep-api:8080"
+    netbox:
+      loadBalancer:
+        servers:
+          - url: "http://netbox:8080"
+    superset:
+      loadBalancer:
+        servers:
+          - url: "http://superset:8088"
+
+# -----------------------------------------------------------------------------
+# TLS — interni sertifikat (wildcard *.HYDRA_DOMAIN)
+#   certs/hydra.crt  — sertifikat (+ lanac interne CA)
+#   certs/hydra.key  — privatni ključ
+# install.sh pravi internu CA i sertifikat ako ih ne obezbedite sami.
+# -----------------------------------------------------------------------------
+tls:
+  certificates:
+    - certFile: /certs/hydra.crt
+      keyFile: /certs/hydra.key
+  stores:
+    default:
+      defaultCertificate:
+        certFile: /certs/hydra.crt
+        keyFile: /certs/hydra.key
+  options:
+    default:
+      minVersion: VersionTLS12
+      sniStrict: true
+      cipherSuites:
+        - TLS_ECDHE_ECDSA_WITH_AES_256_GCM_SHA384
+        - TLS_ECDHE_RSA_WITH_AES_256_GCM_SHA384
+        - TLS_ECDHE_ECDSA_WITH_CHACHA20_POLY1305
+        - TLS_ECDHE_RSA_WITH_CHACHA20_POLY1305
+        - TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256
+        - TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256

@@ -1,0 +1,118 @@
+# =============================================================================
+#  Authelia 4.39 — SSO za Hydra AIOps (Active Directory)
+# =============================================================================
+#  - Šabloni {{ env "..." }} su uključeni (X_AUTHELIA_CONFIG_FILTERS=template).
+#  - U ovom fajlu NEMA lozinki. Sve tajne dolaze iz /run/secrets preko
+#    AUTHELIA_*_FILE promenljivih (vidi docker-compose.yml).
+#  - Pristup imaju samo članovi AD grupa LDAP_USERS_GROUP i LDAP_ADMINS_GROUP.
+# =============================================================================
+
+theme: auto
+
+server:
+  address: 'tcp://:9091/'
+
+log:
+  level: info
+  format: text
+
+# Ako AD koristi internu CA, stavite njen sertifikat (.crt/.pem) u certs/trusted/
+certificates_directory: '/config/certificates/'
+
+totp:
+  issuer: 'Hydra AIOps'
+
+identity_validation:
+  reset_password:
+    # jwt_secret: učitava se iz AUTHELIA_IDENTITY_VALIDATION_RESET_PASSWORD_JWT_SECRET_FILE
+    jwt_lifespan: '5 minutes'
+
+# -----------------------------------------------------------------------------
+# Active Directory
+# -----------------------------------------------------------------------------
+authentication_backend:
+  # Lozinke se menjaju u AD-u, ne u Hydri
+  password_reset:
+    disable: true
+  refresh_interval: '5 minutes'
+  ldap:
+    implementation: 'activedirectory'   # sAMAccountName, memberOf, isključeni nalozi se odbijaju
+    address: '{{ env "LDAP_URL" }}'
+    timeout: '5 seconds'
+    start_tls: false
+    tls:
+      server_name: '{{ env "LDAP_TLS_SERVER_NAME" }}'
+      skip_verify: {{ env "LDAP_TLS_SKIP_VERIFY" }}
+      minimum_version: 'TLS1.2'
+    base_dn: '{{ env "LDAP_BASE_DN" }}'
+    user: '{{ env "LDAP_BIND_USER" }}'
+    # password: učitava se iz AUTHELIA_AUTHENTICATION_BACKEND_LDAP_PASSWORD_FILE
+
+# -----------------------------------------------------------------------------
+# Ko sme šta
+# -----------------------------------------------------------------------------
+access_control:
+  default_policy: 'deny'
+  rules:
+    # Svi Hydra alati: samo članovi dve AD grupe, prijava AD lozinkom.
+    # Za 2FA (TOTP) promeni policy u 'two_factor' i podesi SMTP notifier ispod.
+    - domain:
+        - 'portal.{{ env "HYDRA_DOMAIN" }}'
+        - 'keep.{{ env "HYDRA_DOMAIN" }}'
+        - 'netbox.{{ env "HYDRA_DOMAIN" }}'
+        - 'superset.{{ env "HYDRA_DOMAIN" }}'
+      subject:
+        - 'group:{{ env "LDAP_USERS_GROUP" }}'
+        - 'group:{{ env "LDAP_ADMINS_GROUP" }}'
+      policy: 'one_factor'
+
+# -----------------------------------------------------------------------------
+# Sesije (kolačić važi za sve poddomene HYDRA_DOMAIN)
+# -----------------------------------------------------------------------------
+session:
+  name: 'hydra_session'
+  same_site: 'lax'
+  inactivity: '1 hour'
+  expiration: '12 hours'
+  remember_me: '-1'                     # isključeno "zapamti me"
+  # secret: učitava se iz AUTHELIA_SESSION_SECRET_FILE
+  cookies:
+    - domain: '{{ env "HYDRA_DOMAIN" }}'
+      authelia_url: 'https://auth.{{ env "HYDRA_DOMAIN" }}'
+      default_redirection_url: 'https://portal.{{ env "HYDRA_DOMAIN" }}'
+  redis:
+    host: 'redis'
+    port: 6379
+    database_index: 4                   # 0/1 NetBox, 2/3 Superset, 4 Authelia
+    # password: učitava se iz AUTHELIA_SESSION_REDIS_PASSWORD_FILE
+
+# Zaštita od pogađanja lozinke
+regulation:
+  max_retries: 5
+  find_time: '2 minutes'
+  ban_time: '15 minutes'
+
+# -----------------------------------------------------------------------------
+# Skladište (PostgreSQL)
+# -----------------------------------------------------------------------------
+storage:
+  # encryption_key: učitava se iz AUTHELIA_STORAGE_ENCRYPTION_KEY_FILE
+  postgres:
+    address: 'tcp://{{ env "PG_HOST" }}:{{ env "PG_PORT" }}'
+    database: 'authelia'
+    username: 'authelia'
+    # password: učitava se iz AUTHELIA_STORAGE_POSTGRES_PASSWORD_FILE
+    timeout: '5 seconds'
+
+# -----------------------------------------------------------------------------
+# Obaveštenja (potrebna samo za 2FA registraciju)
+# -----------------------------------------------------------------------------
+# Podrazumevano: upis u fajl unutar kontejnera (/data/notification.txt).
+# Za 2FA preko email-a zameni blok sa:
+#   notifier:
+#     smtp:
+#       address: 'submission://smtp.firma.lan:587'
+#       sender: 'Hydra AIOps <hydra-aiops@firma.lan>'
+notifier:
+  filesystem:
+    filename: '/data/notification.txt'

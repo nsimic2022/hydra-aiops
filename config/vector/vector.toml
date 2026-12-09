@@ -1,0 +1,303 @@
+# =============================================================================
+#  Vector 0.63 — prijem, filtriranje i batch upis logova (Hydra AIOps)
+# =============================================================================
+#
+#  ULAZI (Hydra server)                     IZLAZI (Storage server, ClickHouse)
+#  ───────────────────────────────────────  ─────────────────────────────────────
+#  :514/udp+tcp  syslog (oprema, serveri) ─┐
+#  :8687/tcp     JSON logovi (aplikacije) ─┴─► filter šuma ─► hydra.logs
+#  :8688/tcp     AI izveštaji iz Keep-a  ───────────────────► hydra.ai_reports
+#  :8689/tcp     stanja alarma iz Keep-a ───────────────────► hydra.alert_events
+#  (8688/8689 su dostupni SAMO na Docker mreži hydra_edge, nisu objavljeni)
+#
+#  Optimizacija za rotacioni HDD na Storage serveru:
+#    - batch upis: na svakih 10 s ILI 5000 događaja (šta prvo nastupi)
+#      → malo velikih INSERT-a umesto mnogo malih (manje "parts" u MergeTree)
+#    - gzip kompresija pri slanju
+#    - disk bafer (1 GiB po izlazu): ako Storage server ne radi, logovi se
+#      čuvaju lokalno na Hydra serveru i šalju kad se vrati
+#
+#  Filtriranje šuma: odbacuju se INFO (6) i DEBUG (7) poruke.
+#  NOTICE (5) se ZADRŽAVA — mrežna oprema tako šalje link up/down,
+#  BGP/OSPF promene i slične bitne događaje.
+# =============================================================================
+
+data_dir = "/var/lib/vector"
+
+# -----------------------------------------------------------------------------
+# Tajne i adresa ClickHouse-a
+# -----------------------------------------------------------------------------
+# Vector 0.63 podrazumevano NE zamenjuje ${PROMENLJIVE} u konfiguraciji
+# (bezbednosna izmena). Zato vector-entrypoint.sh pri pokretanju upiše
+# vrednosti u privremeni direktorijum (tmpfs, samo u memoriji), a ovde ih
+# čitamo preko "directory" secret backend-a:  SECRET[hydra.<ime_fajla>]
+[secret.hydra]
+type = "directory"
+path = "/run/hydra-vector"
+remove_trailing_whitespace = true
+
+# Lokalni API — koristi ga samo Docker healthcheck (127.0.0.1, nije objavljen)
+[api]
+enabled = true
+address = "127.0.0.1:8686"
+
+# =============================================================================
+#  IZVORI
+# =============================================================================
+
+# --- Syslog preko UDP-a (većina mrežne opreme) -------------------------------
+[sources.syslog_udp]
+type = "syslog"
+mode = "udp"
+address = "0.0.0.0:514"
+max_length = 102400
+
+# --- Syslog preko TCP-a (Linux rsyslog/syslog-ng, pouzdanija isporuka) -------
+[sources.syslog_tcp]
+type = "syslog"
+mode = "tcp"
+address = "0.0.0.0:514"
+max_length = 102400
+connection_limit = 2000
+
+# --- JSON logovi aplikacija preko HTTP-a --------------------------------------
+# Primer: curl -X POST http://<hydra>:8687/ -d '{"host":"app01","severity":"err","message":"..."}'
+[sources.http_logs]
+type = "http_server"
+address = "0.0.0.0:8687"
+decoding.codec = "json"
+
+# --- AI izveštaji iz Keep workflow-a (interno) -------------------------------
+[sources.keep_ai_reports]
+type = "http_server"
+address = "0.0.0.0:8688"
+decoding.codec = "json"
+
+# --- Stanja Zabbix alarma iz Keep workflow-a (interno, za MTTR) ---------------
+[sources.keep_alert_events]
+type = "http_server"
+address = "0.0.0.0:8689"
+decoding.codec = "json"
+
+# =============================================================================
+#  TRANSFORMACIJE
+# =============================================================================
+
+# --- Normalizacija svih logova u zajedničku šemu tabele hydra.logs -----------
+[transforms.normalize_logs]
+type = "remap"
+inputs = ["syslog_udp", "syslog_tcp", "http_logs"]
+# Neispravni događaji se ne gube tiho — idu u "normalize_logs.dropped" i broje se
+drop_on_error = true
+reroute_dropped = true
+source = '''
+  # --- Vreme događaja (UTC). Ako nedostaje ili je neispravno: vreme prijema ---
+  ts = now()
+  if is_timestamp(.timestamp) {
+    ts = timestamp!(.timestamp)
+  } else if is_string(.timestamp) {
+    ts = parse_timestamp(string!(.timestamp), "%+") ?? ts
+  }
+
+  # --- Host: ime iz syslog zaglavlja, zatim polje "host", na kraju IP pošiljaoca ---
+  # string() vraća grešku za null/ne-string, pa "??" prelazi na sledeću opciju;
+  # prazne stringove preskačemo eksplicitno.
+  host = string(.hostname) ?? ""
+  if host == "" { host = string(.host) ?? "" }
+  if host == "" { host = string(.source_ip) ?? "" }
+  if host == "" { host = "unknown" }
+
+  # --- Aplikacija / proces ---------------------------------------------------------
+  app = string(.appname) ?? ""
+  if app == "" { app = string(.app) ?? "" }
+
+  # --- Ozbiljnost: syslog naziv ili broj → broj 0-7 (RFC 5424) --------------
+  # Nepoznata ili nedostajuća ozbiljnost se tretira kao NOTICE (5) — čuva se.
+  sev_map = {
+    "emerg": 0, "emergency": 0, "panic": 0,
+    "alert": 1,
+    "crit": 2, "critical": 2,
+    "err": 3, "error": 3,
+    "warning": 4, "warn": 4,
+    "notice": 5,
+    "info": 6, "informational": 6,
+    "debug": 7
+  }
+  sev_num = 5
+  if is_integer(.severity) {
+    sev_num = int!(.severity)
+  } else if is_string(.severity) {
+    sev_txt = downcase(string!(.severity))
+    sev_num = int(get(sev_map, [sev_txt]) ?? null) ?? (to_int(sev_txt) ?? 5)
+  }
+  if sev_num < 0 || sev_num > 7 { sev_num = 5 }
+  sev_names = ["emerg", "alert", "crit", "err", "warning", "notice", "info", "debug"]
+  sev_name = string(get(sev_names, [sev_num]) ?? "notice") ?? "notice"
+
+  # --- Gradimo NOV događaj samo sa kolonama tabele (ništa viška) ---------------
+  . = {
+    "timestamp":     format_timestamp!(ts, format: "%Y-%m-%d %H:%M:%S%.3f", timezone: "UTC"),
+    "host":          slice!(host, 0, 255),
+    "source_ip":     string(.source_ip) ?? "",
+    "app":           app,
+    "facility":      string(.facility) ?? "",
+    "severity":      sev_num,
+    "severity_name": sev_name,
+    "message":       string(.message) ?? encode_json(.),
+    "source_type":   string(.source_type) ?? "unknown"
+  }
+'''
+
+# --- FILTER ŠUMA: zadrži samo 0–5 (emerg … notice) -----------------------------
+[transforms.drop_noise]
+type = "filter"
+inputs = ["normalize_logs"]
+condition = '(to_int(.severity) ?? 7) <= 5'
+
+# --- AI izveštaji: samo dozvoljena polja, ograničena dužina -------------------
+[transforms.normalize_ai_reports]
+type = "remap"
+inputs = ["keep_ai_reports"]
+drop_on_error = true
+reroute_dropped = true
+source = '''
+  . = {
+    "alert_fingerprint": to_string(.alert_fingerprint) ?? "",
+    "alert_name":        to_string(.alert_name) ?? "",
+    "alert_source":      to_string(.alert_source) ?? "zabbix",
+    "zabbix_event_id":   to_string(.zabbix_event_id) ?? "",
+    "zabbix_trigger_id": to_string(.zabbix_trigger_id) ?? "",
+    "host":              to_string(.host) ?? "",
+    "host_ip":           to_string(.host_ip) ?? "",
+    "severity":          to_string(.severity) ?? "",
+    "environment":       to_string(.environment) ?? "",
+    "alert_started_at":  to_string(.alert_started_at) ?? "",
+    "alert_description": to_string(.alert_description) ?? "",
+    "ai_analysis":       to_string(.ai_analysis) ?? "",
+    "ai_model":          to_string(.ai_model) ?? "",
+    "notified_to":       to_string(.notified_to) ?? ""
+  }
+  # ClickHouse kolona je DateTime64 — prazan string zameni vremenom prijema
+  if .alert_started_at == "" {
+    .alert_started_at = format_timestamp!(now(), format: "%Y-%m-%d %H:%M:%S%.3f", timezone: "UTC")
+  }
+'''
+
+# --- Stanja alarma: samo dozvoljena polja --------------------------------------
+[transforms.normalize_alert_events]
+type = "remap"
+inputs = ["keep_alert_events"]
+drop_on_error = true
+reroute_dropped = true
+source = '''
+  . = {
+    "alert_fingerprint": to_string(.alert_fingerprint) ?? "",
+    "zabbix_event_id":   to_string(.zabbix_event_id) ?? "",
+    "zabbix_trigger_id": to_string(.zabbix_trigger_id) ?? "",
+    "alert_name":        to_string(.alert_name) ?? "",
+    "host":              to_string(.host) ?? "",
+    "host_ip":           to_string(.host_ip) ?? "",
+    "severity":          to_string(.severity) ?? "",
+    "status":            to_string(.status) ?? "",
+    "environment":       to_string(.environment) ?? "",
+    "event_time":        to_string(.event_time) ?? ""
+  }
+  if .event_time == "" {
+    .event_time = format_timestamp!(now(), format: "%Y-%m-%d %H:%M:%S%.3f", timezone: "UTC")
+  }
+'''
+
+# --- Neispravni događaji: samo upozorenje u logu Vector-a (bez podataka) -------
+[transforms.dropped_events_counter]
+type = "remap"
+inputs = [
+  "normalize_logs.dropped",
+  "normalize_ai_reports.dropped",
+  "normalize_alert_events.dropped",
+]
+source = '''
+  . = { "hydra_dropped_event": true, "metadata": %vector.dropped }
+'''
+
+[sinks.dropped_events_log]
+type = "console"
+inputs = ["dropped_events_counter"]
+encoding.codec = "json"
+
+# =============================================================================
+#  IZLAZI — ClickHouse na Storage serveru
+# =============================================================================
+
+# --- hydra.logs ------------------------------------------------------------------
+[sinks.clickhouse_logs]
+type = "clickhouse"
+inputs = ["drop_noise"]
+endpoint = "SECRET[hydra.clickhouse_endpoint]"
+database = "hydra"
+table = "logs"
+compression = "gzip"
+skip_unknown_fields = true
+date_time_best_effort = true
+auth.strategy = "basic"
+auth.user = "hydra_writer"
+auth.password = "SECRET[hydra.clickhouse_writer_password]"
+# Batch: 10 sekundi ili 5000 događaja — šta prvo nastupi
+batch.max_events = 5000
+batch.timeout_secs = 10
+# Ponovni pokušaji pri grešci (Storage server restart, mreža)
+request.retry_attempts = 1000
+request.retry_initial_backoff_secs = 2
+request.retry_max_duration_secs = 60
+request.timeout_secs = 60
+# Disk bafer — logovi preživljavaju pad Storage servera
+buffer.type = "disk"
+buffer.max_size = 1073741824
+buffer.when_full = "block"
+healthcheck.enabled = true
+
+# --- hydra.ai_reports --------------------------------------------------------------
+[sinks.clickhouse_ai_reports]
+type = "clickhouse"
+inputs = ["normalize_ai_reports"]
+endpoint = "SECRET[hydra.clickhouse_endpoint]"
+database = "hydra"
+table = "ai_reports"
+compression = "gzip"
+skip_unknown_fields = true
+date_time_best_effort = true
+auth.strategy = "basic"
+auth.user = "hydra_writer"
+auth.password = "SECRET[hydra.clickhouse_writer_password]"
+# Izveštaja je malo — šalji brzo (svake 2 s), da budu odmah vidljivi u Superset-u
+batch.max_events = 500
+batch.timeout_secs = 2
+request.retry_attempts = 1000
+request.retry_initial_backoff_secs = 2
+request.retry_max_duration_secs = 60
+buffer.type = "disk"
+buffer.max_size = 268435488
+buffer.when_full = "block"
+healthcheck.enabled = true
+
+# --- hydra.alert_events ------------------------------------------------------------
+[sinks.clickhouse_alert_events]
+type = "clickhouse"
+inputs = ["normalize_alert_events"]
+endpoint = "SECRET[hydra.clickhouse_endpoint]"
+database = "hydra"
+table = "alert_events"
+compression = "gzip"
+skip_unknown_fields = true
+date_time_best_effort = true
+auth.strategy = "basic"
+auth.user = "hydra_writer"
+auth.password = "SECRET[hydra.clickhouse_writer_password]"
+batch.max_events = 5000
+batch.timeout_secs = 10
+request.retry_attempts = 1000
+request.retry_initial_backoff_secs = 2
+request.retry_max_duration_secs = 60
+buffer.type = "disk"
+buffer.max_size = 268435488
+buffer.when_full = "block"
+healthcheck.enabled = true

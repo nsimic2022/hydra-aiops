@@ -1,0 +1,130 @@
+# =============================================================================
+#  HolmesGPT — Hydra read-only alati (custom toolsets)
+# =============================================================================
+#  Svaki alat je ograničen na TAČNO određen host, putanju i HTTP metodu.
+#  Pokušaj poziva bilo čega drugog HolmesGPT odbija pre slanja zahteva.
+#
+#  Kredencijali dolaze iz promenljivih okruženja koje postavlja
+#  holmes-entrypoint.sh iz Docker Secrets.
+#
+#  Imena alata koje LLM vidi:
+#    zabbix_request      — Zabbix JSON-RPC API (samo *.get metode, vidi README)
+#    netbox_request      — NetBox REST API (samo GET)
+#    hydra-clickhouse    — SQL nad bazom "hydra" (samo SELECT/SHOW/DESCRIBE)
+# =============================================================================
+toolsets:
+
+  # ---------------------------------------------------------------------------
+  # ZABBIX 7.0 — JSON-RPC API
+  # ---------------------------------------------------------------------------
+  # JSON-RPC uvek koristi POST, pa read-only NE može da se garantuje metodom.
+  # Garanciju daje Zabbix: API token pripada korisniku čija uloga (User role)
+  # ima "API methods: Allow list" = *.get  (vidi README, korak "Zabbix nalog").
+  zabbix:
+    type: http
+    enabled: true
+    description: "Zabbix 7.0 monitoring (read-only nalog)"
+    config:
+      endpoints:
+        - hosts:
+            - "{{ env.ZABBIX_ORIGIN }}"
+          paths:
+            - "{{ env.ZABBIX_API_PATH }}"
+          methods: ["POST"]
+          auth:
+            type: bearer
+            token: "{{ env.ZABBIX_TOKEN }}"
+      verify_ssl: "{{ env.ZABBIX_VERIFY_SSL }}"
+      timeout_seconds: 30
+    llm_instructions: |
+      ### Zabbix 7.0 JSON-RPC API (samo čitanje)
+      Pozivaj zabbix_request sa POST na {{ env.ZABBIX_API_URL }}
+      Telo zahteva:
+        {"jsonrpc": "2.0", "method": "<metod>", "params": {...}, "id": 1}
+      NE šalji polje "auth" — token se šalje automatski u zaglavlju.
+
+      Dozvoljene su SAMO metode koje se završavaju na ".get". Korisni metodi:
+      - event.get     {"eventids": ["<id>"], "selectHosts": ["host","name"], "selectTags": "extend", "output": "extend"}
+      - problem.get   {"hostids": [...], "recent": true, "sortfield": ["eventid"], "sortorder": "DESC", "limit": 50}
+      - trigger.get   {"triggerids": ["<id>"], "selectHosts": ["host"], "expandDescription": true, "output": "extend"}
+      - host.get      {"filter": {"host": ["<ime>"]}, "selectInterfaces": ["ip","dns"], "selectHostGroups": ["name"]}
+      - item.get      {"hostids": ["<id>"], "search": {"key_": "<deo ključa>"}, "output": ["itemid","name","key_","lastvalue","units"], "limit": 50}
+      - history.get   {"itemids": ["<id>"], "history": 0, "time_from": <unix>, "time_till": <unix>, "sortfield": "clock", "sortorder": "DESC", "limit": 200}
+                      (history: 0=float, 1=string, 2=log, 3=unsigned int, 4=text)
+      - trend.get     za duže periode (sat po sat)
+      Pravila:
+      - UVEK postavi "limit" (najviše 200) i vremenski opseg (Unix sekunde).
+      - Prvo pronađi hostid preko host.get, pa tek onda item/problem upite.
+      - Za susedne uređaje koristi NetBox (kablovi) pa njihova imena u host.get.
+
+  # ---------------------------------------------------------------------------
+  # NETBOX 4.7 — REST API (samo GET)
+  # ---------------------------------------------------------------------------
+  netbox:
+    type: http
+    enabled: true
+    description: "NetBox Source of Truth — mrežna topologija (samo GET)"
+    config:
+      endpoints:
+        - hosts:
+            - "http://netbox:8080"
+          paths:
+            - "/api/*"
+          methods: ["GET"]
+          auth:
+            type: bearer
+            token: "{{ env.NETBOX_TOKEN }}"
+      verify_ssl: false
+      timeout_seconds: 30
+    llm_instructions: |
+      ### NetBox REST API (samo GET) — bazni URL: http://netbox:8080
+      Korisni upiti (uvek dodaj &limit=50 i, gde ima smisla, &brief=true):
+      - Uređaj po imenu:        GET /api/dcim/devices/?name=<ime>
+      - Uređaj po IP adresi:    GET /api/ipam/ip-addresses/?address=<ip>   → assigned_object
+      - Interfejsi uređaja:     GET /api/dcim/interfaces/?device=<ime>&limit=200
+      - Jedan interfejs:        GET /api/dcim/interfaces/?device=<ime>&name=<npr. Ethernet1/1>
+      - Kabl i druga strana:    GET /api/dcim/interfaces/<id>/trace/
+      - Susedi (kablovi):       GET /api/dcim/cables/?device=<ime>
+      - VLAN-ovi:               GET /api/ipam/vlans/?vid=<broj>  ili  ?site=<slug>
+      - Prefiksi/podmreže:      GET /api/ipam/prefixes/?q=<ip ili prefiks>
+      - Rek i lokacija:         GET /api/dcim/racks/<id>/   GET /api/dcim/sites/<id>/
+      - Virtuelne mašine:       GET /api/virtualization/virtual-machines/?name=<ime>
+      - Pretraga po tekstu:     GET /api/dcim/devices/?q=<tekst>
+      Imena uređaja u Zabbix-u i NetBox-u bi trebalo da se poklapaju; ako ne nađeš
+      uređaj po imenu, probaj po IP adresi ili sa ?q=.
+
+  # ---------------------------------------------------------------------------
+  # CLICKHOUSE — istorija logova i AI izveštaja (read-only SQL)
+  # ---------------------------------------------------------------------------
+  hydra-clickhouse:
+    type: database
+    enabled: true
+    config:
+      connection_url: "{{ env.HYDRA_CH_RO_URL }}"
+      clickhouse_use_http_json: true
+      read_only: true
+    llm_instructions: |
+      ### ClickHouse baza "hydra" (Storage server) — samo SELECT
+      Tabele:
+      1) hydra.logs — syslog i aplikacioni logovi (čuvaju se 90 dana)
+         kolone: timestamp DateTime64(3,'UTC'), host String, source_ip String,
+                 app String, facility String, severity UInt8 (0=emerg … 5=notice),
+                 severity_name String, message String, source_type String
+         Sortirano po (host, timestamp) — UVEK filtriraj po host-u i vremenu.
+         Primer:
+           SELECT timestamp, host, severity_name, app, message
+           FROM hydra.logs
+           WHERE host IN ('sw-core-01', 'sw-acc-12')
+             AND timestamp BETWEEN parseDateTime64BestEffort('2026-12-09T10:00:00Z')
+                               AND parseDateTime64BestEffort('2026-12-09T10:40:00Z')
+           ORDER BY timestamp
+           LIMIT 200
+         Za pretragu teksta: AND hasToken(lower(message), 'updown')  ili  message ILIKE '%BGP%'
+         Za brzi pregled: SELECT host, count() ... GROUP BY host ORDER BY count() DESC LIMIT 20
+      2) hydra.ai_reports — ranije AI analize (korisno za ponavljajuće kvarove)
+         kolone: created_at, alert_name, host, severity, alert_started_at, ai_analysis
+         Primer: SELECT created_at, alert_name, substring(ai_analysis, 1, 800)
+                 FROM hydra.ai_reports WHERE host = 'sw-core-01'
+                 ORDER BY created_at DESC LIMIT 5
+      3) hydra.alert_events — istorija stanja Zabbix alarma (firing/resolved)
+      Pravila: uvek LIMIT (najviše 500), uvek vremenski filter, nikad SELECT *.

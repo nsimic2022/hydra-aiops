@@ -1,0 +1,64 @@
+# =============================================================================
+#  Traefik v3 — STATIČKA konfiguracija (Hydra server)
+# =============================================================================
+#  - Jedini ulaz u sistem: HTTPS :443 (HTTP :80 samo preusmerava na HTTPS).
+#  - Rute, middleware-i i sertifikati su u dynamic.yml (file provider).
+#  - Docker socket se NE koristi (manja površina napada).
+#  - Dashboard je isključen.
+# =============================================================================
+
+global:
+  checkNewVersion: false        # air-gapped: bez izlaska na internet
+  sendAnonymousUsage: false
+
+log:
+  level: INFO
+  format: common
+
+accessLog:
+  # Pristupni log ide na stdout (vidi: docker compose logs traefik)
+  bufferingSize: 100
+  fields:
+    headers:
+      defaultMode: drop          # ne loguj zaglavlja (mogu sadržati tokene)
+
+api:
+  dashboard: false
+  insecure: false
+
+ping:
+  entryPoint: ping               # koristi ga healthcheck ("traefik healthcheck --ping")
+
+entryPoints:
+  web:
+    address: ":80"
+    http:
+      redirections:
+        entryPoint:
+          to: websecure
+          scheme: https
+          permanent: true
+
+  websecure:
+    address: ":443"
+    http:
+      tls: {}
+    transport:
+      respondingTimeouts:
+        # Superset upiti nad velikim tabelama mogu trajati duže
+        readTimeout: 300s
+        writeTimeout: 300s
+        idleTimeout: 180s
+
+  ping:
+    # Interni port samo za healthcheck; NIJE objavljen na hostu
+    address: "127.0.0.1:8082"
+
+providers:
+  file:
+    directory: /etc/traefik/dynamic
+    watch: true
+
+serversTransport:
+  # Svi backend servisi su na internoj Docker mreži i koriste običan HTTP
+  insecureSkipVerify: false
