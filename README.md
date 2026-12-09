@@ -42,6 +42,7 @@ read-only. Inženjer čita izveštaj i sam odlučuje šta dalje.
 | **Hydra server** | Hydra AIOps (ovaj repozitorijum) | Docker Compose: Traefik, Authelia, Homer, Keep, HolmesGPT, NetBox, Superset, Vector, PostgreSQL, Redis |
 | **Storage server** | Arhiva i analitika | ClickHouse (`:8123` HTTP, `:9000` native) na velikom HDD-u |
 | **DB server** (opciono) | PostgreSQL | Samo ako bazu ne želite u kontejneru na Hydra serveru |
+| **NetBox server** (opciono, postoji) | Source of Truth | Ako već imate NetBox, Hydra ga koristi umesto svog kontejnera (samo čitanje preko API-ja) |
 | Zabbix 7.0.2 (postoji) | Monitoring | Šalje alarme Keep-u; HolmesGPT ga samo čita |
 
 **Preporuka za Hydra server:** 8 vCPU, 32 GB RAM, 200 GB SSD, Ubuntu 24.04 / RHEL 9,
@@ -57,7 +58,7 @@ Docker Engine 24+ i Docker Compose v2.24+.
 | 4 | **Keep 0.55** | Hydra server | **Centrala za alarme**: spaja duplikate, grupiše u incidente, pokreće workflow-e |
 | 5 | **HolmesGPT 0.49** | Hydra server | **AI detektiv**: samo čita Zabbix, NetBox, ClickHouse i K8s i traži uzrok |
 | 6 | **vLLM + Qwen3.6-35B-A3B** | AI server | **Mozak** iza HolmesGPT-a |
-| 7 | **NetBox 4.7** | Hydra server | **Mapa mreže**: portovi, kablovi, VLAN-ovi, IP adrese, rekovi |
+| 7 | **NetBox 4.7** | Hydra server **ili postojeći NetBox** | **Mapa mreže**: portovi, kablovi, VLAN-ovi, IP adrese, rekovi |
 | 8 | **Superset 6.1** | Hydra server | **Izveštaji**: trendovi kvarova, MTTR, arhiva AI analiza |
 | 9 | **PostgreSQL 16** | Hydra server ili DB server | Baze za Keep, NetBox, Superset i Authelia |
 | 10 | **Redis 7** | Hydra server | Keš, redovi čekanja, sesije |
@@ -107,11 +108,12 @@ Sve što nije navedeno: **DENY**. Smer = ko otvara konekciju.
 | 10 | Hydra server | AD domain controller | 636/tcp | Authelia LDAPS |
 | 11 | Hydra server | SMTP | 587/tcp (ili 25/465) | Email |
 | 12 | Hydra server | DB server | 5432/tcp | Samo ako je PostgreSQL spoljni |
+| 12a | Hydra server | NetBox server | 443/tcp | Samo ako se koristi postojeći (spoljni) NetBox |
 | 13 | Admin stanica | Hydra server | 22/tcp | SSH |
 
 AI server i Storage server **nikada ne otvaraju konekciju** ka Hydra serveru.
 
-**DNS (interni):** `portal`, `auth`, `keep`, `keep-api`, `netbox`, `superset` +
+**DNS (interni):** `portal`, `auth`, `keep`, `keep-api`, `superset` (i `netbox` ako je lokalni) +
 `.<HYDRA_DOMAIN>` → IP Hydra servera. Najlakše je napraviti wildcard zapis
 `*.hydra.firma.lan`.
 
@@ -148,6 +150,16 @@ Proveru radi `install.sh` → Opcija 3 („Pozivanje alata radi“).
 2. **Users → User groups:** grupa `Hydra-RO` sa **Read** pravom na host grupe koje Hydra treba da vidi.
 3. **Users → Users:** korisnik `hydra-ro` (uloga `Hydra Read-only`, grupa `Hydra-RO`).
 4. **Users → API tokens → Create** za `hydra-ro`. Token unosite u `install.sh`.
+
+### Postojeći NetBox (opciono)
+Ako već imate NetBox, `install.sh` (Opcija 2) pita **„NetBox Lokalno ili Spoljni?“**. Izaberite **S**:
+- NetBox kontejner se tada **ne pokreće** na Hydra serveru (profil `localnetbox` je isključen).
+- HolmesGPT čita vaš NetBox preko API-ja, **samo `GET`**, sa read-only tokenom.
+- Podržani su v2 tokeni (NetBox 4.5+, `nbt_...`) i stari v1 tokeni (40 heks. znakova).
+- Ako NetBox koristi internu CA, njen sertifikat stavite u `certs/trusted/`
+  (isti folder kao za AD). HolmesGPT ga automatski dodaje u poverenje.
+- Portal (Homer) linkuje direktno na vaš NetBox.
+- Prelazak lokalni ↔ spoljni: ponovo pokrenite Opciju 2 i izaberite drugu opciju.
 
 ### Kubernetes (opciono)
 Read-only kubeconfig za HolmesGPT:
@@ -211,9 +223,9 @@ Ništa u sistemu ne zahteva internet: telemetrija je isključena u svim alatima.
 sudo ./install.sh 4
 ```
 
-**A) NetBox token za HolmesGPT.** U NetBox-u napravite korisnika `hydra-holmes` sa
-dozvolom **samo „Can view“** i v2 API token sa isključenim „Write enabled“.
-Skripta ga sačuva i restartuje HolmesGPT.
+**A) NetBox token za HolmesGPT** (lokalni ili postojeći NetBox). U NetBox-u napravite
+korisnika `hydra-holmes` sa dozvolom **samo „Can view“** i API token sa isključenim
+„Write enabled“. Skripta ga sačuva i restartuje HolmesGPT.
 
 **B) Zabbix → Keep webhook.**
 1. **Alerts → Media types → Create:** tip *Webhook*, ime `Hydra Keep`, skripta iz
@@ -278,7 +290,7 @@ docker compose restart keep-api            # restart servisa
 | Zabbix webhook: HTTP 403 | IP Zabbix-a nije u `ZABBIX_SOURCE_CIDRS`. |
 | Zabbix webhook: HTTP 401 | `keepApiKey` u Zabbix-u ne odgovara `secrets/keep_zabbix_api_key`. |
 | Nema logova u ClickHouse-u | Vector logovi (`docker compose logs vector`); da li uređaji šalju na `:514`; nalog `hydra_writer` na Storage serveru. Poruke koje nisu ispravan syslog Vector odbacuje (vidi log). |
-| HolmesGPT ne vidi NetBox | Token nije unet (Opcija 4) ili nije v2 (`nbt_...`). |
+| HolmesGPT ne vidi NetBox | Token nije unet (Opcija 4). Kod spoljnog NetBox-a: firewall (pravilo 12a), `NETBOX_URL` u `.env` ili CA sertifikat koji nedostaje u `certs/trusted/`. Opcija 3 proverava spoljni NetBox. |
 | Superset bez ClickHouse baze | Storage server nije bio dostupan pri inicijalizaciji: `docker compose up superset-init`. |
 
 ## 11. Struktura repozitorijuma
@@ -310,7 +322,7 @@ hydra-aiops/
 │   │   └── skills/l2-network-triage/SKILL.md  ← runbook za L2/L3 mrežnu trijažu
 │   ├── vector/vector.toml        ← syslog/HTTP → filter → batch → ClickHouse
 │   ├── clickhouse/init_schema.sql← tabele, TTL, pogledi, nalozi (za Storage server)
-│   ├── netbox/extra.py
+│   ├── netbox/extra.py           ← samo za lokalni NetBox kontejner
 │   ├── superset/                 ← Dockerfile (ClickHouse drajver), config, init
 │   ├── postgres/init/            ← baze i nalozi pri prvom pokretanju
 │   └── zabbix/keep-webhook-mediatype.js

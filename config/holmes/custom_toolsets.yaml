@@ -58,8 +58,11 @@ toolsets:
       - Za susedne uređaje koristi NetBox (kablovi) pa njihova imena u host.get.
 
   # ---------------------------------------------------------------------------
-  # NETBOX 4.7 — REST API (samo GET)
+  # NETBOX — REST API (samo GET); lokalni kontejner ILI postojeći spoljni NetBox
   # ---------------------------------------------------------------------------
+  # NETBOX_ORIGIN, NETBOX_PATH_PREFIX i NETBOX_AUTH_HEADER računa
+  # holmes-entrypoint.sh iz NETBOX_URL (.env) i tokena (secrets/netbox_ro_token).
+  # Podržani su v2 tokeni (NetBox 4.5+, "Bearer nbt_...") i v1 ("Token ...").
   netbox:
     type: http
     enabled: true
@@ -67,17 +70,19 @@ toolsets:
     config:
       endpoints:
         - hosts:
-            - "http://netbox:8080"
+            - "{{ env.NETBOX_ORIGIN }}"
           paths:
-            - "/api/*"
+            - "{{ env.NETBOX_PATH_PREFIX }}/api/*"
           methods: ["GET"]
           auth:
-            type: bearer
-            token: "{{ env.NETBOX_TOKEN }}"
-      verify_ssl: false
+            type: header
+            name: "Authorization"
+            value: "{{ env.NETBOX_AUTH_HEADER }}"
+      verify_ssl: "{{ env.NETBOX_VERIFY_SSL }}"
       timeout_seconds: 30
     llm_instructions: |
-      ### NetBox REST API (samo GET) — bazni URL: http://netbox:8080
+      ### NetBox REST API (samo GET) — bazni URL: {{ env.NETBOX_URL }}
+      Sve putanje ispod se dodaju na bazni URL (npr. {{ env.NETBOX_URL }}/api/dcim/devices/).
       Korisni upiti (uvek dodaj &limit=50 i, gde ima smisla, &brief=true):
       - Uređaj po imenu:        GET /api/dcim/devices/?name=<ime>
       - Uređaj po IP adresi:    GET /api/ipam/ip-addresses/?address=<ip>   → assigned_object

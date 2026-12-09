@@ -8,7 +8,7 @@
 #
 #  SVI kredencijali ispod su READ-ONLY nalozi:
 #    - Zabbix:     API token korisnika čija uloga dozvoljava samo *.get metode
-#    - NetBox:     v2 API token sa isključenim "Write enabled"
+#    - NetBox:     API token sa isključenim "Write enabled" (lokalni ili spoljni NetBox)
 #    - ClickHouse: korisnik hydra_ro (profil readonly=1)
 #    - Kubernetes: ServiceAccount vezan za ClusterRole "view"
 # =============================================================================
@@ -29,15 +29,33 @@ ZABBIX_TOKEN="$(read_secret zabbix_api_token)"
 export ZABBIX_TOKEN
 [ -n "${ZABBIX_TOKEN}" ] || echo "[hydra] UPOZORENJE: zabbix_api_token je prazan — Zabbix alat neće raditi" >&2
 
-# --- NetBox (v2 token: nbt_<key>.<token>) -----------------------------------
+# --- NetBox (lokalni kontejner ILI postojeći spoljni NetBox) ------------------
+# NETBOX_URL: http://netbox:8080 (lokalni) ili npr. https://netbox.firma.lan/netbox
+NETBOX_URL="${NETBOX_URL:-http://netbox:8080}"
+NETBOX_URL="${NETBOX_URL%/}"
+# Origin (šema://host[:port]) za listu dozvoljenih hostova HolmesGPT alata
+NETBOX_ORIGIN="$(printf '%s' "${NETBOX_URL}" | sed -E 's#^(https?://[^/]+).*#\1#')"
+# Putanja ispred /api (prazno ako je NetBox na korenu domena)
+NETBOX_PATH_PREFIX="$(printf '%s' "${NETBOX_URL}" | sed -E 's#^https?://[^/]+##')"
+export NETBOX_URL NETBOX_ORIGIN NETBOX_PATH_PREFIX
+
+# Token: v2 (NetBox 4.5+, oblik nbt_<key>.<token>) → "Bearer ...";
+#        v1 (stariji NetBox, 40 heks. znakova)   → "Token ..."
 NETBOX_TOKEN="$(read_secret netbox_ro_token)"
-export NETBOX_TOKEN
 case "${NETBOX_TOKEN}" in
   ""|PENDING*)
     echo "[hydra] UPOZORENJE: NetBox token još nije unet (install.sh → Opcija 4)" >&2
-    export NETBOX_TOKEN="not-configured"
+    NETBOX_AUTH_HEADER="Token not-configured"
+    ;;
+  nbt_*)
+    NETBOX_AUTH_HEADER="Bearer ${NETBOX_TOKEN}"
+    ;;
+  *)
+    NETBOX_AUTH_HEADER="Token ${NETBOX_TOKEN}"
     ;;
 esac
+export NETBOX_AUTH_HEADER
+unset NETBOX_TOKEN
 
 # --- ClickHouse (read-only) ----------------------------------------------------
 # Lozinka je heksadecimalna (install.sh), pa je bezbedna u URL-u bez kodiranja.
@@ -52,6 +70,17 @@ else
   # Bez kubeconfig-a Kubernetes alati se automatski isključuju (prerequisites)
   export KUBECONFIG=/nonexistent/kubeconfig
   echo "[hydra] Kubernetes pristup nije podešen — K8s alati su isključeni" >&2
+fi
+
+# --- Interne CA (AD, Zabbix, spoljni NetBox) --------------------------------------
+# Sertifikati iz certs/trusted/ (*.crt, *.pem) se dodaju na standardnu listu
+# poverenja, da bi HTTPS ka internim sistemima radio i sa verify_ssl=true.
+if ls /hydra/trusted/*.crt /hydra/trusted/*.pem >/dev/null 2>&1; then
+  BASE_BUNDLE="$(python -c 'import certifi; print(certifi.where())' 2>/dev/null || echo /etc/ssl/certs/ca-certificates.crt)"
+  cat "${BASE_BUNDLE}" /hydra/trusted/*.crt /hydra/trusted/*.pem > /tmp/hydra-ca-bundle.pem 2>/dev/null || true
+  export REQUESTS_CA_BUNDLE=/tmp/hydra-ca-bundle.pem
+  export SSL_CERT_FILE=/tmp/hydra-ca-bundle.pem
+  echo "[hydra] Dodati sertifikati internih CA iz certs/trusted/" >&2
 fi
 
 cd /app

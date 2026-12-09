@@ -8,7 +8,7 @@
 #    https://portal.hydra.firma.lan    → Homer (početna strana)
 #    https://auth.hydra.firma.lan      → Authelia (prijava)
 #    https://keep.hydra.firma.lan      → Keep UI
-#    https://netbox.hydra.firma.lan    → NetBox
+#    https://netbox.hydra.firma.lan    → NetBox (samo ako je NETBOX_MODE=local)
 #    https://superset.hydra.firma.lan  → Superset
 #    https://keep-api.hydra.firma.lan/alerts/event/zabbix → prijem Zabbix webhook-a
 #
@@ -55,13 +55,15 @@ http:
       service: keep-api
       tls: {}
 
-    # --- NetBox ---------------------------------------------------------------
+{{- if eq (env "NETBOX_MODE") "local" }}
+    # --- NetBox (samo kada je NetBox kontejner na Hydra serveru) ---------------
     netbox:
       rule: "Host(`netbox.{{ $domain }}`)"
       entryPoints: [websecure]
       middlewares: [strip-identity-headers, authelia, security-headers]
       service: netbox
       tls: {}
+{{- end }}
 
     # --- Superset -------------------------------------------------------------
     superset:
@@ -148,10 +150,12 @@ http:
       loadBalancer:
         servers:
           - url: "http://keep-api:8080"
+{{- if eq (env "NETBOX_MODE") "local" }}
     netbox:
       loadBalancer:
         servers:
           - url: "http://netbox:8080"
+{{- end }}
     superset:
       loadBalancer:
         servers:

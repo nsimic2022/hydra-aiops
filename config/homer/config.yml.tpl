@@ -1,7 +1,8 @@
 # =============================================================================
 #  Homer — početna strana Hydra AIOps portala
 # =============================================================================
-#  ŠABLON: install.sh zamenjuje __HYDRA_DOMAIN__ i __ZABBIX_WEB_URL__ i
+#  ŠABLON: install.sh zamenjuje __HYDRA_DOMAIN__, __ZABBIX_WEB_URL__ i
+#  __NETBOX_WEB_URL__ (lokalni ili spoljni NetBox) i
 #  upisuje gotov fajl u runtime/homer/config.yml.
 #  Ikonice su emoji (rade bez interneta — bez spoljnih fontova/CDN-a).
 # =============================================================================
@@ -44,7 +45,7 @@ services:
       - name: "NetBox"
         subtitle: "Portovi, kablovi, VLAN-ovi, IP adrese, rekovi"
         tag: "source of truth"
-        url: "https://netbox.__HYDRA_DOMAIN__"
+        url: "__NETBOX_WEB_URL__"
         target: "_blank"
 
   - name: "📊 Analitika"

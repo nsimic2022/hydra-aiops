@@ -244,7 +244,7 @@ pa nema potrebe da ide preko mreže. `install.sh` će pitati: *„PostgreSQL lok
 | Keep UI | 🐳 kontejner | Hydra server | 3000 | preko Traefika (`keep.`) | ne |
 | Keep API | 🐳 kontejner | Hydra server | 8080 | preko Traefika (`keep-api.`, samo webhook) | u PostgreSQL |
 | HolmesGPT | 🐳 kontejner | Hydra server | 5050 | ❌ **nikad** (nema autentifikaciju) | ne |
-| NetBox + worker + housekeeping | 🐳 3 kontejnera | Hydra server | 8080 | preko Traefika (`netbox.`) | u PostgreSQL + media volume |
+| NetBox + worker | 🐳 2 kontejnera **ili postojeći NetBox** | Hydra server (profil `localnetbox`) ili NetBox server | 8080 / 443 | lokalno preko Traefika (`netbox.`); spoljni ima svoju adresu | u PostgreSQL + media volume |
 | Superset + init | 🐳 2 kontejnera | Hydra server | 8088 | preko Traefika (`superset.`) | u PostgreSQL |
 | Vector | 🐳 kontejner | Hydra server | 514, 8687, 8686 (API) | ✅ 514 i 8687 na hostu (za logove) | disk buffer (volume) |
 | PostgreSQL 16 | 🗄️ baza | Hydra server **ili** DB server | 5432 | ❌ (ili samo ka Hydra serveru) | ✅ |
@@ -263,7 +263,7 @@ pa nema potrebe da ide preko mreže. `install.sh` će pitati: *„PostgreSQL lok
 | `https://auth.hydra.local` | Authelia login | — |
 | `https://keep.hydra.local` | Keep UI (alarmi, incidenti, workflow-i) | Authelia SSO |
 | `https://keep-api.hydra.local/alerts/event/zabbix` | Prijem Zabbix webhook-a | Keep API ključ (bez SSO) |
-| `https://netbox.hydra.local` | NetBox | Authelia SSO |
+| `https://netbox.hydra.local` | NetBox (samo lokalni; spoljni ima svoju adresu) | Authelia SSO |
 | `https://superset.hydra.local` | Superset dashboardi | Authelia SSO |
 | `https://<vaš-zabbix>` | Zabbix (spoljni link iz portala) | Zabbix login |
 
@@ -287,6 +287,7 @@ pa nema potrebe da ide preko mreže. `install.sh` će pitati: *„PostgreSQL lok
 | 10 | Hydra server | AD domain controller | 636/tcp | Authelia LDAPS |
 | 11 | Hydra server | SMTP | 587/tcp (ili 25) | Email notifikacije |
 | 12 | Hydra server | DB server *(samo ako je PG odvojen)* | 5432/tcp | Aplikacije → PostgreSQL |
+| 12a | Hydra server | NetBox server *(samo ako se koristi postojeći NetBox)* | 443/tcp | HolmesGPT R/O API (`GET`) |
 | 13 | Admin stanica | Hydra server | 22/tcp | SSH administracija |
 
 **AI server i Storage server ne otvaraju nikakve konekcije ka Hydra serveru** — samo primaju.
@@ -373,3 +374,7 @@ pa nema potrebe da ide preko mreže. `install.sh` će pitati: *„PostgreSQL lok
   isključena, pa se adresa i lozinka čitaju preko „directory“ secret backend-a.
 - **NetBox 4.7:** koristi se v2 API token (`Bearer nbt_<key>.<token>`); v1 tokeni
   su zastareli i biće uklonjeni u NetBox 5.0.
+- **NetBox lokalno ili spoljno:** NetBox može biti kontejner na Hydra serveru
+  (profil `localnetbox`) ili postojeći NetBox van Docker-a (`NETBOX_MODE=external`,
+  `NETBOX_URL`). U spoljnom režimu HolmesGPT ga čita samo preko API-ja (`GET`),
+  a Traefik ne pravi rutu `netbox.<domen>`.

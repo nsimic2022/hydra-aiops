@@ -10,6 +10,10 @@
 #    hydra_internal  — internal: true (BEZ izlaza van hosta). Samo PostgreSQL,
 #                      Redis i aplikacije koje ih koriste.
 #
+#  Profili (COMPOSE_PROFILES u .env, bira install.sh):
+#    localdb      — PostgreSQL kontejner (izostaviti ako je baza na DB serveru)
+#    localnetbox  — NetBox kontejner (izostaviti ako već imate NetBox server)
+#
 #  Tajne:  sve lozinke i ključevi su fajlovi u ./secrets/ (chmod 600) i ulaze
 #          u kontejnere isključivo kao Docker Secrets (/run/secrets/<ime>).
 #          Za slike koje ne čitaju *_FILE promenljive koristi se mali wrapper
@@ -44,6 +48,9 @@ x-pg-dependency: &pg-dependency
 x-netbox: &netbox-base
   <<: *hardening
   image: ${NETBOX_IMAGE}
+  # Profil "localnetbox": izostavi ga (vidi COMPOSE_PROFILES) ako HolmesGPT
+  # koristi postojeći NetBox van Docker-a (NETBOX_URL u .env)
+  profiles: ["localnetbox"]
   user: "netbox:root"
   environment: &netbox-env
     TZ: ${TZ:-UTC}
@@ -138,6 +145,8 @@ services:
       TZ: ${TZ:-UTC}
       HYDRA_DOMAIN: ${HYDRA_DOMAIN}
       ZABBIX_SOURCE_CIDRS: ${ZABBIX_SOURCE_CIDRS}
+      # "local" = Traefik pravi rutu netbox.<domen>; "external" = bez rute
+      NETBOX_MODE: ${NETBOX_MODE:-local}
     ports:
       - "80:80"
       - "443:443"
@@ -327,7 +336,9 @@ services:
       ZABBIX_API_PATH: ${ZABBIX_API_PATH}
       ZABBIX_API_URL: ${ZABBIX_API_URL}
       ZABBIX_VERIFY_SSL: ${ZABBIX_VERIFY_SSL:-true}
-      NETBOX_URL: http://netbox:8080
+      # Lokalni NetBox: http://netbox:8080 ; spoljni: npr. https://netbox.firma.lan
+      NETBOX_URL: ${NETBOX_URL:-http://netbox:8080}
+      NETBOX_VERIFY_SSL: ${NETBOX_VERIFY_SSL:-true}
       CLICKHOUSE_HOST: ${CLICKHOUSE_HOST}
       CLICKHOUSE_HTTP_PORT: ${CLICKHOUSE_HTTP_PORT:-8123}
       K8S_ENABLED: ${K8S_ENABLED:-false}
@@ -342,6 +353,8 @@ services:
       - ./config/holmes/config.yaml:/etc/holmes/config.yaml:ro
       - ./config/holmes/custom_toolsets.yaml:/etc/holmes/custom_toolsets.yaml:ro
       - ./config/holmes/skills:/etc/holmes/skills:ro
+      # Sertifikati internih CA (AD, Zabbix, spoljni NetBox) — dodaju se u poverenje
+      - ./certs/trusted:/hydra/trusted:ro
     tmpfs:
       - /tmp:size=512m
     healthcheck:

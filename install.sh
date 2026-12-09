@@ -377,12 +377,51 @@ collect_configuration() {
   local pg_choice
   ask pg_choice "$(t "PostgreSQL Lokalno (kontejner) ili na Spoljnom DB serveru? [L/S]" "PostgreSQL Local (container) or External DB server? [L/S]")" "${pg_default}" '^[LlSsEe]$'
   if [[ "${pg_choice,,}" == "l" ]]; then
-    COMPOSE_PROFILES="localdb"; PG_HOST="postgres"; PG_PORT="5432"
+    PG_LOCAL="true"; PG_HOST="postgres"; PG_PORT="5432"
   else
-    COMPOSE_PROFILES=""
+    PG_LOCAL="false"
     ask PG_HOST "$(t "IP adresa DB servera" "DB server IP address")" "$(env_get PG_HOST)" "${re_ip}"
     ask PG_PORT "$(t "PostgreSQL port" "PostgreSQL port")" "$(env_get PG_PORT 5432)" "${re_port}"
   fi
+
+  printf '\n%s%s%s\n' "${C_BLD}" "— NetBox —" "${C_RST}"
+  local nb_default="L" nb_choice
+  [[ "$(env_get NETBOX_MODE local)" == "external" ]] && nb_default="S"
+  ask nb_choice "$(t "NetBox Lokalno (novi kontejner) ili koristiti postojeći Spoljni NetBox? [L/S]" \
+                     "NetBox Local (new container) or use an existing External NetBox? [L/S]")" "${nb_default}" '^[LlSsEe]$'
+  if [[ "${nb_choice,,}" == "l" ]]; then
+    NETBOX_MODE="local"
+    NETBOX_URL="http://netbox:8080"
+    NETBOX_WEB_URL="https://netbox.${HYDRA_DOMAIN}"
+    NETBOX_VERIFY_SSL="true"
+  else
+    NETBOX_MODE="external"
+    local nb_url_default
+    nb_url_default="$(env_get NETBOX_URL "")"
+    [[ "${nb_url_default}" == "http://netbox:8080" ]] && nb_url_default=""
+    ask NETBOX_URL "$(t "Adresa postojećeg NetBox-a (npr. https://netbox.firma.lan)" \
+                        "URL of the existing NetBox (e.g. https://netbox.firma.lan)")" "${nb_url_default}" "${re_url}"
+    NETBOX_URL="${NETBOX_URL%/}"
+    NETBOX_WEB_URL="${NETBOX_URL}"
+    ask NETBOX_VERIFY_SSL "$(t "Proveravati TLS sertifikat NetBox-a? (true/false; CA stavite u certs/trusted/)" \
+                               "Verify NetBox TLS certificate? (true/false; put the CA into certs/trusted/)")" \
+      "$(env_get NETBOX_VERIFY_SSL true)" '^(true|false)$'
+    # Brza provera dostupnosti (API vraća 403 bez tokena — i to znači da radi)
+    local nb_code nb_curl=(-s -o /dev/null -w '%{http_code}' --max-time 8)
+    [[ "${NETBOX_VERIFY_SSL}" == "false" ]] && nb_curl+=(-k)
+    nb_code="$(curl "${nb_curl[@]}" "${NETBOX_URL}/api/status/" 2>/dev/null || true)"
+    if [[ "${nb_code}" =~ ^(200|401|403)$ ]]; then
+      ok "$(t "NetBox API odgovara" "NetBox API responds") (HTTP ${nb_code})"
+    else
+      warn "$(t "NetBox API trenutno ne odgovara" "NetBox API does not respond right now") (HTTP ${nb_code:-000}) — $(t "proverite adresu i firewall" "check URL and firewall")"
+    fi
+  fi
+
+  # Profili kontejnera
+  local profiles=()
+  [[ "${PG_LOCAL}" == "true" ]] && profiles+=("localdb")
+  [[ "${NETBOX_MODE}" == "local" ]] && profiles+=("localnetbox")
+  COMPOSE_PROFILES="$(IFS=,; printf '%s' "${profiles[*]}")"
 
   printf '\n%s%s%s\n' "${C_BLD}" "$(t "— Kubernetes (opciono) —" "— Kubernetes (optional) —")" "${C_RST}"
   K8S_ENABLED="$(env_get K8S_ENABLED false)"
@@ -464,8 +503,16 @@ LDAP_USERS_GROUP=${LDAP_USERS_GROUP}
 LDAP_ADMINS_GROUP=${LDAP_ADMINS_GROUP}
 HYDRA_ADMIN_USER=${HYDRA_ADMIN_USER}
 
-# PostgreSQL (COMPOSE_PROFILES=localdb → kontejner; prazno → spoljni DB server)
+# NetBox (local = kontejner na Hydra serveru; external = postojeći NetBox)
+NETBOX_MODE=${NETBOX_MODE}
+NETBOX_URL=${NETBOX_URL}
+NETBOX_WEB_URL=${NETBOX_WEB_URL}
+NETBOX_VERIFY_SSL=${NETBOX_VERIFY_SSL}
+
+# Profili kontejnera: localdb (PostgreSQL kontejner), localnetbox (NetBox kontejner)
 COMPOSE_PROFILES=${COMPOSE_PROFILES}
+
+# PostgreSQL
 PG_HOST=${PG_HOST}
 PG_PORT=${PG_PORT}
 
@@ -534,6 +581,7 @@ render_templates() {
   # --- Homer ---
   sed -e "s|__HYDRA_DOMAIN__|$(sed_escape "${HYDRA_DOMAIN}")|g" \
       -e "s|__ZABBIX_WEB_URL__|$(sed_escape "${ZABBIX_WEB_URL}")|g" \
+      -e "s|__NETBOX_WEB_URL__|$(sed_escape "${NETBOX_WEB_URL}")|g" \
       "${SCRIPT_DIR}/config/homer/config.yml.tpl" > "${RUNTIME_DIR}/homer/config.yml"
   chmod 644 "${RUNTIME_DIR}/homer/config.yml"
   ok "runtime/homer/config.yml"
@@ -563,7 +611,7 @@ render_templates() {
   ok "out/clickhouse_init.sql  ($(t "sadrži lozinke — chmod 600" "contains passwords — chmod 600"))"
 
   # --- PostgreSQL na spoljnom DB serveru ---
-  if [[ -z "${COMPOSE_PROFILES}" ]]; then
+  if [[ "${PG_LOCAL}" != "true" ]]; then
     (
       umask 077
       {
@@ -628,7 +676,7 @@ option_install() {
     }
   fi
 
-  if [[ -z "${COMPOSE_PROFILES}" ]]; then
+  if [[ "${PG_LOCAL}" != "true" ]]; then
     warn "$(t "Spoljni PostgreSQL: pre nastavka pokrenite out/postgres_external_init.sql na DB serveru." \
               "External PostgreSQL: run out/postgres_external_init.sql on the DB server before continuing.")"
     confirm "$(t "Baze na DB serveru su spremne?" "Databases on the DB server are ready?")" || return 0
@@ -644,7 +692,7 @@ option_install() {
   title "$(t "Sledeći koraci" "Next steps")"
   cat <<EOF
   1. $(t "Sačekajte 3 minuta, pa pokrenite Opciju 3 (provera zdravlja)." "Wait 3 minutes, then run Option 3 (health check).")
-  2. $(t "DNS: usmerite" "DNS: point") portal/auth/keep/keep-api/netbox/superset.${HYDRA_DOMAIN} → ${HYDRA_SERVER_IP}
+  2. $(t "DNS: usmerite" "DNS: point") portal/auth/keep/keep-api/superset$([[ "${NETBOX_MODE}" == "local" ]] && printf '/netbox').${HYDRA_DOMAIN} → ${HYDRA_SERVER_IP}
   3. $(t "Otvorite" "Open") https://portal.${HYDRA_DOMAIN}
   4. $(t "Opcija 4: unesite NetBox read-only token i podesite Zabbix webhook." "Option 4: enter the NetBox read-only token and configure the Zabbix webhook.")
 EOF
@@ -776,12 +824,32 @@ option_healthcheck() {
     hc_fail "$(t "SMTP nedostupan:" "SMTP unreachable:") ${SMTP_HOST}:${SMTP_PORT}"
   fi
 
-  printf '\n%s%s%s\n' "${C_BLD}" "$(t "Konfiguracija" "Configuration")" "${C_RST}"
-  if [[ "$(cat "${SECRETS_DIR}/netbox_ro_token" 2>/dev/null)" == PENDING* ]]; then
-    hc_warn "$(t "NetBox token za HolmesGPT još nije unet → Opcija 4" "NetBox token for HolmesGPT not set yet → Option 4")"
+  printf '\n%s%s%s\n' "${C_BLD}" "NetBox (${NETBOX_MODE:-local})" "${C_RST}"
+  local nb_tok nb_auth nb_body nb_k=()
+  nb_tok="$(cat "${SECRETS_DIR}/netbox_ro_token" 2>/dev/null || true)"
+  if [[ "${NETBOX_MODE:-local}" == "external" ]]; then
+    [[ "${NETBOX_VERIFY_SSL}" == "false" ]] && nb_k=(-k)
+    if [[ -z "${nb_tok}" || "${nb_tok}" == PENDING* ]]; then
+      hc_warn "$(t "NetBox token još nije unet → Opcija 4" "NetBox token not set yet → Option 4")"
+    else
+      [[ "${nb_tok}" == nbt_* ]] && nb_auth="Bearer ${nb_tok}" || nb_auth="Token ${nb_tok}"
+      nb_body="$(curl -fsS --max-time 10 "${nb_k[@]}" -H "Authorization: ${nb_auth}" -H 'Accept: application/json' \
+        "${NETBOX_URL}/api/status/" 2>/dev/null || true)"
+      if grep -q '"netbox-version"' <<< "${nb_body}"; then
+        hc_ok "$(t "Spoljni NetBox radi, verzija" "External NetBox works, version") $(grep -oE '"netbox-version"[[:space:]]*:[[:space:]]*"[^"]+"' <<< "${nb_body}" | cut -d'"' -f4)"
+      else
+        hc_fail "$(t "Spoljni NetBox ne odgovara ili token ne radi:" "External NetBox unreachable or token invalid:") ${NETBOX_URL}"
+      fi
+    fi
   else
-    hc_ok "$(t "NetBox token je unet" "NetBox token is set")"
+    if [[ -z "${nb_tok}" || "${nb_tok}" == PENDING* ]]; then
+      hc_warn "$(t "NetBox token za HolmesGPT još nije unet → Opcija 4" "NetBox token for HolmesGPT not set yet → Option 4")"
+    else
+      hc_ok "$(t "NetBox token je unet" "NetBox token is set")"
+    fi
   fi
+
+  printf '\n%s%s%s\n' "${C_BLD}" "$(t "Konfiguracija" "Configuration")" "${C_RST}"
   local perms_bad
   perms_bad="$(find "${SECRETS_DIR}" -type f ! -perm 600 2>/dev/null | wc -l)"
   [[ "${perms_bad}" -eq 0 ]] && hc_ok "secrets/: chmod 600" || hc_fail "secrets/: ${perms_bad} $(t "fajlova nema chmod 600" "files are not chmod 600")"
@@ -804,19 +872,20 @@ option_post_install() {
 
   printf '\n%s%s%s\n' "${C_BLD}" "$(t "A) NetBox read-only token za HolmesGPT" "A) NetBox read-only token for HolmesGPT")" "${C_RST}"
   cat <<EOF
-  $(t "U NetBox-u" "In NetBox") (https://netbox.${HYDRA_DOMAIN}):
+  $(t "U NetBox-u" "In NetBox") (${NETBOX_WEB_URL:-https://netbox.${HYDRA_DOMAIN}}):
     1. $(t "Admin → Users → Add: korisnik" "Admin → Users → Add: user") 'hydra-holmes' ($(t "bez admin prava" "no admin rights"))
     2. $(t "Admin → Permissions → Add: ime 'hydra-readonly', Actions = SAMO 'Can view'," "Admin → Permissions → Add: name 'hydra-readonly', Actions = ONLY 'Can view',")
        $(t "Object types = svi (DCIM, IPAM, Circuits, Virtualization), Users = hydra-holmes" "Object types = all (DCIM, IPAM, Circuits, Virtualization), Users = hydra-holmes")
-    3. $(t "Admin → API Tokens → Add: korisnik hydra-holmes, verzija v2, 'Write enabled' ISKLJUČENO" "Admin → API Tokens → Add: user hydra-holmes, version v2, 'Write enabled' OFF")
-    4. $(t "Kopirajte token oblika" "Copy the token in the form") nbt_<key>.<token>
+    3. $(t "Admin → API Tokens → Add: korisnik hydra-holmes, 'Write enabled' ISKLJUČENO" "Admin → API Tokens → Add: user hydra-holmes, 'Write enabled' OFF")
+    4. $(t "Kopirajte token: NetBox 4.5+ daje v2 token oblika" "Copy the token: NetBox 4.5+ gives a v2 token like") nbt_<key>.<token>;
+       $(t "stariji NetBox daje v1 token od 40 heksadecimalnih znakova — oba rade." "older NetBox gives a 40-hex v1 token — both work.")
 EOF
   if confirm "$(t "Uneti NetBox token sada?" "Enter the NetBox token now?")"; then
     local tok
     while true; do
       read -r -s -p "  NetBox token (nbt_...): " tok || true; printf '\n'
-      [[ "${tok}" =~ ^nbt_[A-Za-z0-9]+\.[A-Za-z0-9]+$ ]] && break
-      warn "$(t "Očekuje se v2 token oblika nbt_<key>.<token>" "Expected a v2 token like nbt_<key>.<token>")"
+      [[ "${tok}" =~ ^nbt_[A-Za-z0-9]+\.[A-Za-z0-9]+$ || "${tok}" =~ ^[0-9a-fA-F]{40}$ ]] && break
+      warn "$(t "Očekuje se v2 token (nbt_<key>.<token>) ili v1 token (40 heks. znakova)" "Expected a v2 token (nbt_<key>.<token>) or a v1 token (40 hex chars)")"
     done
     write_secret netbox_ro_token "${tok}"
     docker compose --env-file "${ENV_FILE}" up -d --force-recreate --no-deps holmes
