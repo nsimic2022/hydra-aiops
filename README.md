@@ -176,6 +176,24 @@ Napravite kubeconfig sa tim tokenom. `install.sh` ga kopira u `secrets/kubeconfi
 
 Hydra server je **online samo dok se sve ne podigne**, zatim se izoluje.
 
+Instalacija je **vođena kroz TUI** ([gum](https://github.com/charmbracelet/gum)): meni sa
+predlogom sledećeg koraka, polja sa ponuđenim vrednostima, izbor strelicama, spinneri
+za duge korake, tabela sa pregledom svih podešavanja pre upisa i okviri sa sledećim
+koracima. Skripta sama preuzima gum (proveren sha256) u `tools/` i pakuje ga u offline
+paket. Bez gum-a radi isto, samo u običnom tekstualnom režimu (`HYDRA_NO_GUM=1`).
+
+| Taster | Radnja |
+|---|---|
+| ↑ ↓ | izbor opcije |
+| Enter | potvrda / prihvatanje ponuđene vrednosti |
+| ← → ili d / n | Da / Ne |
+| Esc ili Ctrl+C | prekid koraka i povratak u meni |
+
+```bash
+sudo ./install.sh        # meni (bira se jezik, pa korak)
+sudo ./install.sh 3      # direktno jedan korak, bez menija
+```
+
 ```bash
 git clone https://github.com/nsimic2022/hydra.git hydra-aiops
 cd hydra-aiops
@@ -189,8 +207,11 @@ sudo ./install.sh 1
 - Preuzima sve slike iz `versions.env` (fiksne verzije).
 - Pravi Superset sliku sa ClickHouse drajverom.
 - Pakuje sve u `offline-bundle/hydra-aiops-images.tar.gz` (+ `.sha256`).
+- Preuzima gum TUI za x86_64 i arm64 u `tools/`, da bi i offline instalacija imala TUI.
 
 Paket čuvajte, jer omogućava ponovnu instalaciju ili oporavak bez interneta.
+Za prenos na drugu mašinu kopirajte **ceo** folder `hydra-aiops/` (uključujući
+`offline-bundle/` i `tools/`).
 
 ### Korak 2: instalacija (radi i bez interneta)
 ```bash
@@ -200,7 +221,8 @@ Skripta redom:
 1. Učitava slike iz offline paketa (ako nedostaju) i proverava sha256.
 2. **Generiše tajne** u `secrets/`: 32 bajta entropije (`openssl rand -hex 32`), `chmod 600`.
    Postojeće tajne se nikad ne prepisuju.
-3. Pita za IP adrese (AI server, Storage server), Zabbix, SMTP, AD i PostgreSQL,
+3. Pita za IP adrese (AI server, Storage server), Zabbix, SMTP, AD, PostgreSQL i NetBox.
+   Na kraju prikazuje **tabelu sa svim podešavanjima** (Sačuvaj / Izmeni / Odustani),
    pa pravi `.env`. U `.env` **nema lozinki**.
 4. Traži lozinke i tokene (Zabbix token, AD servisni nalog, SMTP), koji idu samo u `secrets/`.
 5. Pravi TLS sertifikat (sopstvena Hydra CA) ako ga ne obezbedite sami.
@@ -298,7 +320,7 @@ docker compose restart keep-api            # restart servisa
 ```
 hydra-aiops/
 ├── README.md                     ← ovaj fajl
-├── install.sh                    ← instalacija (meni SR/EN, opcije 1–4)
+├── install.sh                    ← instalacija: gum TUI (SR/EN), opcije 1–4
 ├── docker-compose.yml            ← svi servisi Hydra servera
 ├── versions.env                  ← fiksne verzije Docker slika
 ├── .env.example                  ← primer podešavanja (pravi .env pravi install.sh)
@@ -329,7 +351,8 @@ hydra-aiops/
 ├── secrets/                      ← (generiše install.sh, NIKAD u git)
 ├── certs/                        ← (generiše install.sh, NIKAD u git)
 ├── runtime/  out/                ← (generiše install.sh, NIKAD u git)
-└── offline-bundle/               ← Docker slike za offline instalaciju
+├── offline-bundle/               ← Docker slike za offline instalaciju
+└── tools/                        ← gum TUI (preuzima install.sh; ne ide u git)
 ```
 
 > **Napomena o putanji runbook-a:** specifikacija je tražila `config/holmes/runbooks/l2_network_triage.md`.
@@ -349,5 +372,6 @@ Sve komponente su besplatne za self-hosting, bez komercijalnih licenci:
 | Redis 7.2 (fiksirana verzija; 7.4+ više nije open source) | BSD-3 |
 | Zabbix 7.0 (postojeći, nije deo ovog repozitorijuma) | AGPL 3.0 |
 | Qwen3.6 model | Apache 2.0 |
+| gum (TUI za install.sh) | MIT |
 
 Licencu za sam kod ovog repozitorijuma određuje vlasnik (predlog: Apache 2.0, dodati LICENSE fajl).

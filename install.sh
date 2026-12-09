@@ -16,8 +16,12 @@
 #    4) Posle instalacije — NetBox read-only token za HolmesGPT i podaci za
 #                           Zabbix webhook
 #
-#  Upotreba:   sudo ./install.sh            (interaktivni meni)
-#              sudo ./install.sh 3          (direktno opcija 3)
+#  Upotreba:   sudo ./install.sh            (interaktivni gum TUI meni)
+#              sudo ./install.sh 3          (direktno opcija 3, bez menija)
+#              HYDRA_NO_GUM=1 sudo ./install.sh   (običan tekstualni režim)
+#
+#  TUI: gum (charmbracelet/gum). Ako nije instaliran, skripta ga sama
+#  preuzima u tools/ (online) ili koristi kopiju iz tools/ (offline paket).
 #
 #  Zahteva: bash 4+, Docker Engine 24+, Docker Compose v2.24+, openssl, curl
 # =============================================================================
@@ -83,31 +87,183 @@ LANG_UI="sr"
 # t "srpski tekst" "english text"  → ispisuje tekst na izabranom jeziku
 t() { if [[ "${LANG_UI}" == "en" ]]; then printf '%s' "$2"; else printf '%s' "$1"; fi; }
 
-info()  { printf '%s[i]%s %s\n' "${C_BLU}" "${C_RST}" "$*"; }
-ok()    { printf '%s[OK]%s %s\n' "${C_GRN}" "${C_RST}" "$*"; }
-warn()  { printf '%s[!]%s %s\n' "${C_YLW}" "${C_RST}" "$*" >&2; }
-err()   { printf '%s[X]%s %s\n' "${C_RED}" "${C_RST}" "$*" >&2; }
-title() { printf '\n%s== %s ==%s\n' "${C_BLD}" "$*" "${C_RST}"; }
+# =============================================================================
+#  TUI sloj — gum (https://github.com/charmbracelet/gum, MIT licenca)
+# =============================================================================
+#  Ako gum postoji (u tools/bin/ ili u PATH-u), cela instalacija je vođena
+#  kroz gum: meniji, unos, izbor opcija, spinneri i tabele.
+#  Ako gum ne postoji i nema interneta, skripta radi u običnom tekstualnom
+#  režimu (iste funkcije, isti tok). HYDRA_NO_GUM=1 forsira tekstualni režim.
+# =============================================================================
+GUM_VERSION="2.0.2"
+TOOLS_DIR="${SCRIPT_DIR}/tools"
+GUM=""
+
+# Boje (ANSI 256)
+GUM_ACCENT="212"   # roze — naslovi, kursor
+GUM_MUTED="245"    # sivo — pomoćni tekst
+GUM_OKC="42"       # zeleno
+GUM_WARNC="214"    # narandžasto
+GUM_ERRC="196"     # crveno
+
+gum_arch() {
+  case "$(uname -m)" in
+    x86_64|amd64)  printf 'x86_64' ;;
+    aarch64|arm64) printf 'arm64' ;;
+    *)             return 1 ;;
+  esac
+}
+
+# Preuzima gum arhivu (uz proveru sha256) u tools/ — deo je i offline paketa
+gum_download() {
+  local arch="$1" tarball base
+  tarball="gum_${GUM_VERSION}_Linux_${arch}.tar.gz"
+  base="https://github.com/charmbracelet/gum/releases/download/v${GUM_VERSION}"
+  mkdir -p "${TOOLS_DIR}"
+  [[ -s "${TOOLS_DIR}/${tarball}" ]] && return 0
+  local dl rc=1
+  dl="$(mktemp -d)"
+  if curl -fsSL --max-time 60  -o "${dl}/checksums.txt" "${base}/checksums.txt" \
+     && curl -fsSL --max-time 120 -o "${dl}/${tarball}" "${base}/${tarball}" \
+     && ( cd "${dl}" && grep -E "  ${tarball}\$" checksums.txt | sha256sum -c --status ); then
+    mv "${dl}/${tarball}" "${TOOLS_DIR}/${tarball}"
+    mv "${dl}/checksums.txt" "${TOOLS_DIR}/gum_checksums.txt"
+    rc=0
+  fi
+  rm -rf -- "${dl:?}"
+  return "${rc}"
+}
+
+# Raspakuje gum iz tools/ (offline) ili ga prvo preuzme (online)
+gum_install_local() {
+  local arch tarball tmp
+  arch="$(gum_arch)" || return 1
+  tarball="gum_${GUM_VERSION}_Linux_${arch}.tar.gz"
+  [[ -s "${TOOLS_DIR}/${tarball}" ]] || gum_download "${arch}" || return 1
+  tmp="$(mktemp -d)"
+  if tar -xzf "${TOOLS_DIR}/${tarball}" -C "${tmp}"; then
+    mkdir -p "${TOOLS_DIR}/bin"
+    install -m 755 "$(find "${tmp}" -type f -name gum | head -n 1)" "${TOOLS_DIR}/bin/gum"
+  fi
+  rm -rf -- "${tmp:?}"
+  [[ -x "${TOOLS_DIR}/bin/gum" ]]
+}
+
+ui_init() {
+  GUM=""
+  [[ "${HYDRA_NO_GUM:-0}" == "1" ]] && return 0
+  [[ -t 0 && -t 1 ]] || return 0
+  if [[ -x "${TOOLS_DIR}/bin/gum" ]]; then
+    GUM="${TOOLS_DIR}/bin/gum"
+  elif command -v gum >/dev/null 2>&1; then
+    GUM="$(command -v gum)"
+  else
+    printf 'Pripremam gum TUI %s… / Preparing gum TUI…\n' "${GUM_VERSION}"
+    if gum_install_local 2>/dev/null; then
+      GUM="${TOOLS_DIR}/bin/gum"
+    else
+      printf 'gum nije dostupan (offline?) — tekstualni režim. / gum unavailable — text mode.\n'
+    fi
+  fi
+  # Zajedničke boje za sve gum komponente
+  export GUM_INPUT_CURSOR_FOREGROUND="${GUM_ACCENT}" GUM_INPUT_PROMPT_FOREGROUND="${GUM_ACCENT}"
+  export GUM_INPUT_HEADER_FOREGROUND="${GUM_ACCENT}" GUM_CHOOSE_HEADER_FOREGROUND="${GUM_ACCENT}"
+  export GUM_CHOOSE_CURSOR_FOREGROUND="${GUM_ACCENT}" GUM_CHOOSE_SELECTED_FOREGROUND="${GUM_ACCENT}"
+  export GUM_SPIN_SPINNER_FOREGROUND="${GUM_ACCENT}"
+  return 0
+}
+
+# Korisnik je pritisnuo Ctrl+C / Esc u gum komponenti
+ui_abort() {
+  printf '\n'
+  warn "$(t "Prekinuto. Ono što je već sačuvano (secrets/, .env) ostaje; pokrenite ponovo kad budete spremni." \
+            "Aborted. Anything already saved (secrets/, .env) is kept; run again when ready.")"
+  exit 130
+}
+
+# --- Ispis --------------------------------------------------------------------
+_line() {  # _line BOJA_GUM BOJA_ANSI OZNAKA TEKST
+  if [[ -n "${GUM}" ]]; then
+    printf '%s %s\n' "$("${GUM}" style --foreground "$1" --bold "$3")" "$4"
+  else
+    printf '%s%s%s %s\n' "$2" "$3" "${C_RST}" "$4"
+  fi
+}
+info()  { _line "${GUM_ACCENT}" "${C_BLU}" "•" "$*"; }
+ok()    { _line "${GUM_OKC}"    "${C_GRN}" "✔" "$*"; }
+warn()  { _line "${GUM_WARNC}"  "${C_YLW}" "!" "$*" >&2; }
+err()   { _line "${GUM_ERRC}"   "${C_RED}" "✘" "$*" >&2; }
 die()   { err "$*"; exit 1; }
+
+# Naslov koraka (okvir)
+title() {
+  if [[ -n "${GUM}" ]]; then
+    printf '\n'
+    "${GUM}" style --border rounded --border-foreground "${GUM_ACCENT}" --foreground "${GUM_ACCENT}" \
+      --bold --padding "0 2" "$*"
+  else
+    printf '\n%s== %s ==%s\n' "${C_BLD}" "$*" "${C_RST}"
+  fi
+}
+
+# Podnaslov sekcije unutar koraka
+section() {
+  if [[ -n "${GUM}" ]]; then
+    printf '\n'
+    "${GUM}" style --foreground "${GUM_ACCENT}" --bold "▌ $*"
+  else
+    printf '\n%s— %s —%s\n' "${C_BLD}" "$*" "${C_RST}"
+  fi
+}
+
+# Sivi pomoćni tekst
+hint() {
+  if [[ -n "${GUM}" ]]; then
+    "${GUM}" style --foreground "${GUM_MUTED}" --italic "  $*"
+  else
+    printf '  %s\n' "$*"
+  fi
+}
+
+# Okvir sa više redova (npr. sledeći koraci)
+box() {  # box BOJA red1 red2 ...
+  local color="$1"; shift
+  if [[ -n "${GUM}" ]]; then
+    "${GUM}" style --border rounded --border-foreground "${color}" --padding "1 2" --margin "1 0" "$@"
+  else
+    printf '\n'; printf '  %s\n' "$@"; printf '\n'
+  fi
+}
 
 trap 'err "$(t "Neočekivana greška u liniji" "Unexpected error at line") ${LINENO}: ${BASH_COMMAND}"' ERR
 
 # -----------------------------------------------------------------------------
-# Pomoćne funkcije za unos
+# Unos
 # -----------------------------------------------------------------------------
 
-# ask VAR "pitanje" "podrazumevano" [regex za proveru]
+# ask VAR "pitanje" "podrazumevano" [regex za proveru] ["pomoćni tekst"]
 ask() {
-  local __var="$1" __prompt="$2" __default="${3:-}" __regex="${4:-}" __answer
+  local __var="$1" __prompt="$2" __default="${3:-}" __regex="${4:-}" __hint="${5:-}" __answer __rc
   while true; do
-    if [[ -n "${__default}" ]]; then
-      read -r -p "  ${__prompt} [${__default}]: " __answer || true
+    if [[ -n "${GUM}" ]]; then
+      __rc=0
+      __answer="$("${GUM}" input --header "${__prompt}" --value "${__default}" \
+                   --placeholder "${__hint:-…}" --char-limit 0 --width 90)" || __rc=$?
+      [[ "${__rc}" -eq 0 ]] || ui_abort
       __answer="${__answer:-${__default}}"
+      printf '  %s %s\n' "$("${GUM}" style --foreground "${GUM_MUTED}" "${__prompt}:")" "${__answer}"
     else
-      read -r -p "  ${__prompt}: " __answer || true
+      [[ -n "${__hint}" ]] && printf '  (%s)\n' "${__hint}"
+      if [[ -n "${__default}" ]]; then
+        read -r -p "  ${__prompt} [${__default}]: " __answer || ui_abort
+        __answer="${__answer:-${__default}}"
+      else
+        read -r -p "  ${__prompt}: " __answer || ui_abort
+      fi
     fi
     if [[ -n "${__regex}" && ! "${__answer}" =~ ${__regex} ]]; then
       warn "$(t "Neispravan unos, pokušajte ponovo." "Invalid input, please try again.")"
+      __default="${__answer}"
       continue
     fi
     printf -v "${__var}" '%s' "${__answer}"
@@ -115,17 +271,84 @@ ask() {
   done
 }
 
+# confirm "pitanje" [podrazumevano: no|yes] — vraća 0 za DA
+confirm() {
+  local question="$1" default="${2:-no}" rc=0 answer
+  if [[ -n "${GUM}" ]]; then
+    local def_flag="--default=false"
+    [[ "${default}" == "yes" ]] && def_flag="--default=true"
+    "${GUM}" confirm "${question}" "${def_flag}" \
+      --affirmative "$(t "Da" "Yes")" --negative "$(t "Ne" "No")" || rc=$?
+    [[ "${rc}" -eq 130 ]] && ui_abort
+    printf '  %s %s\n' "$("${GUM}" style --foreground "${GUM_MUTED}" "${question}")" \
+      "$([[ "${rc}" -eq 0 ]] && t "Da" "Yes" || t "Ne" "No")"
+    return "${rc}"
+  fi
+  local hintyn="[d/N]"; [[ "${default}" == "yes" ]] && hintyn="[D/n]"
+  read -r -p "  ${question} ${hintyn}: " answer || ui_abort
+  [[ -z "${answer}" && "${default}" == "yes" ]] && return 0
+  [[ "${answer,,}" =~ ^(d|da|y|yes)$ ]]
+}
+
+# choose VAR "pitanje" PODRAZUMEVANA_VREDNOST "Opis 1|vrednost1" "Opis 2|vrednost2" ...
+choose() {
+  local __var="$1" __prompt="$2" __default="$3"; shift 3
+  local __opts=("$@") __o __labels=() __values=() __sel="" __answer __rc=0 __i
+  for __o in "${__opts[@]}"; do
+    __labels+=("${__o%%|*}"); __values+=("${__o#*|}")
+    [[ "${__o#*|}" == "${__default}" ]] && __sel="${__o%%|*}"
+  done
+  if [[ -n "${GUM}" ]]; then
+    local __args=(choose --header "${__prompt}" --label-delimiter "|" --height 12)
+    [[ -n "${__sel}" ]] && __args+=(--selected "${__sel}")
+    __answer="$("${GUM}" "${__args[@]}" "${__opts[@]}")" || __rc=$?
+    [[ "${__rc}" -eq 0 && -n "${__answer}" ]] || ui_abort
+    for __i in "${!__values[@]}"; do
+      if [[ "${__values[${__i}]}" == "${__answer}" ]]; then
+        printf '  %s %s\n' "$("${GUM}" style --foreground "${GUM_MUTED}" "${__prompt}")" "${__labels[${__i}]}"
+      fi
+    done
+  else
+    printf '  %s\n' "${__prompt}"
+    for __i in "${!__labels[@]}"; do
+      printf '    %d) %s%s\n' "$((__i + 1))" "${__labels[${__i}]}" \
+        "$([[ "${__values[${__i}]}" == "${__default}" ]] && printf ' *')"
+    done
+    while true; do
+      read -r -p "  $(t "Izbor" "Choice") [*]: " __answer || ui_abort   # EOF (nema terminala) → prekid
+      if [[ -z "${__answer}" && -n "${__default}" ]]; then __answer="${__default}"; break; fi
+      if [[ "${__answer}" =~ ^[0-9]+$ ]] && (( __answer >= 1 && __answer <= ${#__values[@]} )); then
+        __answer="${__values[$((__answer - 1))]}"; break
+      fi
+      warn "$(t "Neispravan izbor." "Invalid choice.")"
+    done
+  fi
+  printf -v "${__var}" '%s' "${__answer}"
+}
+
+# ask_password VAR "pitanje" — skriven unos (gum --password ili read -s)
+ask_password() {
+  local __var="$1" __prompt="$2" __value __rc=0
+  if [[ -n "${GUM}" ]]; then
+    __value="$("${GUM}" input --password --header "${__prompt}" --placeholder "••••••••" --char-limit 0 --width 90)" || __rc=$?
+    [[ "${__rc}" -eq 0 ]] || ui_abort
+    printf '  %s %s\n' "$("${GUM}" style --foreground "${GUM_MUTED}" "${__prompt}:")" \
+      "$([[ -n "${__value}" ]] && t "(uneto)" "(set)" || t "(prazno)" "(empty)")"
+  else
+    read -r -s -p "  ${__prompt}: " __value || ui_abort
+    printf '\n'
+  fi
+  printf -v "${__var}" '%s' "${__value}"
+}
+
 # ask_secret IME_FAJLA "pitanje" [dozvoli_prazno=0]
 ask_secret() {
   local name="$1" prompt="$2" allow_empty="${3:-0}" value file="${SECRETS_DIR}/$1"
-  if [[ -s "${file}" ]]; then
-    local change
-    read -r -p "  ${prompt} — $(t "već postoji. Promeniti? [d/N]" "already set. Change? [y/N]"): " change || true
-    [[ "${change,,}" =~ ^(d|da|y|yes)$ ]] || return 0
+  if [[ -s "${file}" && "$(cat "${file}")" != PENDING* ]]; then
+    confirm "${prompt} — $(t "već je unet. Promeniti?" "already set. Change?")" || return 0
   fi
   while true; do
-    read -r -s -p "  ${prompt}: " value || true
-    printf '\n'
+    ask_password value "${prompt}"
     if [[ -z "${value}" && "${allow_empty}" != "1" ]]; then
       warn "$(t "Vrednost ne sme biti prazna." "Value must not be empty.")"
       continue
@@ -142,10 +365,28 @@ write_secret() {
   chmod 600 "${file}"
 }
 
-confirm() {
-  local answer
-  read -r -p "  $1 [d/N]: " answer || true
-  [[ "${answer,,}" =~ ^(d|da|y|yes)$ ]]
+# run_step "opis" komanda [argumenti...] — spinner dok traje; izlaz samo ako ne uspe
+run_step() {
+  local step_title="$1"; shift
+  if [[ -n "${GUM}" ]]; then
+    local cmd=("$@")
+    # gum spin pokreće spoljni proces — bash funkciju prosleđujemo kroz "export -f"
+    if declare -F "$1" >/dev/null; then
+      # shellcheck disable=SC2163  # namerno: izvozi funkciju čije je ime u $1
+      export -f "$1"
+      export TOOLS_DIR GUM_VERSION
+      cmd=(bash -c '"$@"' _ "$@")
+    fi
+    if "${GUM}" spin --spinner dot --title " ${step_title}" --show-error -- "${cmd[@]}"; then
+      ok "${step_title}"
+    else
+      err "${step_title}"
+      return 1
+    fi
+  else
+    info "${step_title}"
+    "$@"
+  fi
 }
 
 # Escape za sed zamenu (/, &, \ i novi red)
@@ -154,6 +395,11 @@ sed_escape() { printf '%s' "$1" | sed -e 's/[\/&|\\]/\\&/g'; }
 # Učitava vrednost iz postojećeg .env (za podrazumevane vrednosti pri ponovnom pokretanju)
 env_get() {
   local key="$1" default="${2:-}" line
+  # Vrednost uneta ranije u ovom pokretanju (izbor "Izmeni" na pregledu) ima prednost
+  if [[ "${HYDRA_EDIT_PASS:-0}" == "1" && -n "${!key:-}" ]]; then
+    printf '%s' "${!key}"
+    return 0
+  fi
   if [[ -f "${ENV_FILE}" ]]; then
     line="$(grep -E "^${key}=" "${ENV_FILE}" | tail -n 1 || true)"
     if [[ -n "${line}" ]]; then
@@ -213,35 +459,54 @@ option_online_staging() {
   source "${VERSIONS_FILE}"
   mkdir -p "${BUNDLE_DIR}"
 
-  info "$(t "Preuzimam Docker slike…" "Pulling Docker images…")"
+  section "$(t "Docker slike" "Docker images")"
   local img
   while read -r img; do
     [[ "${img}" == "${SUPERSET_IMAGE}" ]] && continue   # lokalna slika, gradi se ispod
-    info "  docker pull ${img}"
-    docker pull "${img}"
+    run_step "docker pull ${img}" docker pull --quiet "${img}" \
+      || die "$(t "Preuzimanje nije uspelo — proverite ime/verziju u versions.env i internet." \
+                  "Pull failed — check name/version in versions.env and internet access.")"
   done < <(list_images)
 
-  info "$(t "Pravim Superset sliku sa ClickHouse drajverom…" "Building Superset image with ClickHouse driver…")"
-  docker build \
-    --build-arg "SUPERSET_BASE_IMAGE=${SUPERSET_BASE_IMAGE}" \
-    -t "${SUPERSET_IMAGE}" \
-    "${SCRIPT_DIR}/config/superset"
+  run_step "$(t "Gradim Superset sliku sa ClickHouse drajverom" "Building Superset image with ClickHouse driver")" \
+    docker build --quiet \
+      --build-arg "SUPERSET_BASE_IMAGE=${SUPERSET_BASE_IMAGE}" \
+      -t "${SUPERSET_IMAGE}" \
+      "${SCRIPT_DIR}/config/superset" \
+    || die "$(t "Izgradnja Superset slike nije uspela." "Superset image build failed.")"
 
-  info "$(t "Pakujem slike u" "Saving images to") ${BUNDLE_FILE} ($(t "može potrajati" "this may take a while"))…"
+  section "$(t "gum TUI za offline instalaciju" "gum TUI for offline install")"
+  local arch
+  for arch in x86_64 arm64; do
+    run_step "gum ${GUM_VERSION} (${arch})" gum_download "${arch}" \
+      || warn "$(t "gum za" "gum for") ${arch} $(t "nije preuzet — offline instalacija će koristiti tekstualni režim." "not downloaded — offline install will use text mode.")"
+  done
+
+  section "$(t "Offline paket" "Offline bundle")"
   local images=()
   while read -r img; do
     [[ "${img}" == "${SUPERSET_BASE_IMAGE}" ]] && continue   # dovoljna je izgrađena slika
     images+=("${img}")
   done < <(list_images)
 
-  docker save "${images[@]}" | gzip -1 > "${BUNDLE_FILE}.tmp"
-  mv "${BUNDLE_FILE}.tmp" "${BUNDLE_FILE}"
-  ( cd "${BUNDLE_DIR}" && sha256sum "$(basename "${BUNDLE_FILE}")" > "$(basename "${BUNDLE_FILE}").sha256" )
+  run_step "$(t "Pakujem" "Packing") ${#images[@]} $(t "slika u" "images into") offline-bundle/ ($(t "nekoliko minuta" "a few minutes"))" \
+    bash -c 'out="$1"; shift; docker save "$@" | gzip -1 > "${out}.tmp" && mv "${out}.tmp" "${out}"' \
+      _ "${BUNDLE_FILE}" "${images[@]}" \
+    || die "$(t "Pakovanje nije uspelo (dovoljno prostora na disku?)." "Packing failed (enough disk space?).")"
+  run_step "$(t "Računam sha256 kontrolnu sumu" "Computing sha256 checksum")" \
+    bash -c 'cd "$1" && sha256sum "$2" > "$2.sha256"' _ "${BUNDLE_DIR}" "$(basename "${BUNDLE_FILE}")"
   printf '%s\n' "${images[@]}" > "${BUNDLE_DIR}/images.txt"
 
-  ok "$(t "Offline paket je spreman:" "Offline bundle ready:") ${BUNDLE_FILE} ($(du -h "${BUNDLE_FILE}" | cut -f1))"
-  info "$(t "Za prenos na drugu mašinu kopirajte CEO direktorijum hydra-aiops/ (sa offline-bundle/)." \
-            "To move to another machine copy the WHOLE hydra-aiops/ directory (including offline-bundle/).")"
+  box "${GUM_OKC}" \
+    "$(t "Offline paket je spreman" "Offline bundle is ready")" \
+    "" \
+    "  ${BUNDLE_FILE}" \
+    "  $(du -h "${BUNDLE_FILE}" | cut -f1), ${#images[@]} $(t "slika" "images") + gum TUI" \
+    "" \
+    "$(t "Za prenos na drugu mašinu kopirajte CEO folder hydra-aiops/" "To move to another machine copy the WHOLE hydra-aiops/ folder")" \
+    "$(t "(zajedno sa offline-bundle/ i tools/)." "(including offline-bundle/ and tools/).")" \
+    "" \
+    "$(t "Sledeće: Opcija 2 — Instalacija" "Next: Option 2 — Install")"
 }
 
 # Učitava slike iz offline paketa ako neka nedostaje
@@ -261,13 +526,13 @@ load_offline_bundle_if_needed() {
 
   if [[ -f "${BUNDLE_FILE}" ]]; then
     if [[ -f "${BUNDLE_FILE}.sha256" ]]; then
-      info "$(t "Proveravam integritet paketa (sha256)…" "Verifying bundle integrity (sha256)…")"
-      ( cd "${BUNDLE_DIR}" && sha256sum -c "$(basename "${BUNDLE_FILE}").sha256" ) \
+      run_step "$(t "Proveravam integritet paketa (sha256)" "Verifying bundle integrity (sha256)")" \
+        bash -c 'cd "$1" && sha256sum -c --status "$2.sha256"' _ "${BUNDLE_DIR}" "$(basename "${BUNDLE_FILE}")" \
         || die "$(t "Paket je oštećen (sha256 se ne slaže)." "Bundle is corrupted (sha256 mismatch).")"
     fi
-    info "$(t "Učitavam slike iz offline paketa…" "Loading images from the offline bundle…")"
-    gunzip -c "${BUNDLE_FILE}" | docker load
-    ok "$(t "Slike su učitane." "Images loaded.")"
+    run_step "$(t "Učitavam slike iz offline paketa (nekoliko minuta)" "Loading images from the offline bundle (a few minutes)")" \
+      bash -c 'gunzip -c "$1" | docker load' _ "${BUNDLE_FILE}" \
+      || die "$(t "Učitavanje slika nije uspelo." "Loading images failed.")"
   else
     warn "$(t "Offline paket ne postoji, a neke slike nedostaju." "Offline bundle missing and some images are not present.")"
     if confirm "$(t "Preuzeti slike sa interneta sada (Opcija 1)?" "Pull images from the internet now (Option 1)?")"; then
@@ -305,21 +570,21 @@ generate_secrets() {
 
 collect_configuration() {
   title "$(t "Podešavanja okruženja (.env)" "Environment settings (.env)")"
-  info "$(t "Enter = prihvati vrednost u [zagradama]." "Enter = accept the value in [brackets].")"
+  hint "$(t "Enter = prihvati ponuđenu vrednost · Esc/Ctrl+C = prekid" "Enter = accept the suggested value · Esc/Ctrl+C = abort")"
 
   local re_ip='^([0-9]{1,3}\.){3}[0-9]{1,3}$'
   local re_domain='^[a-zA-Z0-9]([a-zA-Z0-9.-]*[a-zA-Z0-9])?$'
   local re_url='^https?://[^[:space:]]+$'
   local re_port='^[0-9]{1,5}$'
 
-  printf '\n%s%s%s\n' "${C_BLD}" "$(t "— Hydra server —" "— Hydra server —")" "${C_RST}"
+  section "$(t "Hydra server" "Hydra server")"
   ask HYDRA_DOMAIN "$(t "Bazni domen (npr. hydra.firma.lan)" "Base domain (e.g. hydra.firma.lan)")" "$(env_get HYDRA_DOMAIN hydra.firma.lan)" "${re_domain}"
   local default_ip
   default_ip="$(env_get HYDRA_SERVER_IP "$(hostname -I 2>/dev/null | awk '{print $1}')")"
   ask HYDRA_SERVER_IP "$(t "IP adresa ovog (Hydra) servera" "IP address of this (Hydra) server")" "${default_ip}" "${re_ip}"
   ask TZ "$(t "Vremenska zona" "Time zone")" "$(env_get TZ Europe/Belgrade)"
 
-  printf '\n%s%s%s\n' "${C_BLD}" "$(t "— AI server (vLLM) —" "— AI server (vLLM) —")" "${C_RST}"
+  section "$(t "AI server (vLLM)" "AI server (vLLM)")"
   local ai_ip ai_port
   ai_ip="$(env_get AI_LLM_BASE_URL "" | sed -E 's#^https?://([^:/]+).*#\1#')"
   ai_port="$(env_get AI_LLM_BASE_URL "" | sed -nE 's#^https?://[^:/]+:([0-9]+).*#\1#p')"
@@ -331,52 +596,62 @@ collect_configuration() {
   detected_model="$(curl -fsS --max-time 5 "${AI_LLM_BASE_URL}/models" 2>/dev/null \
     | grep -oE '"id"[[:space:]]*:[[:space:]]*"[^"]+"' | head -n 1 | sed -E 's/.*"([^"]+)"$/\1/' || true)"
   if [[ -n "${detected_model}" ]]; then
-    ok "$(t "Pronađen model na AI serveru:" "Model found on AI server:") ${detected_model}"
+    ok "$(t "AI server odgovara, model:" "AI server responds, model:") ${detected_model}"
+  else
+    warn "$(t "AI server trenutno ne odgovara na" "AI server does not respond at") ${AI_LLM_BASE_URL}/models — $(t "unesite ime modela ručno" "enter the model name manually")"
   fi
   ask AI_LLM_MODEL "$(t "Ime modela (kako ga vraća /v1/models)" "Model name (as returned by /v1/models)")" \
     "$(env_get AI_LLM_MODEL "${detected_model:-Qwen/Qwen3.6-35B-A3B}")"
   ask AI_MAX_CONTEXT "$(t "Maks. kontekst u tokenima (<= --max-model-len)" "Max context tokens (<= --max-model-len)")" "$(env_get AI_MAX_CONTEXT 131072)" '^[0-9]+$'
 
-  printf '\n%s%s%s\n' "${C_BLD}" "$(t "— Storage server (ClickHouse) —" "— Storage server (ClickHouse) —")" "${C_RST}"
+  section "$(t "Storage server (ClickHouse)" "Storage server (ClickHouse)")"
   ask CLICKHOUSE_HOST "$(t "IP adresa Storage servera" "Storage server IP address")" "$(env_get CLICKHOUSE_HOST)" "${re_ip}"
   ask CLICKHOUSE_HTTP_PORT "$(t "ClickHouse HTTP port" "ClickHouse HTTP port")" "$(env_get CLICKHOUSE_HTTP_PORT 8123)" "${re_port}"
 
-  printf '\n%s%s%s\n' "${C_BLD}" "— Zabbix 7.0 —" "${C_RST}"
+  section "Zabbix 7.0"
   ask ZABBIX_WEB_URL "$(t "Web adresa Zabbix-a (npr. https://zabbix.firma.lan)" "Zabbix web URL (e.g. https://zabbix.firma.lan)")" "$(env_get ZABBIX_WEB_URL)" "${re_url}"
   ZABBIX_WEB_URL="${ZABBIX_WEB_URL%/}"
   ask ZABBIX_API_URL "$(t "Puna adresa Zabbix API-ja" "Full Zabbix API URL")" "$(env_get ZABBIX_API_URL "${ZABBIX_WEB_URL}/api_jsonrpc.php")" "${re_url}"
   ZABBIX_ORIGIN="$(printf '%s' "${ZABBIX_API_URL}" | sed -E 's#^(https?://[^/]+).*#\1#')"
   ZABBIX_API_PATH="/$(printf '%s' "${ZABBIX_API_URL}" | sed -E 's#^https?://[^/]+/?##')"
-  ask ZABBIX_VERIFY_SSL "$(t "Proveravati Zabbix TLS sertifikat? (true/false)" "Verify Zabbix TLS certificate? (true/false)")" "$(env_get ZABBIX_VERIFY_SSL true)" '^(true|false)$'
+  choose ZABBIX_VERIFY_SSL "$(t "Provera Zabbix TLS sertifikata" "Zabbix TLS certificate verification")" "$(env_get ZABBIX_VERIFY_SSL true)" \
+    "$(t "Da — proveravaj (preporučeno; CA stavite u certs/trusted/)" "Yes — verify (recommended; put the CA into certs/trusted/)")|true" \
+    "$(t "Ne — samopotpisan sertifikat" "No — self-signed certificate")|false"
   ask ZABBIX_SOURCE_CIDRS "$(t "IP/CIDR sa kojih Zabbix šalje webhook (zarezom odvojeno)" "IP/CIDR the Zabbix webhook comes from (comma separated)")" \
     "$(env_get ZABBIX_SOURCE_CIDRS)" '^[0-9./,:a-fA-F ]+$'
   ZABBIX_SOURCE_CIDRS="${ZABBIX_SOURCE_CIDRS// /}"
 
-  printf '\n%s%s%s\n' "${C_BLD}" "$(t "— Email (SMTP) —" "— Email (SMTP) —")" "${C_RST}"
+  section "$(t "Email (SMTP)" "Email (SMTP)")"
   ask SMTP_HOST "$(t "SMTP server" "SMTP server")" "$(env_get SMTP_HOST)" "${re_domain}"
   ask SMTP_PORT "$(t "SMTP port" "SMTP port")" "$(env_get SMTP_PORT 587)" "${re_port}"
-  ask SMTP_ENCRYPTION "$(t "Enkripcija (TLS=STARTTLS, SSL, None)" "Encryption (TLS=STARTTLS, SSL, None)")" "$(env_get SMTP_ENCRYPTION TLS)" '^(TLS|SSL|None)$'
+  choose SMTP_ENCRYPTION "$(t "SMTP enkripcija" "SMTP encryption")" "$(env_get SMTP_ENCRYPTION TLS)" \
+    "STARTTLS (port 587)|TLS" \
+    "SSL/TLS (port 465)|SSL" \
+    "$(t "Bez enkripcije (port 25, samo interni relay)" "None (port 25, internal relay only)")|None"
   ask SMTP_USER "$(t "SMTP korisnik (prazno = bez prijave)" "SMTP user (empty = no auth)")" "$(env_get SMTP_USER "")"
   ask MAIL_FROM "$(t "Pošiljalac (From)" "Sender (From)")" "$(env_get MAIL_FROM "hydra-aiops@${HYDRA_DOMAIN#*.}")" '^[^@[:space:]]+@[^@[:space:]]+$'
   ask MAIL_TO "$(t "Primaoci AI izveštaja (zarezom odvojeni)" "AI report recipients (comma separated)")" "$(env_get MAIL_TO)" '^[^[:space:]]+@[^[:space:]]+$'
   MAIL_TO="${MAIL_TO// /}"
 
-  printf '\n%s%s%s\n' "${C_BLD}" "— Active Directory —" "${C_RST}"
+  section "Active Directory"
   ask LDAP_URL "$(t "LDAPS adresa domain controller-a" "Domain controller LDAPS URL")" "$(env_get LDAP_URL "ldaps://dc01.${HYDRA_DOMAIN#*.}:636")" '^ldaps?://.+$'
   LDAP_TLS_SERVER_NAME="$(printf '%s' "${LDAP_URL}" | sed -E 's#^ldaps?://([^:/]+).*#\1#')"
-  ask LDAP_TLS_SKIP_VERIFY "$(t "Preskočiti proveru AD sertifikata? (false preporučeno)" "Skip AD certificate check? (false recommended)")" "$(env_get LDAP_TLS_SKIP_VERIFY false)" '^(true|false)$'
+  choose LDAP_TLS_SKIP_VERIFY "$(t "Provera sertifikata domain controller-a" "Domain controller certificate verification")" "$(env_get LDAP_TLS_SKIP_VERIFY false)" \
+    "$(t "Proveravaj (preporučeno; CA stavite u certs/trusted/)" "Verify (recommended; put the CA into certs/trusted/)")|false" \
+    "$(t "Ne proveravaj (samo za test)" "Do not verify (testing only)")|true"
   ask LDAP_BASE_DN "Base DN (DC=firma,DC=lan)" "$(env_get LDAP_BASE_DN)" '^.+=.+$'
   ask LDAP_BIND_USER "$(t "DN servisnog naloga za čitanje AD-a" "Service account DN for AD reads")" "$(env_get LDAP_BIND_USER "CN=svc-hydra,OU=Service Accounts,${LDAP_BASE_DN}")" '^.+=.+$'
   ask LDAP_USERS_GROUP "$(t "AD grupa korisnika (L2/L3)" "AD users group (L2/L3)")" "$(env_get LDAP_USERS_GROUP Hydra-Users)"
   ask LDAP_ADMINS_GROUP "$(t "AD grupa administratora" "AD admins group")" "$(env_get LDAP_ADMINS_GROUP Hydra-Admins)"
   ask HYDRA_ADMIN_USER "$(t "AD korisničko ime prvog administratora (sAMAccountName)" "AD username of the first admin (sAMAccountName)")" "$(env_get HYDRA_ADMIN_USER)" '^[A-Za-z0-9._-]+$'
 
-  printf '\n%s%s%s\n' "${C_BLD}" "— PostgreSQL —" "${C_RST}"
-  local pg_default="L"
-  [[ "$(env_get COMPOSE_PROFILES localdb)" == *localdb* ]] || pg_default="S"
-  local pg_choice
-  ask pg_choice "$(t "PostgreSQL Lokalno (kontejner) ili na Spoljnom DB serveru? [L/S]" "PostgreSQL Local (container) or External DB server? [L/S]")" "${pg_default}" '^[LlSsEe]$'
-  if [[ "${pg_choice,,}" == "l" ]]; then
+  section "PostgreSQL"
+  local pg_default="local" pg_choice
+  [[ "$(env_get COMPOSE_PROFILES localdb)" == *localdb* ]] || pg_default="external"
+  choose pg_choice "$(t "Gde radi PostgreSQL?" "Where does PostgreSQL run?")" "${pg_default}" \
+    "$(t "Kontejner na Hydra serveru (najjednostavnije)" "Container on the Hydra server (simplest)")|local" \
+    "$(t "Postojeći DB server" "Existing DB server")|external"
+  if [[ "${pg_choice}" == "local" ]]; then
     PG_LOCAL="true"; PG_HOST="postgres"; PG_PORT="5432"
   else
     PG_LOCAL="false"
@@ -384,12 +659,12 @@ collect_configuration() {
     ask PG_PORT "$(t "PostgreSQL port" "PostgreSQL port")" "$(env_get PG_PORT 5432)" "${re_port}"
   fi
 
-  printf '\n%s%s%s\n' "${C_BLD}" "— NetBox —" "${C_RST}"
-  local nb_default="L" nb_choice
-  [[ "$(env_get NETBOX_MODE local)" == "external" ]] && nb_default="S"
-  ask nb_choice "$(t "NetBox Lokalno (novi kontejner) ili koristiti postojeći Spoljni NetBox? [L/S]" \
-                     "NetBox Local (new container) or use an existing External NetBox? [L/S]")" "${nb_default}" '^[LlSsEe]$'
-  if [[ "${nb_choice,,}" == "l" ]]; then
+  section "NetBox"
+  local nb_choice
+  choose nb_choice "$(t "Koji NetBox koristi Hydra?" "Which NetBox does Hydra use?")" "$(env_get NETBOX_MODE local)" \
+    "$(t "Novi NetBox kontejner na Hydra serveru" "New NetBox container on the Hydra server")|local" \
+    "$(t "Postojeći NetBox van Docker-a (samo čitanje preko API-ja)" "Existing NetBox outside Docker (read-only via API)")|external"
+  if [[ "${nb_choice}" == "local" ]]; then
     NETBOX_MODE="local"
     NETBOX_URL="http://netbox:8080"
     NETBOX_WEB_URL="https://netbox.${HYDRA_DOMAIN}"
@@ -403,9 +678,9 @@ collect_configuration() {
                         "URL of the existing NetBox (e.g. https://netbox.firma.lan)")" "${nb_url_default}" "${re_url}"
     NETBOX_URL="${NETBOX_URL%/}"
     NETBOX_WEB_URL="${NETBOX_URL}"
-    ask NETBOX_VERIFY_SSL "$(t "Proveravati TLS sertifikat NetBox-a? (true/false; CA stavite u certs/trusted/)" \
-                               "Verify NetBox TLS certificate? (true/false; put the CA into certs/trusted/)")" \
-      "$(env_get NETBOX_VERIFY_SSL true)" '^(true|false)$'
+    choose NETBOX_VERIFY_SSL "$(t "Provera TLS sertifikata NetBox-a" "NetBox TLS certificate verification")" "$(env_get NETBOX_VERIFY_SSL true)" \
+      "$(t "Da — proveravaj (preporučeno; CA stavite u certs/trusted/)" "Yes — verify (recommended; put the CA into certs/trusted/)")|true" \
+      "$(t "Ne — samopotpisan sertifikat" "No — self-signed certificate")|false"
     # Brza provera dostupnosti (API vraća 403 bez tokena — i to znači da radi)
     local nb_code nb_curl=(-s -o /dev/null -w '%{http_code}' --max-time 8)
     [[ "${NETBOX_VERIFY_SSL}" == "false" ]] && nb_curl+=(-k)
@@ -423,9 +698,10 @@ collect_configuration() {
   [[ "${NETBOX_MODE}" == "local" ]] && profiles+=("localnetbox")
   COMPOSE_PROFILES="$(IFS=,; printf '%s' "${profiles[*]}")"
 
-  printf '\n%s%s%s\n' "${C_BLD}" "$(t "— Kubernetes (opciono) —" "— Kubernetes (optional) —")" "${C_RST}"
+  section "$(t "Kubernetes (opciono)" "Kubernetes (optional)")"
   K8S_ENABLED="$(env_get K8S_ENABLED false)"
-  if confirm "$(t "Da li HolmesGPT treba read-only pristup Kubernetes-u?" "Should HolmesGPT get read-only Kubernetes access?")"; then
+  if confirm "$(t "Da li HolmesGPT treba read-only pristup Kubernetes-u?" "Should HolmesGPT get read-only Kubernetes access?")" \
+       "$([[ "${K8S_ENABLED}" == "true" ]] && echo yes || echo no)"; then
     local kpath
     ask kpath "$(t "Putanja do read-only kubeconfig fajla (ClusterRole view)" "Path to read-only kubeconfig (ClusterRole view)")" "${SECRETS_DIR}/kubeconfig"
     if [[ -s "${kpath}" ]]; then
@@ -450,6 +726,46 @@ collect_manual_secrets() {
     ask_secret smtp_password "$(t "SMTP lozinka" "SMTP password")"
   fi
   ask_secret llm_api_key "$(t "vLLM API ključ (Enter ako ga nema)" "vLLM API key (Enter if none)")" 1
+}
+
+# Tabela svih podešavanja pre upisa; vraća 0 = sačuvaj, 1 = izmeni
+review_configuration() {
+  title "$(t "Pregled podešavanja" "Settings review")"
+  local rows=(
+    "$(t "Bazni domen" "Base domain")|${HYDRA_DOMAIN}"
+    "$(t "IP Hydra servera" "Hydra server IP")|${HYDRA_SERVER_IP}"
+    "$(t "AI server" "AI server")|${AI_LLM_BASE_URL}"
+    "$(t "Model" "Model")|${AI_LLM_MODEL} (ctx ${AI_MAX_CONTEXT})"
+    "$(t "Storage server" "Storage server")|${CLICKHOUSE_HOST}:${CLICKHOUSE_HTTP_PORT}"
+    "Zabbix API|${ZABBIX_API_URL}"
+    "$(t "Zabbix webhook sa" "Zabbix webhook from")|${ZABBIX_SOURCE_CIDRS}"
+    "SMTP|${SMTP_HOST}:${SMTP_PORT} (${SMTP_ENCRYPTION})"
+    "$(t "Email primaoci" "Email recipients")|${MAIL_TO}"
+    "Active Directory|${LDAP_URL}"
+    "Base DN|${LDAP_BASE_DN}"
+    "$(t "AD grupe" "AD groups")|${LDAP_USERS_GROUP}, ${LDAP_ADMINS_GROUP}"
+    "$(t "Prvi admin" "First admin")|${HYDRA_ADMIN_USER}"
+    "PostgreSQL|$([[ "${PG_LOCAL}" == "true" ]] && t "kontejner" "container" || printf '%s:%s' "${PG_HOST}" "${PG_PORT}")"
+    "NetBox|$([[ "${NETBOX_MODE}" == "local" ]] && t "kontejner" "container" || printf '%s' "${NETBOX_URL}")"
+    "Kubernetes|$([[ "${K8S_ENABLED}" == "true" ]] && t "da (read-only)" "yes (read-only)" || t "ne" "no")"
+  )
+  if [[ -n "${GUM}" ]]; then
+    printf '%s\n' "${rows[@]}" | "${GUM}" table --print --separator "|" --border rounded \
+      --border.foreground "${GUM_ACCENT}" --columns "$(t "Podešavanje" "Setting"),$(t "Vrednost" "Value")"
+  else
+    local r
+    for r in "${rows[@]}"; do printf '  %-22s %s\n' "${r%%|*}" "${r#*|}"; done
+  fi
+  local action
+  choose action "$(t "Šta dalje?" "What next?")" "save" \
+    "$(t "Sačuvaj i nastavi" "Save and continue")|save" \
+    "$(t "Izmeni podešavanja" "Edit settings")|edit" \
+    "$(t "Odustani (ništa se ne upisuje)" "Cancel (nothing is written)")|cancel"
+  case "${action}" in
+    save)   return 0 ;;
+    edit)   return 1 ;;
+    *)      ui_abort ;;
+  esac
 }
 
 write_env_file() {
@@ -656,7 +972,12 @@ option_install() {
   check_prerequisites
   load_offline_bundle_if_needed
   generate_secrets
-  collect_configuration
+  HYDRA_EDIT_PASS=0
+  while true; do
+    collect_configuration
+    review_configuration && break
+    HYDRA_EDIT_PASS=1   # sledeći prolaz nudi upravo unete vrednosti
+  done
   collect_manual_secrets
   write_env_file
   generate_certificates
@@ -683,19 +1004,21 @@ option_install() {
   fi
 
   title "$(t "Pokrećem Hydra AIOps" "Starting Hydra AIOps")"
-  docker compose --env-file "${ENV_FILE}" config --quiet \
-    || die "$(t "docker-compose.yml nije ispravan sa ovim .env (vidi grešku iznad)." "docker-compose.yml invalid with this .env (see error above).")"
-  docker compose --env-file "${ENV_FILE}" up -d --pull never --no-build
-  ok "$(t "Kontejneri su pokrenuti. Prvo pokretanje traje 2–4 minuta (migracije baza)." \
-          "Containers started. First start takes 2–4 minutes (database migrations).")"
+  run_step "$(t "Provera docker-compose.yml" "Validating docker-compose.yml")" \
+    docker compose --env-file "${ENV_FILE}" config --quiet \
+    || die "$(t "docker-compose.yml nije ispravan sa ovim .env." "docker-compose.yml invalid with this .env.")"
+  run_step "$(t "Pokrećem kontejnere (bez interneta)" "Starting containers (offline)")" \
+    docker compose --env-file "${ENV_FILE}" up -d --pull never --no-build --quiet-pull \
+    || die "$(t "Pokretanje nije uspelo — pogledajte: docker compose logs" "Start failed — see: docker compose logs")"
 
-  title "$(t "Sledeći koraci" "Next steps")"
-  cat <<EOF
-  1. $(t "Sačekajte 3 minuta, pa pokrenite Opciju 3 (provera zdravlja)." "Wait 3 minutes, then run Option 3 (health check).")
-  2. $(t "DNS: usmerite" "DNS: point") portal/auth/keep/keep-api/superset$([[ "${NETBOX_MODE}" == "local" ]] && printf '/netbox').${HYDRA_DOMAIN} → ${HYDRA_SERVER_IP}
-  3. $(t "Otvorite" "Open") https://portal.${HYDRA_DOMAIN}
-  4. $(t "Opcija 4: unesite NetBox read-only token i podesite Zabbix webhook." "Option 4: enter the NetBox read-only token and configure the Zabbix webhook.")
-EOF
+  box "${GUM_OKC}" \
+    "$(t "Hydra AIOps je pokrenut 🎉" "Hydra AIOps is running 🎉")" \
+    "" \
+    "1. $(t "Sačekajte ~3 minuta (prve migracije baza), pa Opcija 3." "Wait ~3 minutes (first DB migrations), then Option 3.")" \
+    "2. DNS: portal, auth, keep, keep-api, superset$([[ "${NETBOX_MODE}" == "local" ]] && printf ', netbox')" \
+    "   .${HYDRA_DOMAIN} → ${HYDRA_SERVER_IP}" \
+    "3. $(t "Otvorite" "Open") https://portal.${HYDRA_DOMAIN}" \
+    "4. $(t "Opcija 4: NetBox token + Zabbix webhook." "Option 4: NetBox token + Zabbix webhook.")"
 }
 
 # =============================================================================
@@ -713,7 +1036,7 @@ option_healthcheck() {
   load_env
   HC_FAIL=0
 
-  printf '\n%s%s%s\n' "${C_BLD}" "$(t "Kontejneri na Hydra serveru" "Containers on the Hydra server")" "${C_RST}"
+  section "$(t "Kontejneri na Hydra serveru" "Containers on the Hydra server")"
   local line name state health
   while IFS=$'\t' read -r name state health; do
     [[ -z "${name}" ]] && continue
@@ -730,7 +1053,7 @@ option_healthcheck() {
     fi
   done < <(docker compose --env-file "${ENV_FILE}" ps -a --format '{{.Name}}\t{{.State}}\t{{.Health}}' 2>/dev/null)
 
-  printf '\n%s%s%s\n' "${C_BLD}" "$(t "AI server (vLLM)" "AI server (vLLM)")" "${C_RST}"
+  section "$(t "AI server (vLLM)" "AI server (vLLM)")"
   local key auth_hdr=()
   key="$(cat "${SECRETS_DIR}/llm_api_key" 2>/dev/null || true)"
   [[ -n "${key}" ]] && auth_hdr=(-H "Authorization: Bearer ${key}")
@@ -744,6 +1067,7 @@ option_healthcheck() {
     fi
     # Test poziva alata — HolmesGPT ne radi bez --enable-auto-tool-choice i --tool-call-parser
     local tool_test
+    [[ -n "${GUM}" ]] && hint "$(t "Testiram pozivanje alata na modelu (do 2 min)…" "Testing tool calling on the model (up to 2 min)…")"
     tool_test="$(curl -fsS --max-time 120 "${auth_hdr[@]}" -H 'Content-Type: application/json' \
       "${AI_LLM_BASE_URL}/chat/completions" -d "{
         \"model\": \"${AI_LLM_MODEL}\",
@@ -762,7 +1086,7 @@ option_healthcheck() {
     hc_fail "$(t "AI server nedostupan:" "AI server unreachable:") ${AI_LLM_BASE_URL}"
   fi
 
-  printf '\n%s%s%s\n' "${C_BLD}" "$(t "Storage server (ClickHouse)" "Storage server (ClickHouse)")" "${C_RST}"
+  section "$(t "Storage server (ClickHouse)" "Storage server (ClickHouse)")"
   local ch="http://${CLICKHOUSE_HOST}:${CLICKHOUSE_HTTP_PORT}"
   if curl -fsS --max-time 5 "${ch}/ping" >/dev/null 2>&1; then
     hc_ok "${ch}/ping"
@@ -785,7 +1109,7 @@ option_healthcheck() {
     hc_fail "$(t "ClickHouse nedostupan:" "ClickHouse unreachable:") ${ch}"
   fi
 
-  printf '\n%s%s%s\n' "${C_BLD}" "Zabbix" "${C_RST}"
+  section "Zabbix"
   local zcurl=(-fsS --max-time 10)
   [[ "${ZABBIX_VERIFY_SSL}" == "false" ]] && zcurl+=(-k)
   local zver
@@ -809,7 +1133,7 @@ option_healthcheck() {
     hc_fail "$(t "Zabbix API nedostupan:" "Zabbix API unreachable:") ${ZABBIX_API_URL}"
   fi
 
-  printf '\n%s%s%s\n' "${C_BLD}" "$(t "Active Directory i SMTP" "Active Directory and SMTP")" "${C_RST}"
+  section "$(t "Active Directory i SMTP" "Active Directory and SMTP")"
   local ldap_port
   ldap_port="$(printf '%s' "${LDAP_URL}" | sed -nE 's#^ldaps?://[^:/]+:([0-9]+).*#\1#p')"
   [[ -z "${ldap_port}" ]] && { [[ "${LDAP_URL}" == ldaps* ]] && ldap_port=636 || ldap_port=389; }
@@ -824,7 +1148,7 @@ option_healthcheck() {
     hc_fail "$(t "SMTP nedostupan:" "SMTP unreachable:") ${SMTP_HOST}:${SMTP_PORT}"
   fi
 
-  printf '\n%s%s%s\n' "${C_BLD}" "NetBox (${NETBOX_MODE:-local})" "${C_RST}"
+  section "NetBox (${NETBOX_MODE:-local})"
   local nb_tok nb_auth nb_body nb_k=()
   nb_tok="$(cat "${SECRETS_DIR}/netbox_ro_token" 2>/dev/null || true)"
   if [[ "${NETBOX_MODE:-local}" == "external" ]]; then
@@ -849,17 +1173,19 @@ option_healthcheck() {
     fi
   fi
 
-  printf '\n%s%s%s\n' "${C_BLD}" "$(t "Konfiguracija" "Configuration")" "${C_RST}"
+  section "$(t "Konfiguracija" "Configuration")"
   local perms_bad
   perms_bad="$(find "${SECRETS_DIR}" -type f ! -perm 600 2>/dev/null | wc -l)"
   [[ "${perms_bad}" -eq 0 ]] && hc_ok "secrets/: chmod 600" || hc_fail "secrets/: ${perms_bad} $(t "fajlova nema chmod 600" "files are not chmod 600")"
 
-  printf '\n'
   if [[ "${HC_FAIL}" -eq 0 ]]; then
-    ok "$(t "Sve provere su prošle." "All checks passed.")"
+    box "${GUM_OKC}" "$(t "✔ Sve provere su prošle." "✔ All checks passed.")"
   else
-    err "$(t "Neuspešnih provera:" "Failed checks:") ${HC_FAIL}"
-    info "$(t "Logovi: docker compose logs --tail 100 <servis>" "Logs: docker compose logs --tail 100 <service>")"
+    box "${GUM_ERRC}" \
+      "$(t "✘ Neuspešnih provera:" "✘ Failed checks:") ${HC_FAIL}" \
+      "" \
+      "$(t "Logovi servisa:" "Service logs:") docker compose logs --tail 100 <$(t "servis" "service")>" \
+      "$(t "Rešavanje problema: README.md, odeljak 10" "Troubleshooting: README.md, section 10")"
   fi
 }
 
@@ -870,43 +1196,47 @@ option_post_install() {
   title "$(t "Opcija 4: Podešavanja posle instalacije" "Option 4: Post-install settings")"
   load_env
 
-  printf '\n%s%s%s\n' "${C_BLD}" "$(t "A) NetBox read-only token za HolmesGPT" "A) NetBox read-only token for HolmesGPT")" "${C_RST}"
-  cat <<EOF
-  $(t "U NetBox-u" "In NetBox") (${NETBOX_WEB_URL:-https://netbox.${HYDRA_DOMAIN}}):
-    1. $(t "Admin → Users → Add: korisnik" "Admin → Users → Add: user") 'hydra-holmes' ($(t "bez admin prava" "no admin rights"))
-    2. $(t "Admin → Permissions → Add: ime 'hydra-readonly', Actions = SAMO 'Can view'," "Admin → Permissions → Add: name 'hydra-readonly', Actions = ONLY 'Can view',")
-       $(t "Object types = svi (DCIM, IPAM, Circuits, Virtualization), Users = hydra-holmes" "Object types = all (DCIM, IPAM, Circuits, Virtualization), Users = hydra-holmes")
-    3. $(t "Admin → API Tokens → Add: korisnik hydra-holmes, 'Write enabled' ISKLJUČENO" "Admin → API Tokens → Add: user hydra-holmes, 'Write enabled' OFF")
-    4. $(t "Kopirajte token: NetBox 4.5+ daje v2 token oblika" "Copy the token: NetBox 4.5+ gives a v2 token like") nbt_<key>.<token>;
-       $(t "stariji NetBox daje v1 token od 40 heksadecimalnih znakova — oba rade." "older NetBox gives a 40-hex v1 token — both work.")
-EOF
-  if confirm "$(t "Uneti NetBox token sada?" "Enter the NetBox token now?")"; then
+  section "$(t "A) NetBox read-only token za HolmesGPT" "A) NetBox read-only token for HolmesGPT")"
+  box "${GUM_ACCENT}" \
+    "$(t "U NetBox-u" "In NetBox"): ${NETBOX_WEB_URL:-https://netbox.${HYDRA_DOMAIN}}" \
+    "" \
+    "1. Admin → Users → Add: 'hydra-holmes' ($(t "bez admin prava" "no admin rights"))" \
+    "2. Admin → Permissions → Add: 'hydra-readonly'" \
+    "   Actions = $(t "SAMO" "ONLY") 'Can view'; Object types = DCIM, IPAM, Circuits, Virtualization" \
+    "   Users = hydra-holmes" \
+    "3. Admin → API Tokens → Add: hydra-holmes, 'Write enabled' $(t "ISKLJUČENO" "OFF")" \
+    "4. $(t "Kopirajte token" "Copy the token"): v2 = nbt_<key>.<token> (NetBox 4.5+)" \
+    "   $(t "ili v1 = 40 heks. znakova (stariji NetBox)" "or v1 = 40 hex chars (older NetBox)")"
+  if confirm "$(t "Uneti NetBox token sada?" "Enter the NetBox token now?")" yes; then
     local tok
     while true; do
-      read -r -s -p "  NetBox token (nbt_...): " tok || true; printf '\n'
+      ask_password tok "NetBox token (nbt_<key>.<token> $(t "ili" "or") 40 hex)"
       [[ "${tok}" =~ ^nbt_[A-Za-z0-9]+\.[A-Za-z0-9]+$ || "${tok}" =~ ^[0-9a-fA-F]{40}$ ]] && break
       warn "$(t "Očekuje se v2 token (nbt_<key>.<token>) ili v1 token (40 heks. znakova)" "Expected a v2 token (nbt_<key>.<token>) or a v1 token (40 hex chars)")"
     done
     write_secret netbox_ro_token "${tok}"
-    docker compose --env-file "${ENV_FILE}" up -d --force-recreate --no-deps holmes
-    ok "$(t "Token sačuvan, HolmesGPT je restartovan." "Token saved, HolmesGPT restarted.")"
+    unset tok
+    run_step "$(t "Restartujem HolmesGPT sa novim tokenom" "Restarting HolmesGPT with the new token")" \
+      docker compose --env-file "${ENV_FILE}" up -d --force-recreate --no-deps holmes
   fi
 
-  printf '\n%s%s%s\n' "${C_BLD}" "$(t "B) Povezivanje Zabbix-a sa Keep-om (webhook)" "B) Connecting Zabbix to Keep (webhook)")" "${C_RST}"
-  cat <<EOF
-  $(t "U Zabbix-u: Alerts → Media types → Create media type" "In Zabbix: Alerts → Media types → Create media type")
-    Name:   Hydra Keep
-    Type:   Webhook
-    Script: $(t "sadržaj fajla" "content of") config/zabbix/keep-webhook-mediatype.js
-    $(t "Parametri (svi su navedeni u zaglavlju .js fajla); najvažniji:" "Parameters (all listed in the .js header); the important ones:")
-      keepApiUrl = https://keep-api.${HYDRA_DOMAIN}/alerts/event/zabbix
-      keepApiKey = $(t "(prikazuje se ispod na zahtev)" "(shown below on request)")
-  $(t "Zatim: Users → kreirajte korisnika 'hydra-keep' sa medijem 'Hydra Keep'," "Then: Users → create user 'hydra-keep' with media 'Hydra Keep',")
-  $(t "i Alerts → Actions → Trigger actions: šalji problem I oporavak tom korisniku." "and Alerts → Actions → Trigger actions: send problem AND recovery to that user.")
-  $(t "Zabbix mora da veruje Hydra CA (certs/ca/hydra-ca.crt) ili interne CA." "Zabbix must trust the Hydra CA (certs/ca/hydra-ca.crt) or your internal CA.")
-EOF
+  section "$(t "B) Povezivanje Zabbix-a sa Keep-om (webhook)" "B) Connecting Zabbix to Keep (webhook)")"
+  box "${GUM_ACCENT}" \
+    "Zabbix: Alerts → Media types → Create media type" \
+    "" \
+    "  Name:    Hydra Keep" \
+    "  Type:    Webhook" \
+    "  Script:  config/zabbix/keep-webhook-mediatype.js" \
+    "  $(t "Parametri: zaglavlje .js fajla. Najvažniji:" "Parameters: see the .js header. Key ones:")" \
+    "    keepApiUrl = https://keep-api.${HYDRA_DOMAIN}/alerts/event/zabbix" \
+    "    keepApiKey = $(t "(prikazuje se ispod na zahtev)" "(shown below on request)")" \
+    "" \
+    "$(t "Users: korisnik 'hydra-keep' sa medijem 'Hydra Keep'" "Users: user 'hydra-keep' with media 'Hydra Keep'")" \
+    "$(t "Actions → Trigger actions: problem I oporavak → hydra-keep" "Actions → Trigger actions: problem AND recovery → hydra-keep")" \
+    "$(t "Zabbix mora da veruje Hydra CA: certs/ca/hydra-ca.crt" "Zabbix must trust the Hydra CA: certs/ca/hydra-ca.crt")"
   if confirm "$(t "Prikazati keepApiKey na ekranu?" "Show keepApiKey on screen?")"; then
-    printf '\n    keepApiKey = %s\n\n' "$(cat "${SECRETS_DIR}/keep_zabbix_api_key")"
+    box "${GUM_WARNC}" "keepApiKey = $(cat "${SECRETS_DIR}/keep_zabbix_api_key")" \
+      "$(t "Ne delite ovaj ključ; obrišite ekran posle kopiranja (clear)." "Do not share this key; clear the screen after copying.")"
   fi
 }
 
@@ -914,46 +1244,92 @@ EOF
 #  MENI
 # =============================================================================
 choose_language() {
-  printf '\n  1) Srpski\n  2) English\n'
   local l
-  read -r -p "  Jezik / Language [1]: " l || true
-  [[ "${l}" == "2" ]] && LANG_UI="en" || LANG_UI="sr"
+  choose l "Jezik / Language" "sr" "Srpski|sr" "English|en"
+  LANG_UI="${l}"
+}
+
+show_banner() {
+  local logo
+  logo="$(cat <<'BANNER'
+ _   _           _                 _    ___ ___
+| | | |_   _  __| |_ __ __ _      / \  |_ _/ _ \ _ __  ___
+| |_| | | | |/ _` | '__/ _` |    / _ \  | | | | | '_ \/ __|
+|  _  | |_| | (_| | | | (_| |   / ___ \ | | |_| | |_) \__ \
+|_| |_|\__, |\__,_|_|  \__,_|  /_/   \_\___\___/| .__/|___/
+       |___/                                    |_|
+BANNER
+)"
+  if [[ -n "${GUM}" ]]; then
+    "${GUM}" style --foreground "${GUM_ACCENT}" --bold "${logo}"
+    "${GUM}" style --foreground "${GUM_MUTED}" --italic \
+      "$(t "Air-gapped AIOps za L2/L3 — AI samo čita, inženjer odlučuje." "Air-gapped AIOps for L2/L3 — AI only reads, engineers decide.")"
+  else
+    printf '%s%s%s\n' "${C_BLD}" "${logo}" "${C_RST}"
+  fi
+}
+
+# Status u zaglavlju menija (šta je već urađeno)
+menu_status() {
+  local s_bundle s_env s_run
+  [[ -f "${BUNDLE_FILE}" ]] && s_bundle="✔" || s_bundle="·"
+  [[ -f "${ENV_FILE}" ]] && s_env="✔" || s_env="·"
+  if [[ -f "${ENV_FILE}" ]] && docker compose --env-file "${ENV_FILE}" ps -q 2>/dev/null | grep -q .; then
+    s_run="✔"; else s_run="·"; fi
+  hint "${s_bundle} $(t "offline paket" "offline bundle")   ${s_env} .env   ${s_run} $(t "kontejneri rade" "containers running")"
 }
 
 show_menu() {
-  printf '\n%s' "${C_BLD}"
-  cat <<'EOF'
-  ██╗  ██╗██╗   ██╗██████╗ ██████╗  █████╗      █████╗ ██╗ ██████╗ ██████╗ ███████╗
-  ██║  ██║╚██╗ ██╔╝██╔══██╗██╔══██╗██╔══██╗    ██╔══██╗██║██╔═══██╗██╔══██╗██╔════╝
-  ███████║ ╚████╔╝ ██║  ██║██████╔╝███████║    ███████║██║██║   ██║██████╔╝███████╗
-  ██╔══██║  ╚██╔╝  ██║  ██║██╔══██╗██╔══██║    ██╔══██║██║██║   ██║██╔═══╝ ╚════██║
-  ██║  ██║   ██║   ██████╔╝██║  ██║██║  ██║    ██║  ██║██║╚██████╔╝██║     ███████║
-  ╚═╝  ╚═╝   ╚═╝   ╚═════╝ ╚═╝  ╚═╝╚═╝  ╚═╝    ╚═╝  ╚═╝╚═╝ ╚═════╝ ╚═╝     ╚══════╝
-EOF
-  printf '%s\n' "${C_RST}"
-  printf '  1) %s\n' "$(t "Online priprema — preuzmi slike i napravi offline paket" "Online staging — pull images and build the offline bundle")"
-  printf '  2) %s\n' "$(t "Instalacija — tajne, .env, sertifikati, pokretanje (radi offline)" "Install — secrets, .env, certificates, start (works offline)")"
-  printf '  3) %s\n' "$(t "Provera zdravlja — kontejneri, AI server, Storage server, Zabbix, AD" "Health check — containers, AI server, Storage server, Zabbix, AD")"
-  printf '  4) %s\n' "$(t "Posle instalacije — NetBox token i Zabbix webhook" "Post-install — NetBox token and Zabbix webhook")"
-  printf '  0) %s\n\n' "$(t "Izlaz" "Exit")"
+  local __choice_var="$1"
+  printf '\n'
+  menu_status
+  choose "${__choice_var}" "$(t "Izaberite korak" "Choose a step")" "${MENU_DEFAULT:-1}" \
+    "1  $(t "Online priprema — preuzmi slike i napravi offline paket" "Online staging — pull images and build the offline bundle")|1" \
+    "2  $(t "Instalacija — podešavanja, tajne, sertifikati, pokretanje" "Install — settings, secrets, certificates, start")|2" \
+    "3  $(t "Provera zdravlja — kontejneri, AI, Storage, Zabbix, AD, NetBox" "Health check — containers, AI, Storage, Zabbix, AD, NetBox")|3" \
+    "4  $(t "Posle instalacije — NetBox token i Zabbix webhook" "Post-install — NetBox token and Zabbix webhook")|4" \
+    "0  $(t "Izlaz" "Exit")|0"
 }
 
-main() {
-  if [[ "${1:-}" =~ ^[0-4]$ ]]; then
-    choice="$1"
-  else
-    choose_language
-    show_menu
-    read -r -p "  $(t "Izbor" "Choice"): " choice || true
-  fi
-  case "${choice}" in
+run_option() {
+  case "$1" in
     1) option_online_staging ;;
     2) option_install ;;
     3) option_healthcheck ;;
     4) option_post_install ;;
     0) exit 0 ;;
-    *) die "$(t "Nepoznata opcija" "Unknown option"): ${choice}" ;;
+    *) die "$(t "Nepoznata opcija" "Unknown option"): $1" ;;
   esac
+}
+
+main() {
+  ui_init
+  # Direktno pokretanje opcije: sudo ./install.sh 3   (bez menija i izbora jezika)
+  if [[ "${1:-}" =~ ^[0-4]$ ]]; then
+    run_option "$1"
+    return 0
+  fi
+  choose_language
+  show_banner
+  local choice
+  while true; do
+    # Predlog sledećeg koraka u meniju
+    if [[ ! -f "${BUNDLE_FILE}" ]]; then MENU_DEFAULT=1
+    elif [[ ! -f "${ENV_FILE}" ]]; then MENU_DEFAULT=2
+    else MENU_DEFAULT=3; fi
+    show_menu choice
+    [[ "${choice}" == "0" ]] && exit 0
+    # Korak se izvršava u podljusci: greška (die/Esc) vraća u meni umesto izlaza.
+    # set +e/-e oko podljuske je potreban da bi "set -e" UNUTAR koraka i dalje važio.
+    local rc
+    set +e
+    ( set -e; run_option "${choice}" )
+    rc=$?
+    set -e
+    if [[ "${rc}" -ne 0 ]]; then
+      warn "$(t "Korak nije završen (vidi poruke iznad)." "Step did not finish (see messages above).")"
+    fi
+  done
 }
 
 main "$@"

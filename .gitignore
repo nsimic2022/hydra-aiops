@@ -31,3 +31,6 @@ offline-bundle/*.txt
 # Python keš
 __pycache__/
 *.pyc
+
+# gum TUI (preuzima install.sh)
+tools/
