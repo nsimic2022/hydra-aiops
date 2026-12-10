@@ -50,7 +50,7 @@ flowchart LR
             direction TB
             TRAEFIK["🐳 Traefik v3<br/>:443 HTTPS (jedini ulaz za web)<br/>:80 → redirect na 443"]
             AUTHELIA["🐳 Authelia (SSO)<br/>:9091"]
-            HOMER["🐳 Homer portal<br/>:8080<br/>(početna strana sa linkovima)"]
+            HOMER["🐳 Hydra portal<br/>:8080<br/>(mapa sistema, status uživo)"]
             KEEPUI["🐳 Keep UI<br/>:3000"]
             KEEPAPI["🐳 Keep API<br/>:8080<br/>dedup · korelacija · workflow"]
             HOLMES["🐳 HolmesGPT server<br/>:5050<br/>(NIJE izložen kroz Traefik)"]
@@ -240,7 +240,9 @@ pa nema potrebe da ide preko mreže. `install.sh` će pitati: *„PostgreSQL lok
 | vLLM + Qwen3.6-35B-A3B | 🐳 servis (postoji) | AI server | 8000 (`/v1`) | samo ka Hydra serveru | ne |
 | Traefik | 🐳 kontejner | Hydra server | 80, 443 | ✅ **jedini web ulaz** | sertifikati (volume) |
 | Authelia | 🐳 kontejner | Hydra server | 9091 | preko Traefika (`auth.`) | u PostgreSQL |
-| Homer | 🐳 kontejner | Hydra server | 8080 | preko Traefika (`portal.`) | ne (statičan YAML) |
+| Hydra portal | 🐳 kontejner | Hydra server | 8080 | preko Traefika (`portal.`) | ne (samo čita: provere + ClickHouse `hydra_ro`) |
+| Rundeck *(opciono)* | 🐳 kontejner | Hydra server (profil `rundeck`) | 4440 | preko Traefika (`rundeck.`) | u PostgreSQL (baza `rundeck`) |
+| StackStorm *(opciono)* | 🐳 ~16 kontejnera | Hydra server (profil `stackstorm`) | 80 (st2web) | preko Traefika (`st2.`), samo admini | MongoDB/RabbitMQ/Redis na mreži `hydra_automation` |
 | Keep UI | 🐳 kontejner | Hydra server | 3000 | preko Traefika (`keep.`) | ne |
 | Keep API | 🐳 kontejner | Hydra server | 8080 | preko Traefika (`keep-api.`, samo webhook) | u PostgreSQL |
 | HolmesGPT | 🐳 kontejner | Hydra server | 5050 | ❌ **nikad** (nema autentifikaciju) | ne |
@@ -259,7 +261,9 @@ pa nema potrebe da ide preko mreže. `install.sh` će pitati: *„PostgreSQL lok
 
 | Adresa | Šta otvara | Zaštita |
 |---|---|---|
-| `https://portal.hydra.local` | Homer početna strana sa linkovima | Authelia SSO |
+| `https://portal.hydra.local` | Hydra portal: interaktivna mapa sistema | Authelia SSO |
+| `https://rundeck.hydra.local` | Rundeck *(opciono)* | Authelia SSO (L2/L3 + admini) |
+| `https://st2.hydra.local` | StackStorm *(opciono)* | Authelia SSO (samo admini) + `st2admin` |
 | `https://auth.hydra.local` | Authelia login | — |
 | `https://keep.hydra.local` | Keep UI (alarmi, incidenti, workflow-i) | Authelia SSO |
 | `https://keep-api.hydra.local/alerts/event/zabbix` | Prijem Zabbix webhook-a | Keep API ključ (bez SSO) |
@@ -321,7 +325,7 @@ pa nema potrebe da ide preko mreže. `install.sh` će pitati: *„PostgreSQL lok
 │                                                                                │
 │   Traefik :80/:443 ──forward-auth──► Authelia :9091 ──LDAPS :636──► 🌐 AD       │
 │     │                                                                          │
-│     ├──► Homer :8080          (portal)                                         │
+│     ├──► Portal :8080         (mapa sistema)                                   │
 │     ├──► Keep UI :3000 ──► Keep API :8080 ◄── ① webhook :443 ── 🌐 Zabbix 7.0  │
 │     ├──► NetBox :8080                │                                         │
 │     └──► Superset :8088              │ ② POST /api/chat                        │
@@ -378,3 +382,8 @@ pa nema potrebe da ide preko mreže. `install.sh` će pitati: *„PostgreSQL lok
   (profil `localnetbox`) ili postojeći NetBox van Docker-a (`NETBOX_MODE=external`,
   `NETBOX_URL`). U spoljnom režimu HolmesGPT ga čita samo preko API-ja (`GET`),
   a Traefik ne pravi rutu `netbox.<domen>`.
+- **Portal:** Homer je zamenjen sopstvenim portalom (`config/portal/`): statična
+  stranica bez CDN-a + mali Python servis koji na 10 s proverava komponente i čita
+  brojke iz ClickHouse-a nalogom `hydra_ro`. Animacija prikazuje samo stvarne događaje.
+- **Automatizacija (opciono):** Rundeck (profil `rundeck`) i StackStorm (profil
+  `stackstorm`). Hydra ih ne poziva automatski; radnje pokreće inženjer.

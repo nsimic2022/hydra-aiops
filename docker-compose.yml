@@ -9,12 +9,16 @@
 #                      Storage serveru, Zabbix-u, AD-u, SMTP-u i K8s API-ju.
 #    hydra_internal  — internal: true (BEZ izlaza van hosta). Samo PostgreSQL,
 #                      Redis i aplikacije koje ih koriste.
+#    hydra_automation— internal: true. Samo za opcioni StackStorm: njegov
+#                      MongoDB, RabbitMQ i Redis su odvojeni od ostatka Hydre.
 #
 #  Profili (COMPOSE_PROFILES u .env, bira install.sh):
 #    localdb      — PostgreSQL kontejner (izostaviti ako je baza na DB serveru)
 #    localnetbox  — NetBox kontejner (izostaviti ako već imate NetBox server)
+#    stackstorm   — OPCIONO: StackStorm (event-driven automatizacija)
+#    rundeck      — OPCIONO: Rundeck (runbook-ovi "na dugme" uz odobrenje)
 #
-#  Tajne:  sve lozinke i ključevi su fajlovi u ./secrets/ (chmod 600) i ulaze
+#  Tajne:  sve lozinke i ključevi su fajlovi u ./secrets/ (folder chmod 700) i ulaze
 #          u kontejnere isključivo kao Docker Secrets (/run/secrets/<ime>).
 #          Za slike koje ne čitaju *_FILE promenljive koristi se mali wrapper
 #          skript koji tajnu učita iz /run/secrets tek u trenutku pokretanja.
@@ -130,6 +134,28 @@ x-superset: &superset-base
     - hydra_edge
     - hydra_internal
 
+# StackStorm servisi dele konfiguraciju i mrežu (profil "stackstorm")
+x-st2: &st2-base
+  <<: *hardening
+  profiles: ["stackstorm"]
+  environment:
+    TZ: ${TZ:-UTC}
+    ST2_AUTH_URL: http://st2auth:9100/
+    ST2_API_URL: http://st2api:9101/
+    ST2_STREAM_URL: http://st2stream:9102/
+  depends_on:
+    st2-mongo:
+      condition: service_healthy
+    st2-rabbitmq:
+      condition: service_healthy
+    st2-redis:
+      condition: service_healthy
+  volumes:
+    - ./config/stackstorm/st2.docker.conf:/etc/st2/st2.docker.conf:ro
+    - ./config/stackstorm/st2.user.conf:/etc/st2/st2.user.conf:ro
+  networks:
+    - hydra_automation
+
 services:
 
   # ===========================================================================
@@ -147,6 +173,8 @@ services:
       ZABBIX_SOURCE_CIDRS: ${ZABBIX_SOURCE_CIDRS}
       # "local" = Traefik pravi rutu netbox.<domen>; "external" = bez rute
       NETBOX_MODE: ${NETBOX_MODE:-local}
+      # Opcioni moduli (stackstorm, rundeck) → rute st2.<domen> i rundeck.<domen>
+      HYDRA_MODULES: ${HYDRA_MODULES:-}
     ports:
       - "80:80"
       - "443:443"
@@ -210,17 +238,54 @@ services:
       - hydra_internal
 
   # ===========================================================================
-  #  PORTAL: Homer (statična početna strana sa linkovima)
+  #  PORTAL: interaktivna mapa sistema + read-only status API
   # ===========================================================================
-  homer:
+  #  Statična stranica (bez CDN-a) + mali Python servis (samo standardna
+  #  biblioteka) koji na 10 s proverava sve komponente i čita brojke iz
+  #  ClickHouse-a nalogom hydra_ro. Ništa ne menja.
+  portal:
     <<: *hardening
-    image: ${HOMER_IMAGE}
+    image: ${PORTAL_IMAGE}
+    read_only: true
+    user: "65534:65534"
+    cap_drop:
+      - ALL
+    working_dir: /app
+    command: ["python", "-u", "/app/server.py"]
     environment:
       TZ: ${TZ:-UTC}
-      INIT_ASSETS: "0"
+      PYTHONDONTWRITEBYTECODE: "1"
+      HYDRA_DOMAIN: ${HYDRA_DOMAIN}
+      HYDRA_MODULES: ${HYDRA_MODULES:-}
+      ZABBIX_API_URL: ${ZABBIX_API_URL}
+      ZABBIX_WEB_URL: ${ZABBIX_WEB_URL}
+      ZABBIX_VERIFY_SSL: ${ZABBIX_VERIFY_SSL:-true}
+      AI_LLM_BASE_URL: ${AI_LLM_BASE_URL}
+      AI_LLM_MODEL: ${AI_LLM_MODEL}
+      CLICKHOUSE_HOST: ${CLICKHOUSE_HOST}
+      CLICKHOUSE_HTTP_PORT: ${CLICKHOUSE_HTTP_PORT:-8123}
+      NETBOX_MODE: ${NETBOX_MODE:-local}
+      NETBOX_URL: ${NETBOX_URL:-http://netbox:8080}
+      NETBOX_WEB_URL: ${NETBOX_WEB_URL:-}
+      NETBOX_VERIFY_SSL: ${NETBOX_VERIFY_SSL:-true}
+      SMTP_HOST: ${SMTP_HOST}
+      SMTP_PORT: ${SMTP_PORT:-587}
+      LDAP_URL: ${LDAP_URL}
+      K8S_ENABLED: ${K8S_ENABLED:-false}
+    secrets:
+      - ch_ro_password
+      - llm_api_key
     volumes:
-      # Renderuje install.sh iz config/homer/config.yml.tpl
-      - ./runtime/homer/config.yml:/www/assets/config.yml:ro
+      - ./config/portal:/app:ro
+      - ./certs/trusted:/hydra/trusted:ro
+    tmpfs:
+      - /tmp:size=16m
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/healthz', timeout=5)"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 15s
     networks:
       - hydra_edge
 
@@ -461,6 +526,252 @@ services:
       - hydra_edge
 
   # ===========================================================================
+  #  OPCIONO — AUTOMATIZACIJA: StackStorm (profil "stackstorm")
+  # ===========================================================================
+  #  Event-driven automatizacija (pravila, workflow-i, pack-ovi). Hydra ga
+  #  NE poziva automatski — radnje na infrastrukturi pokreće inženjer ili
+  #  workflow sa ljudskim odobrenjem (StackStorm "Inquiry").
+  #  Web: https://st2.<HYDRA_DOMAIN> (Authelia SSO, samo grupa administratora)
+  #  + StackStorm prijava (korisnik st2admin, lozinka u secrets/st2_admin_password).
+  st2makesecrets:
+    <<: *st2-base
+    image: ${ST2_IMAGE_PREFIX}st2actionrunner:${ST2_VERSION}
+    restart: "no"
+    user: root
+    command: ["/bin/bash", "/hydra/makesecrets.sh"]
+    volumes:
+      - ./config/stackstorm/makesecrets.sh:/hydra/makesecrets.sh:ro
+      - stackstorm_keys:/etc/st2/keys:rw
+
+  st2api:
+    <<: *st2-base
+    image: ${ST2_IMAGE_PREFIX}st2api:${ST2_VERSION}
+    depends_on:
+      st2-mongo:
+        condition: service_healthy
+      st2-rabbitmq:
+        condition: service_healthy
+      st2-redis:
+        condition: service_healthy
+      st2makesecrets:
+        condition: service_completed_successfully
+    volumes:
+      - ./config/stackstorm/st2.docker.conf:/etc/st2/st2.docker.conf:ro
+      - ./config/stackstorm/st2.user.conf:/etc/st2/st2.user.conf:ro
+      - stackstorm_keys:/etc/st2/keys:ro
+      - stackstorm_packs_configs:/opt/stackstorm/configs:rw
+      - stackstorm_packs:/opt/stackstorm/packs:rw
+      - stackstorm_packs_dev:/opt/stackstorm/packs.dev:rw
+
+  st2auth:
+    <<: *st2-base
+    image: ${ST2_IMAGE_PREFIX}st2auth:${ST2_VERSION}
+    depends_on:
+      - st2api
+    volumes:
+      - ./config/stackstorm/st2.docker.conf:/etc/st2/st2.docker.conf:ro
+      - ./config/stackstorm/st2.user.conf:/etc/st2/st2.user.conf:ro
+      # Renderuje install.sh (samo bcrypt/apr1 heš lozinke, ne sama lozinka)
+      - ./runtime/stackstorm/htpasswd:/etc/st2/htpasswd:ro
+
+  st2stream:
+    <<: *st2-base
+    image: ${ST2_IMAGE_PREFIX}st2stream:${ST2_VERSION}
+    depends_on:
+      - st2api
+
+  st2scheduler:
+    <<: *st2-base
+    image: ${ST2_IMAGE_PREFIX}st2scheduler:${ST2_VERSION}
+    depends_on:
+      - st2api
+
+  st2workflowengine:
+    <<: *st2-base
+    image: ${ST2_IMAGE_PREFIX}st2workflowengine:${ST2_VERSION}
+    depends_on:
+      - st2api
+    volumes:
+      - ./config/stackstorm/st2.docker.conf:/etc/st2/st2.docker.conf:ro
+      - ./config/stackstorm/st2.user.conf:/etc/st2/st2.user.conf:ro
+      - stackstorm_keys:/etc/st2/keys:ro
+
+  st2actionrunner:
+    <<: *st2-base
+    image: ${ST2_IMAGE_PREFIX}st2actionrunner:${ST2_VERSION}
+    depends_on:
+      - st2api
+    volumes:
+      - ./config/stackstorm/st2.docker.conf:/etc/st2/st2.docker.conf:ro
+      - ./config/stackstorm/st2.user.conf:/etc/st2/st2.user.conf:ro
+      - stackstorm_keys:/etc/st2/keys:ro
+      - stackstorm_packs_configs:/opt/stackstorm/configs:rw
+      - stackstorm_packs:/opt/stackstorm/packs:rw
+      - stackstorm_packs_dev:/opt/stackstorm/packs.dev:rw
+      - stackstorm_virtualenvs:/opt/stackstorm/virtualenvs:rw
+      - stackstorm_ssh:/home/stanley/.ssh
+    # Izvršava akcije ka infrastrukturi → treba mu izlaz (hydra_edge)
+    networks:
+      - hydra_automation
+      - hydra_edge
+
+  st2garbagecollector:
+    <<: *st2-base
+    image: ${ST2_IMAGE_PREFIX}st2garbagecollector:${ST2_VERSION}
+    depends_on:
+      - st2api
+
+  st2notifier:
+    <<: *st2-base
+    image: ${ST2_IMAGE_PREFIX}st2notifier:${ST2_VERSION}
+    depends_on:
+      - st2api
+
+  st2rulesengine:
+    <<: *st2-base
+    image: ${ST2_IMAGE_PREFIX}st2rulesengine:${ST2_VERSION}
+    depends_on:
+      - st2api
+
+  st2sensorcontainer:
+    <<: *st2-base
+    image: ${ST2_IMAGE_PREFIX}st2sensorcontainer:${ST2_VERSION}
+    depends_on:
+      - st2api
+    volumes:
+      - ./config/stackstorm/st2.docker.conf:/etc/st2/st2.docker.conf:ro
+      - ./config/stackstorm/st2.user.conf:/etc/st2/st2.user.conf:ro
+      - stackstorm_virtualenvs:/opt/stackstorm/virtualenvs:ro
+      - stackstorm_packs:/opt/stackstorm/packs:ro
+      - stackstorm_packs_configs:/opt/stackstorm/configs:ro
+      - stackstorm_packs_dev:/opt/stackstorm/packs.dev:ro
+    networks:
+      - hydra_automation
+      - hydra_edge
+
+  st2timersengine:
+    <<: *st2-base
+    image: ${ST2_IMAGE_PREFIX}st2timersengine:${ST2_VERSION}
+    depends_on:
+      - st2api
+
+  st2web:
+    <<: *st2-base
+    image: ${ST2_IMAGE_PREFIX}st2web:${ST2_VERSION}
+    depends_on:
+      - st2api
+      - st2auth
+      - st2stream
+    environment:
+      TZ: ${TZ:-UTC}
+      ST2_AUTH_URL: http://st2auth:9100/
+      ST2_API_URL: http://st2api:9101/
+      ST2_STREAM_URL: http://st2stream:9102/
+      ST2WEB_HTTPS: "0"
+    volumes: []
+    # Traefik ga vidi preko hydra_edge; st2 servisi preko hydra_automation
+    networks:
+      - hydra_automation
+      - hydra_edge
+
+  st2-mongo:
+    <<: *hardening
+    image: ${ST2_MONGO_IMAGE}
+    profiles: ["stackstorm"]
+    volumes:
+      - stackstorm_mongodb:/data/db
+    healthcheck:
+      test: ["CMD", "mongosh", "--quiet", "--eval", "db.adminCommand('ping').ok"]
+      interval: 15s
+      timeout: 10s
+      retries: 10
+      start_period: 30s
+    networks:
+      - hydra_automation
+
+  st2-rabbitmq:
+    <<: *hardening
+    image: ${ST2_RABBITMQ_IMAGE}
+    profiles: ["stackstorm"]
+    volumes:
+      - stackstorm_rabbitmq:/var/lib/rabbitmq
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
+      interval: 20s
+      timeout: 10s
+      retries: 10
+      start_period: 30s
+    networks:
+      - hydra_automation
+
+  st2-redis:
+    <<: *hardening
+    image: ${REDIS_IMAGE}
+    profiles: ["stackstorm"]
+    volumes:
+      - stackstorm_redis:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    networks:
+      - hydra_automation
+
+  # ===========================================================================
+  #  OPCIONO — AUTOMATIZACIJA: Rundeck (profil "rundeck")
+  # ===========================================================================
+  #  Runbook-ovi "na dugme": administrator napravi job (npr. sakupi
+  #  dijagnostiku, restart servisa), L2/L3 ga pokreće svesno, sve se beleži.
+  #  Web: https://rundeck.<HYDRA_DOMAIN> — prijava preko Authelia SSO-a
+  #  (preauthenticated režim: korisnik i AD grupe stižu kroz zaglavlja).
+  rundeck:
+    <<: *hardening
+    image: ${RUNDECK_IMAGE}
+    profiles: ["rundeck"]
+    depends_on:
+      <<: *pg-dependency
+    # Lozinka baze se čita iz Docker Secrets tek pri pokretanju
+    entrypoint:
+      - /tini
+      - --
+      - /bin/bash
+      - -c
+      - 'RUNDECK_DATABASE_PASSWORD="$$(cat /run/secrets/pg_rundeck_password)"; export RUNDECK_DATABASE_PASSWORD; exec /home/rundeck/docker-lib/entry.sh'
+    environment:
+      TZ: ${TZ:-UTC}
+      RUNDECK_GRAILS_URL: https://rundeck.${HYDRA_DOMAIN}
+      RUNDECK_SERVER_FORWARDED: "true"
+      RUNDECK_DATABASE_DRIVER: org.postgresql.Driver
+      RUNDECK_DATABASE_URL: jdbc:postgresql://${PG_HOST:-postgres}:${PG_PORT:-5432}/rundeck
+      RUNDECK_DATABASE_USERNAME: rundeck
+      # SSO: Authelia → Traefik → zaglavlja Remote-User / Remote-Groups
+      RUNDECK_PREAUTH_ENABLED: "true"
+      RUNDECK_PREAUTH_USERNAME_HEADER: Remote-User
+      RUNDECK_PREAUTH_ROLES_HEADER: Remote-Groups
+      RUNDECK_PREAUTH_DELIMITER: ","
+      RUNDECK_PREAUTH_REDIRECT_LOGOUT: "true"
+      RUNDECK_PREAUTH_REDIRECT_URL: https://auth.${HYDRA_DOMAIN}/logout
+      JVM_MAX_RAM_PERCENTAGE: "60"
+    secrets:
+      - pg_rundeck_password
+    volumes:
+      # ACL: ko sme šta (renderuje install.sh iz config/rundeck/hydra.aclpolicy.tpl)
+      - ./runtime/rundeck/hydra.aclpolicy:/home/rundeck/etc/hydra.aclpolicy:ro
+      - rundeck_data:/home/rundeck/server/data
+      - rundeck_logs:/home/rundeck/var/logs
+      - rundeck_projects:/home/rundeck/projects
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS -o /dev/null http://127.0.0.1:4440/ || exit 1"]
+      interval: 30s
+      timeout: 10s
+      retries: 10
+      start_period: 180s
+    networks:
+      - hydra_edge
+      - hydra_internal
+
+  # ===========================================================================
   #  BAZE: PostgreSQL 16 i Redis 7 (samo izolovana mreža hydra_internal)
   # ===========================================================================
   postgres:
@@ -481,6 +792,7 @@ services:
       - pg_keep_password
       - pg_superset_password
       - pg_authelia_password
+      - pg_rundeck_password
     volumes:
       - pg_data:/var/lib/postgresql/data
       - ./config/postgres/init:/docker-entrypoint-initdb.d:ro
@@ -527,6 +839,10 @@ networks:
     name: hydra_internal
     driver: bridge
     internal: true
+  hydra_automation:
+    name: hydra_automation
+    driver: bridge
+    internal: true
 
 # -----------------------------------------------------------------------------
 # Trajni podaci
@@ -540,9 +856,25 @@ volumes:
   netbox_reports:
   netbox_scripts:
   vector_data:
+  # Opciono: StackStorm
+  stackstorm_keys:
+  stackstorm_packs:
+  stackstorm_packs_configs:
+  stackstorm_packs_dev:
+  stackstorm_virtualenvs:
+  stackstorm_ssh:
+  stackstorm_mongodb:
+  stackstorm_rabbitmq:
+  stackstorm_redis:
+  # Opciono: Rundeck
+  rundeck_data:
+  rundeck_logs:
+  rundeck_projects:
 
 # -----------------------------------------------------------------------------
-# Docker Secrets — fajlove generiše install.sh (32 bajta entropije, chmod 600)
+# Docker Secrets — fajlove generiše install.sh (32 bajta entropije).
+# Folder secrets/ je chmod 700 (dostupan samo root-u na hostu); fajlovi su 644
+# da bi ih čitali i kontejneri koji ne rade kao root (PostgreSQL, NetBox, ...).
 # -----------------------------------------------------------------------------
 secrets:
   # PostgreSQL
@@ -556,6 +888,8 @@ secrets:
     file: ./secrets/pg_superset_password
   pg_authelia_password:
     file: ./secrets/pg_authelia_password
+  pg_rundeck_password:
+    file: ./secrets/pg_rundeck_password
   # Redis
   redis_password:
     file: ./secrets/redis_password

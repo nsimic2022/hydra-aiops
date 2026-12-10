@@ -8,7 +8,7 @@
 #                           ClickHouse drajverom i pakuje sve u
 #                           offline-bundle/hydra-aiops-images.tar.gz
 #    2) Instalacija       — (radi i bez interneta) učitava slike iz paketa,
-#                           generiše tajne (32 bajta entropije, chmod 600),
+#                           generiše tajne (32 bajta entropije; secrets/ chmod 700),
 #                           pravi .env, sertifikate i konfiguracije, pa
 #                           pokreće "docker compose up -d"
 #    3) Provera zdravlja  — kontejneri, AI server, Storage server, Zabbix,
@@ -60,6 +60,8 @@ GENERATED_SECRETS=(
   authelia_storage_encryption_key
   ch_ro_password
   ch_writer_password
+  pg_rundeck_password
+  st2_admin_password
 )
 
 # Tajne koje unosi administrator (prazne dok se ne unesu)
@@ -358,11 +360,16 @@ ask_secret() {
   write_secret "${name}" "${value}"
 }
 
-# write_secret IME VREDNOST — upis bez prelaza u novi red, chmod 600
+# write_secret IME VREDNOST — upis bez prelaza u novi red.
+# Zaštitu na hostu daje folder secrets/ (chmod 700, samo root). Fajlovi su 644
+# jer ih Docker Compose montira sa istim pravima, a deo kontejnera ne radi kao
+# root (PostgreSQL, NetBox, Superset, portal) i mora da ih pročita.
 write_secret() {
   local file="${SECRETS_DIR}/$1"
+  mkdir -p "${SECRETS_DIR}"
+  chmod 700 "${SECRETS_DIR}"
   ( umask 077; printf '%s' "$2" > "${file}" )
-  chmod 600 "${file}"
+  chmod 644 "${file}"
 }
 
 # run_step "opis" komanda [argumenti...] — spinner dok traje; izlaz samo ako ne uspe
@@ -443,9 +450,64 @@ check_prerequisites() {
   [[ "${missing}" -eq 0 ]] || die "$(t "Instalirajte šta nedostaje i pokušajte ponovo." "Install missing tools and retry.")"
 }
 
-# Lista svih slika iz versions.env (bez Superset bazne slike koja se samo gradi)
+# StackStorm servisi (po jedna zvanična slika za svaki)
+ST2_SERVICES=(st2api st2auth st2stream st2scheduler st2workflowengine st2actionrunner
+              st2garbagecollector st2notifier st2rulesengine st2sensorcontainer
+              st2timersengine st2web)
+
+# Izabrani opcioni moduli: .env (HYDRA_MODULES) → offline-bundle/modules.txt → ništa
+current_modules() {
+  local m=""
+  if [[ -n "${HYDRA_MODULES+x}" ]]; then
+    m="${HYDRA_MODULES}"
+  elif [[ -f "${ENV_FILE}" ]]; then
+    m="$(grep -E '^HYDRA_MODULES=' "${ENV_FILE}" | tail -n 1 | cut -d= -f2- || true)"
+  elif [[ -f "${BUNDLE_DIR}/modules.txt" ]]; then
+    m="$(head -n 1 "${BUNDLE_DIR}/modules.txt")"
+  fi
+  printf '%s' "${m}"
+}
+
+has_module() { [[ ",$(current_modules)," == *",$1,"* ]]; }
+
+# Lista slika: osnovne iz versions.env + slike izabranih modula
 list_images() {
-  grep -E '^[A-Z_]+_IMAGE=' "${VERSIONS_FILE}" | cut -d= -f2-
+  # shellcheck disable=SC1090
+  source "${VERSIONS_FILE}"
+  grep -E '^[A-Z_]+_IMAGE=' "${VERSIONS_FILE}" | grep -vE '^(ST2_|RUNDECK_)' | cut -d= -f2-
+  if has_module stackstorm; then
+    local svc
+    for svc in "${ST2_SERVICES[@]}"; do printf '%s%s:%s\n' "${ST2_IMAGE_PREFIX}" "${svc}" "${ST2_VERSION}"; done
+    printf '%s\n' "${ST2_MONGO_IMAGE}" "${ST2_RABBITMQ_IMAGE}"
+  fi
+  if has_module rundeck; then
+    printf '%s\n' "${RUNDECK_IMAGE}"
+  fi
+}
+
+# Izbor opcionih modula (koristi se u Opciji 1 i Opciji 2)
+choose_modules() {
+  local selected=() cur
+  cur="$(current_modules)"
+  section "$(t "Automatizacija (opciono)" "Automation (optional)")"
+  hint "$(t "Hydra radi i bez ovoga. Moduli se uvek mogu dodati kasnije (Opcija 1 → Opcija 2)." \
+            "Hydra works without these. Modules can be added later (Option 1 → Option 2).")"
+  if confirm "$(t "Dodati Rundeck (runbook-ovi na dugme, uz SSO i zapis ko je šta pokrenuo)?" \
+                  "Add Rundeck (push-button runbooks, with SSO and audit log)?")" \
+       "$([[ ",${cur}," == *",rundeck,"* ]] && echo yes || echo no)"; then
+    selected+=("rundeck")
+  fi
+  if confirm "$(t "Dodati StackStorm (event-driven automatizacija; ~16 kontejnera, samo x86_64)?" \
+                  "Add StackStorm (event-driven automation; ~16 containers, x86_64 only)?")" \
+       "$([[ ",${cur}," == *",stackstorm,"* ]] && echo yes || echo no)"; then
+    if [[ "$(uname -m)" != "x86_64" ]]; then
+      warn "$(t "StackStorm slike postoje samo za x86_64 — modul se preskače." "StackStorm images exist for x86_64 only — skipping.")"
+    else
+      selected+=("stackstorm")
+    fi
+  fi
+  HYDRA_MODULES="$(IFS=,; printf '%s' "${selected[*]}")"
+  export HYDRA_MODULES
 }
 
 # =============================================================================
@@ -458,6 +520,9 @@ option_online_staging() {
   # shellcheck disable=SC1090
   source "${VERSIONS_FILE}"
   mkdir -p "${BUNDLE_DIR}"
+
+  choose_modules
+  printf '%s\n' "${HYDRA_MODULES}" > "${BUNDLE_DIR}/modules.txt"
 
   section "$(t "Docker slike" "Docker images")"
   local img
@@ -502,6 +567,7 @@ option_online_staging() {
     "" \
     "  ${BUNDLE_FILE}" \
     "  $(du -h "${BUNDLE_FILE}" | cut -f1), ${#images[@]} $(t "slika" "images") + gum TUI" \
+    "  $(t "Moduli:" "Modules:") ${HYDRA_MODULES:-$(t "nijedan" "none")}" \
     "" \
     "$(t "Za prenos na drugu mašinu kopirajte CEO folder hydra-aiops/" "To move to another machine copy the WHOLE hydra-aiops/ folder")" \
     "$(t "(zajedno sa offline-bundle/ i tools/)." "(including offline-bundle/ and tools/).")" \
@@ -525,6 +591,13 @@ load_offline_bundle_if_needed() {
   fi
 
   if [[ -f "${BUNDLE_FILE}" ]]; then
+    if [[ -f "${BUNDLE_DIR}/modules.txt" ]]; then
+      local m
+      for m in ${HYDRA_MODULES//,/ }; do
+        grep -qw "${m}" "${BUNDLE_DIR}/modules.txt" \
+          || warn "$(t "Modul" "Module") ${m} $(t "nije u offline paketu — ponovite Opciju 1 dok ste online." "is not in the offline bundle — rerun Option 1 while online.")"
+      done
+    fi
     if [[ -f "${BUNDLE_FILE}.sha256" ]]; then
       run_step "$(t "Proveravam integritet paketa (sha256)" "Verifying bundle integrity (sha256)")" \
         bash -c 'cd "$1" && sha256sum -c --status "$2.sha256"' _ "${BUNDLE_DIR}" "$(basename "${BUNDLE_FILE}")" \
@@ -533,6 +606,12 @@ load_offline_bundle_if_needed() {
     run_step "$(t "Učitavam slike iz offline paketa (nekoliko minuta)" "Loading images from the offline bundle (a few minutes)")" \
       bash -c 'gunzip -c "$1" | docker load' _ "${BUNDLE_FILE}" \
       || die "$(t "Učitavanje slika nije uspelo." "Loading images failed.")"
+    # Provera da su posle učitavanja zaista sve potrebne slike tu
+    while read -r img; do
+      [[ "${img}" == "${SUPERSET_BASE_IMAGE}" ]] && continue
+      docker image inspect "${img}" >/dev/null 2>&1 \
+        || die "$(t "U paketu nedostaje slika:" "Image missing from the bundle:") ${img} — $(t "ponovite Opciju 1 (online)." "rerun Option 1 (online).")"
+    done < <(list_images)
   else
     warn "$(t "Offline paket ne postoji, a neke slike nedostaju." "Offline bundle missing and some images are not present.")"
     if confirm "$(t "Preuzeti slike sa interneta sada (Opcija 1)?" "Pull images from the internet now (Option 1)?")"; then
@@ -564,7 +643,8 @@ generate_secrets() {
   done
   # NetBox token se unosi posle prvog pokretanja (Opcija 4)
   [[ -s "${SECRETS_DIR}/netbox_ro_token" ]] || write_secret netbox_ro_token "PENDING"
-  chmod 600 "${SECRETS_DIR}"/*
+  chmod 700 "${SECRETS_DIR}"
+  find "${SECRETS_DIR}" -maxdepth 1 -type f -exec chmod 644 {} +
   ok "$(t "Generisano novih tajni:" "New secrets generated:") ${created} ($(t "postojeće su sačuvane" "existing ones kept"))"
 }
 
@@ -692,10 +772,14 @@ collect_configuration() {
     fi
   fi
 
+  choose_modules
+
   # Profili kontejnera
   local profiles=()
   [[ "${PG_LOCAL}" == "true" ]] && profiles+=("localdb")
   [[ "${NETBOX_MODE}" == "local" ]] && profiles+=("localnetbox")
+  [[ ",${HYDRA_MODULES}," == *",stackstorm,"* ]] && profiles+=("stackstorm")
+  [[ ",${HYDRA_MODULES}," == *",rundeck,"* ]] && profiles+=("rundeck")
   COMPOSE_PROFILES="$(IFS=,; printf '%s' "${profiles[*]}")"
 
   section "$(t "Kubernetes (opciono)" "Kubernetes (optional)")"
@@ -748,6 +832,7 @@ review_configuration() {
     "PostgreSQL|$([[ "${PG_LOCAL}" == "true" ]] && t "kontejner" "container" || printf '%s:%s' "${PG_HOST}" "${PG_PORT}")"
     "NetBox|$([[ "${NETBOX_MODE}" == "local" ]] && t "kontejner" "container" || printf '%s' "${NETBOX_URL}")"
     "Kubernetes|$([[ "${K8S_ENABLED}" == "true" ]] && t "da (read-only)" "yes (read-only)" || t "ne" "no")"
+    "$(t "Automatizacija" "Automation")|${HYDRA_MODULES:-$(t "nema" "none")}"
   )
   if [[ -n "${GUM}" ]]; then
     printf '%s\n' "${rows[@]}" | "${GUM}" table --print --separator "|" --border rounded \
@@ -825,7 +910,10 @@ NETBOX_URL=${NETBOX_URL}
 NETBOX_WEB_URL=${NETBOX_WEB_URL}
 NETBOX_VERIFY_SSL=${NETBOX_VERIFY_SSL}
 
-# Profili kontejnera: localdb (PostgreSQL kontejner), localnetbox (NetBox kontejner)
+# Opcioni moduli automatizacije: stackstorm, rundeck (prazno = bez njih)
+HYDRA_MODULES=${HYDRA_MODULES}
+
+# Profili kontejnera: localdb, localnetbox, stackstorm, rundeck
 COMPOSE_PROFILES=${COMPOSE_PROFILES}
 
 # PostgreSQL
@@ -882,7 +970,7 @@ EOF
 
 render_templates() {
   title "$(t "Generišem konfiguracije iz šablona" "Rendering configuration templates")"
-  mkdir -p "${RUNTIME_DIR}/homer" "${RUNTIME_DIR}/keep/workflows" "${OUT_DIR}"
+  mkdir -p "${RUNTIME_DIR}/keep/workflows" "${RUNTIME_DIR}/rundeck" "${RUNTIME_DIR}/stackstorm" "${OUT_DIR}"
   chmod 700 "${OUT_DIR}"
 
   # Email primaoci kao YAML lista i CSV
@@ -894,13 +982,19 @@ render_templates() {
   done
   mail_yaml+="]"
 
-  # --- Homer ---
-  sed -e "s|__HYDRA_DOMAIN__|$(sed_escape "${HYDRA_DOMAIN}")|g" \
-      -e "s|__ZABBIX_WEB_URL__|$(sed_escape "${ZABBIX_WEB_URL}")|g" \
-      -e "s|__NETBOX_WEB_URL__|$(sed_escape "${NETBOX_WEB_URL}")|g" \
-      "${SCRIPT_DIR}/config/homer/config.yml.tpl" > "${RUNTIME_DIR}/homer/config.yml"
-  chmod 644 "${RUNTIME_DIR}/homer/config.yml"
-  ok "runtime/homer/config.yml"
+  # --- Rundeck ACL (koristi se samo ako je modul uključen; uvek se pravi) ---
+  sed -e "s|__HYDRA_ADMINS_GROUP__|$(sed_escape "${LDAP_ADMINS_GROUP}")|g" \
+      -e "s|__HYDRA_USERS_GROUP__|$(sed_escape "${LDAP_USERS_GROUP}")|g" \
+      "${SCRIPT_DIR}/config/rundeck/hydra.aclpolicy.tpl" > "${RUNTIME_DIR}/rundeck/hydra.aclpolicy"
+  chmod 644 "${RUNTIME_DIR}/rundeck/hydra.aclpolicy"
+  ok "runtime/rundeck/hydra.aclpolicy"
+
+  # --- StackStorm htpasswd: samo heš lozinke (apr1), lozinka ostaje u secrets/ ---
+  local st2_hash
+  st2_hash="$(openssl passwd -apr1 -stdin < "${SECRETS_DIR}/st2_admin_password")"
+  printf 'st2admin:%s\n' "${st2_hash}" > "${RUNTIME_DIR}/stackstorm/htpasswd"
+  chmod 644 "${RUNTIME_DIR}/stackstorm/htpasswd"
+  ok "runtime/stackstorm/htpasswd"
 
   # --- Keep workflow-i ---
   local wf
@@ -935,7 +1029,7 @@ render_templates() {
         echo "--   psql -U postgres -f postgres_external_init.sql"
         echo "-- U pg_hba.conf dozvoliti SAMO ${HYDRA_SERVER_IP}/32 (scram-sha-256) za ove baze."
         local app
-        for app in netbox keep superset authelia; do
+        for app in netbox keep superset authelia rundeck; do
           echo "CREATE ROLE ${app} WITH LOGIN PASSWORD '$(cat "${SECRETS_DIR}/pg_${app}_password")' NOSUPERUSER NOCREATEDB NOCREATEROLE;"
           echo "CREATE DATABASE ${app} OWNER ${app} ENCODING 'UTF8' TEMPLATE template0;"
           echo "REVOKE ALL ON DATABASE ${app} FROM PUBLIC;"
@@ -967,10 +1061,41 @@ check_clickhouse_ready() {
   return 1
 }
 
+# Baza za Rundeck se pravi automatski samo pri PRVOM pokretanju PostgreSQL-a.
+# Ako se modul uključi kasnije, ova funkcija je napravi na postojećoj bazi.
+ensure_module_databases() {
+  [[ ",${HYDRA_MODULES}," == *",rundeck,"* ]] || return 0
+  [[ "${PG_LOCAL}" == "true" ]] || return 0   # spoljni DB server: out/postgres_external_init.sql
+  local _try
+  for _try in $(seq 1 30); do
+    docker compose --env-file "${ENV_FILE}" exec -T postgres pg_isready -q -U postgres >/dev/null 2>&1 && break
+    sleep 2   # pokušaj ${_try}/30
+  done
+  if docker compose --env-file "${ENV_FILE}" exec -T postgres \
+       psql -U postgres -tAc "SELECT 1 FROM pg_roles WHERE rolname='rundeck'" 2>/dev/null | grep -q 1; then
+    return 0
+  fi
+  # SQL se izvršava UNUTAR postgres kontejnera; lozinku čita psql iz Docker secret-a
+  local sqlfile
+  sqlfile="$(mktemp)"
+  cat > "${sqlfile}" <<'EOSQL'
+\set pw `cat /run/secrets/pg_rundeck_password`
+CREATE ROLE rundeck WITH LOGIN PASSWORD :'pw' NOSUPERUSER NOCREATEDB NOCREATEROLE;
+CREATE DATABASE rundeck OWNER rundeck ENCODING 'UTF8' TEMPLATE template0;
+REVOKE ALL ON DATABASE rundeck FROM PUBLIC;
+\connect rundeck
+ALTER SCHEMA public OWNER TO rundeck;
+EOSQL
+  run_step "$(t "Pravim bazu za Rundeck na postojećem PostgreSQL-u" "Creating the Rundeck database on the existing PostgreSQL")" \
+    bash -c 'docker compose --env-file "$1" exec -T postgres psql -v ON_ERROR_STOP=1 -U postgres < "$2"' \
+      _ "${ENV_FILE}" "${sqlfile}" \
+    && docker compose --env-file "${ENV_FILE}" restart rundeck >/dev/null 2>&1
+  rm -f -- "${sqlfile:?}"
+}
+
 option_install() {
   title "$(t "Opcija 2: Instalacija i pokretanje" "Option 2: Install and start")"
   check_prerequisites
-  load_offline_bundle_if_needed
   generate_secrets
   HYDRA_EDIT_PASS=0
   while true; do
@@ -982,6 +1107,9 @@ option_install() {
   write_env_file
   generate_certificates
   render_templates
+
+  title "$(t "Docker slike" "Docker images")"
+  load_offline_bundle_if_needed
 
   title "$(t "Storage server (ClickHouse)" "Storage server (ClickHouse)")"
   if ! check_clickhouse_ready; then
@@ -1010,12 +1138,13 @@ option_install() {
   run_step "$(t "Pokrećem kontejnere (bez interneta)" "Starting containers (offline)")" \
     docker compose --env-file "${ENV_FILE}" up -d --pull never --no-build --quiet-pull \
     || die "$(t "Pokretanje nije uspelo — pogledajte: docker compose logs" "Start failed — see: docker compose logs")"
+  ensure_module_databases
 
   box "${GUM_OKC}" \
     "$(t "Hydra AIOps je pokrenut 🎉" "Hydra AIOps is running 🎉")" \
     "" \
     "1. $(t "Sačekajte ~3 minuta (prve migracije baza), pa Opcija 3." "Wait ~3 minutes (first DB migrations), then Option 3.")" \
-    "2. DNS: portal, auth, keep, keep-api, superset$([[ "${NETBOX_MODE}" == "local" ]] && printf ', netbox')" \
+    "2. DNS: portal, auth, keep, keep-api, superset$([[ "${NETBOX_MODE}" == "local" ]] && printf ', netbox')$([[ ",${HYDRA_MODULES}," == *",stackstorm,"* ]] && printf ', st2')$([[ ",${HYDRA_MODULES}," == *",rundeck,"* ]] && printf ', rundeck')" \
     "   .${HYDRA_DOMAIN} → ${HYDRA_SERVER_IP}" \
     "3. $(t "Otvorite" "Open") https://portal.${HYDRA_DOMAIN}" \
     "4. $(t "Opcija 4: NetBox token + Zabbix webhook." "Option 4: NetBox token + Zabbix webhook.")"
@@ -1174,9 +1303,14 @@ option_healthcheck() {
   fi
 
   section "$(t "Konfiguracija" "Configuration")"
-  local perms_bad
-  perms_bad="$(find "${SECRETS_DIR}" -type f ! -perm 600 2>/dev/null | wc -l)"
-  [[ "${perms_bad}" -eq 0 ]] && hc_ok "secrets/: chmod 600" || hc_fail "secrets/: ${perms_bad} $(t "fajlova nema chmod 600" "files are not chmod 600")"
+  local dir_perm writable
+  dir_perm="$(stat -c '%a' "${SECRETS_DIR}" 2>/dev/null || echo '?')"
+  writable="$(find "${SECRETS_DIR}" -maxdepth 1 -type f -perm /022 2>/dev/null | wc -l)"
+  if [[ "${dir_perm}" == "700" && "${writable}" -eq 0 ]]; then
+    hc_ok "secrets/: chmod 700 ($(t "dostupno samo root-u" "root only"))"
+  else
+    hc_fail "secrets/: chmod ${dir_perm} $(t "— popravka: chmod 700 secrets && chmod 644 secrets/*" "— fix: chmod 700 secrets && chmod 644 secrets/*")"
+  fi
 
   if [[ "${HC_FAIL}" -eq 0 ]]; then
     box "${GUM_OKC}" "$(t "✔ Sve provere su prošle." "✔ All checks passed.")"
@@ -1237,6 +1371,27 @@ option_post_install() {
   if confirm "$(t "Prikazati keepApiKey na ekranu?" "Show keepApiKey on screen?")"; then
     box "${GUM_WARNC}" "keepApiKey = $(cat "${SECRETS_DIR}/keep_zabbix_api_key")" \
       "$(t "Ne delite ovaj ključ; obrišite ekran posle kopiranja (clear)." "Do not share this key; clear the screen after copying.")"
+  fi
+
+  if [[ ",${HYDRA_MODULES:-}," == *",rundeck,"* ]]; then
+    section "$(t "C) Rundeck" "C) Rundeck")"
+    box "${GUM_ACCENT}" \
+      "https://rundeck.${HYDRA_DOMAIN}  ($(t "prijava preko AD-a" "AD sign-in"))" \
+      "" \
+      "${LDAP_ADMINS_GROUP}: $(t "pravi projekte i job-ove (runbook-ove)" "creates projects and jobs (runbooks)")" \
+      "${LDAP_USERS_GROUP}: $(t "vidi i pokreće postojeće job-ove; bez ad-hoc komandi" "views and runs existing jobs; no ad-hoc commands")" \
+      "$(t "Svako pokretanje se beleži: ko, kada, sa kojim parametrima." "Every run is logged: who, when, with which parameters.")"
+  fi
+  if [[ ",${HYDRA_MODULES:-}," == *",stackstorm,"* ]]; then
+    section "$(t "D) StackStorm" "D) StackStorm")"
+    box "${GUM_ACCENT}" \
+      "https://st2.${HYDRA_DOMAIN}  ($(t "samo" "only") ${LDAP_ADMINS_GROUP})" \
+      "$(t "Druga prijava (StackStorm):" "Second sign-in (StackStorm):") st2admin" \
+      "CLI: docker compose exec st2actionrunner st2 --help"
+    if confirm "$(t "Prikazati lozinku za st2admin?" "Show the st2admin password?")"; then
+      box "${GUM_WARNC}" "st2admin = $(cat "${SECRETS_DIR}/st2_admin_password")" \
+        "$(t "Obrišite ekran posle kopiranja (clear)." "Clear the screen after copying.")"
+    fi
   fi
 }
 

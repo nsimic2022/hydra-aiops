@@ -5,7 +5,9 @@
 #  promenljivih okruženja Traefik kontejnera (vidi docker-compose.yml).
 #
 #  Adrese (primer HYDRA_DOMAIN=hydra.firma.lan):
-#    https://portal.hydra.firma.lan    → Homer (početna strana)
+#    https://portal.hydra.firma.lan    → Hydra portal (interaktivna mapa sistema)
+#    https://st2.hydra.firma.lan       → StackStorm (OPCIONO, HYDRA_MODULES)
+#    https://rundeck.hydra.firma.lan   → Rundeck (OPCIONO, HYDRA_MODULES)
 #    https://auth.hydra.firma.lan      → Authelia (prijava)
 #    https://keep.hydra.firma.lan      → Keep UI
 #    https://netbox.hydra.firma.lan    → NetBox (samo ako je NETBOX_MODE=local)
@@ -31,7 +33,7 @@ http:
       rule: "Host(`portal.{{ $domain }}`)"
       entryPoints: [websecure]
       middlewares: [strip-identity-headers, authelia, security-headers]
-      service: homer
+      service: portal
       tls: {}
 
     # --- Keep UI --------------------------------------------------------------
@@ -62,6 +64,25 @@ http:
       entryPoints: [websecure]
       middlewares: [strip-identity-headers, authelia, security-headers]
       service: netbox
+      tls: {}
+{{- end }}
+
+{{- if contains "stackstorm" (env "HYDRA_MODULES") }}
+    # --- StackStorm (opciono) --------------------------------------------------
+    stackstorm:
+      rule: "Host(`st2.{{ $domain }}`)"
+      entryPoints: [websecure]
+      middlewares: [strip-identity-headers, authelia, security-headers]
+      service: stackstorm
+      tls: {}
+{{- end }}
+{{- if contains "rundeck" (env "HYDRA_MODULES") }}
+    # --- Rundeck (opciono) -----------------------------------------------------
+    rundeck:
+      rule: "Host(`rundeck.{{ $domain }}`)"
+      entryPoints: [websecure]
+      middlewares: [strip-identity-headers, authelia, security-headers]
+      service: rundeck
       tls: {}
 {{- end }}
 
@@ -138,10 +159,10 @@ http:
       loadBalancer:
         servers:
           - url: "http://authelia:9091"
-    homer:
+    portal:
       loadBalancer:
         servers:
-          - url: "http://homer:8080"
+          - url: "http://portal:8080"
     keep-ui:
       loadBalancer:
         servers:
@@ -160,6 +181,18 @@ http:
       loadBalancer:
         servers:
           - url: "http://superset:8088"
+{{- if contains "stackstorm" (env "HYDRA_MODULES") }}
+    stackstorm:
+      loadBalancer:
+        servers:
+          - url: "http://st2web:80"
+{{- end }}
+{{- if contains "rundeck" (env "HYDRA_MODULES") }}
+    rundeck:
+      loadBalancer:
+        servers:
+          - url: "http://rundeck:4440"
+{{- end }}
 
 # -----------------------------------------------------------------------------
 # TLS — interni sertifikat (wildcard *.HYDRA_DOMAIN)

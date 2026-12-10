@@ -1,0 +1,430 @@
+#!/usr/bin/env python3
+"""
+Hydra AIOps — portal i read-only status API
+===========================================
+
+* Servira interaktivnu mapu sistema (static/index.html, app.css, app.js).
+* /api/status vraća stanje svih komponenti i nekoliko živih brojki.
+* Na svakih REFRESH_SECONDS sekundi proverava sve komponente u pozadini;
+  zahtevi iz browsera uvek dobijaju poslednji keširani rezultat, pa broj
+  otvorenih portala ne povećava opterećenje sistema.
+
+Bezbednost
+----------
+* Samo GET zahtevi; nijedna provera ništa ne menja.
+* ClickHouse se čita nalogom hydra_ro (readonly profil).
+* Tajne se čitaju iz /run/secrets (Docker Secrets), nikad iz okruženja.
+* Servis je dostupan samo preko Traefik-a, iza Authelia SSO-a.
+
+Zavisnosti: samo Python standardna biblioteka (radi u python:3.13-alpine).
+"""
+
+from __future__ import annotations
+
+import base64
+import concurrent.futures
+import glob
+import json
+import os
+import socket
+import ssl
+import threading
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+from http import HTTPStatus
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from typing import Any
+
+# -----------------------------------------------------------------------------
+# Podešavanja (iz okruženja kontejnera)
+# -----------------------------------------------------------------------------
+LISTEN_PORT = 8080
+REFRESH_SECONDS = 10
+PROBE_TIMEOUT = 4.0
+STATIC_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "static")
+
+ENV = os.environ.get
+DOMAIN = ENV("HYDRA_DOMAIN", "hydra.local")
+MODULES = {m.strip() for m in ENV("HYDRA_MODULES", "").split(",") if m.strip()}
+K8S_ENABLED = ENV("K8S_ENABLED", "false").lower() == "true"
+NETBOX_MODE = ENV("NETBOX_MODE", "local")
+
+
+def _env_bool(name: str, default: bool = True) -> bool:
+    return ENV(name, "true" if default else "false").lower() != "false"
+
+
+def read_secret(name: str) -> str:
+    """Čita Docker secret; prazan string ako ne postoji."""
+    try:
+        with open(f"/run/secrets/{name}", encoding="utf-8") as handle:
+            return handle.read().strip()
+    except OSError:
+        return ""
+
+
+# -----------------------------------------------------------------------------
+# TLS: sistemske CA + interne CA iz certs/trusted/ (AD, Zabbix, spoljni NetBox)
+# -----------------------------------------------------------------------------
+def build_ssl_context(verify: bool) -> ssl.SSLContext:
+    if not verify:
+        ctx = ssl.create_default_context()
+        ctx.check_hostname = False
+        ctx.verify_mode = ssl.CERT_NONE
+        return ctx
+    ctx = ssl.create_default_context()
+    for path in glob.glob("/hydra/trusted/*.crt") + glob.glob("/hydra/trusted/*.pem"):
+        try:
+            ctx.load_verify_locations(cafile=path)
+        except (ssl.SSLError, OSError):
+            pass
+    return ctx
+
+
+SSL_VERIFY = build_ssl_context(True)
+SSL_NOVERIFY = build_ssl_context(False)
+
+
+# -----------------------------------------------------------------------------
+# Pomoćne funkcije za provere
+# -----------------------------------------------------------------------------
+def http_probe(url: str, *, ok_codes: tuple[int, ...] = (200,), method: str = "GET",
+               data: bytes | None = None, headers: dict[str, str] | None = None,
+               verify: bool = True) -> tuple[bool, int, float, bytes]:
+    """Vraća (uspeh, http_kod, latencija_ms, telo)."""
+    start = time.monotonic()
+    req = urllib.request.Request(url, data=data, method=method, headers=headers or {})
+    ctx = SSL_VERIFY if verify else SSL_NOVERIFY
+    try:
+        with urllib.request.urlopen(req, timeout=PROBE_TIMEOUT, context=ctx) as resp:
+            body = resp.read(262144)
+            code = resp.status
+    except urllib.error.HTTPError as exc:
+        body = b""
+        code = exc.code
+    except (urllib.error.URLError, OSError, ValueError):
+        return False, 0, (time.monotonic() - start) * 1000, b""
+    latency = (time.monotonic() - start) * 1000
+    return code in ok_codes, code, latency, body
+
+
+def tcp_probe(host: str, port: int) -> tuple[bool, float]:
+    start = time.monotonic()
+    try:
+        with socket.create_connection((host, port), timeout=PROBE_TIMEOUT):
+            return True, (time.monotonic() - start) * 1000
+    except OSError:
+        return False, (time.monotonic() - start) * 1000
+
+
+def result(state: str, detail: str, latency: float | None = None) -> dict[str, Any]:
+    out: dict[str, Any] = {"state": state, "detail": detail}
+    if latency is not None:
+        out["latency_ms"] = round(latency)
+    return out
+
+
+# -----------------------------------------------------------------------------
+# Provere pojedinačnih komponenti (state: ok | warn | down | disabled)
+# -----------------------------------------------------------------------------
+def probe_zabbix() -> dict[str, Any]:
+    url = ENV("ZABBIX_API_URL", "")
+    if not url:
+        return result("disabled", "nije podešen")
+    payload = json.dumps({"jsonrpc": "2.0", "method": "apiinfo.version", "params": {}, "id": 1}).encode()
+    ok, code, ms, body = http_probe(url, method="POST", data=payload,
+                                    headers={"Content-Type": "application/json-rpc"},
+                                    verify=_env_bool("ZABBIX_VERIFY_SSL"))
+    if ok:
+        try:
+            version = json.loads(body).get("result", "?")
+        except ValueError:
+            version = "?"
+        return result("ok", f"Zabbix {version}", ms)
+    return result("down", f"API ne odgovara (HTTP {code or '—'})", ms)
+
+
+def probe_http_service(url: str, ok_codes: tuple[int, ...] = (200,), label: str = "") -> dict[str, Any]:
+    ok, code, ms, _ = http_probe(url, ok_codes=ok_codes)
+    if ok:
+        return result("ok", label or f"HTTP {code}", ms)
+    return result("down", f"ne odgovara (HTTP {code or '—'})", ms)
+
+
+def probe_vllm() -> dict[str, Any]:
+    base = ENV("AI_LLM_BASE_URL", "").rstrip("/")
+    model = ENV("AI_LLM_MODEL", "")
+    if not base:
+        return result("disabled", "nije podešen")
+    headers = {}
+    key = read_secret("llm_api_key")
+    if key:
+        headers["Authorization"] = f"Bearer {key}"
+    ok, code, ms, body = http_probe(f"{base}/models", headers=headers)
+    if not ok:
+        return result("down", f"AI server ne odgovara (HTTP {code or '—'})", ms)
+    try:
+        ids = [m.get("id") for m in json.loads(body).get("data", [])]
+    except (ValueError, AttributeError):
+        ids = []
+    if model and model not in ids:
+        return result("warn", f"model {model} nije učitan", ms)
+    short = model.split("/")[-1] if model else (ids[0] if ids else "?")
+    return result("ok", short, ms)
+
+
+def probe_netbox() -> dict[str, Any]:
+    if NETBOX_MODE == "external":
+        url = ENV("NETBOX_URL", "").rstrip("/") + "/api/status/"
+        ok, code, ms, _ = http_probe(url, ok_codes=(200, 401, 403), verify=_env_bool("NETBOX_VERIFY_SSL"))
+        return result("ok", "spoljni NetBox", ms) if ok else result("down", f"ne odgovara (HTTP {code or '—'})", ms)
+    return probe_http_service("http://netbox:8080/login/", ok_codes=(200, 302), label="lokalni NetBox")
+
+
+def probe_tcp_service(host: str, port: int, label: str) -> dict[str, Any]:
+    ok, ms = tcp_probe(host, port)
+    return result("ok", label, ms) if ok else result("down", f"{host}:{port} nedostupan", ms)
+
+
+def probe_ldap() -> dict[str, Any]:
+    url = urllib.parse.urlparse(ENV("LDAP_URL", ""))
+    if not url.hostname:
+        return result("disabled", "nije podešen")
+    port = url.port or (636 if url.scheme == "ldaps" else 389)
+    return probe_tcp_service(url.hostname, port, "AD dostupan")
+
+
+# -----------------------------------------------------------------------------
+# Brojke iz ClickHouse-a (jedan upit, nalog hydra_ro)
+# -----------------------------------------------------------------------------
+METRICS_SQL = """
+SELECT
+  (SELECT count() FROM hydra.logs WHERE timestamp > now() - INTERVAL 1 MINUTE)                 AS logs_per_min,
+  (SELECT count() FROM hydra.logs)                                                            AS logs_total,
+  (SELECT count() FROM hydra.alert_events WHERE status = 'firing'
+          AND received_at > now() - INTERVAL 15 MINUTE)                                       AS alerts_15m,
+  (SELECT count() FROM hydra.alert_events WHERE status = 'firing')                            AS alerts_firing_total,
+  (SELECT count() FROM hydra.alert_events WHERE status = 'firing'
+          AND severity IN ('critical', 'high'))                                               AS alerts_high_total,
+  (SELECT count() FROM (
+      SELECT zabbix_event_id, argMax(status, event_time) AS last_status
+      FROM hydra.alert_events
+      WHERE event_time > now() - INTERVAL 7 DAY AND zabbix_event_id != ''
+      GROUP BY zabbix_event_id
+      HAVING last_status = 'firing'))                                                         AS alerts_active,
+  (SELECT count() FROM hydra.ai_reports WHERE created_at >= today())                          AS ai_reports_today,
+  (SELECT count() FROM hydra.ai_reports)                                                      AS ai_reports_total,
+  (SELECT toUnixTimestamp(max(created_at)) FROM hydra.ai_reports)                             AS last_ai_report_ts,
+  (SELECT toUnixTimestamp(max(received_at)) FROM hydra.alert_events WHERE status = 'firing'
+          AND severity IN ('critical', 'high'))                                               AS last_high_alert_ts
+FORMAT JSON
+"""
+
+
+def probe_clickhouse() -> tuple[dict[str, Any], dict[str, Any]]:
+    host = ENV("CLICKHOUSE_HOST", "")
+    port = ENV("CLICKHOUSE_HTTP_PORT", "8123")
+    if not host:
+        return result("disabled", "nije podešen"), {}
+    base = f"http://{host}:{port}"
+    ok, code, ms, _ = http_probe(f"{base}/ping")
+    if not ok:
+        return result("down", f"Storage server ne odgovara (HTTP {code or '—'})", ms), {}
+    auth = base64.b64encode(f"hydra_ro:{read_secret('ch_ro_password')}".encode()).decode()
+    query = urllib.parse.urlencode({"query": METRICS_SQL})
+    ok, code, ms_q, body = http_probe(f"{base}/?{query}", headers={"Authorization": f"Basic {auth}"})
+    if not ok:
+        return result("warn", f"radi, ali hydra_ro ne može da čita (HTTP {code})", ms), {}
+    try:
+        row = json.loads(body)["data"][0]
+        metrics = {k: int(v) if str(v).lstrip("-").isdigit() else v for k, v in row.items()}
+    except (ValueError, KeyError, IndexError):
+        return result("warn", "neočekivan odgovor", ms), {}
+    return result("ok", f"{ms_q:.0f} ms upit", ms), metrics
+
+
+# -----------------------------------------------------------------------------
+# Spisak komponenti — isti identifikatori koristi i app.js
+# -----------------------------------------------------------------------------
+def tool_urls() -> dict[str, str]:
+    netbox_web = ENV("NETBOX_WEB_URL", "") or f"https://netbox.{DOMAIN}"
+    urls = {
+        "zabbix": ENV("ZABBIX_WEB_URL", ""),
+        "keep": f"https://keep.{DOMAIN}",
+        "netbox": netbox_web,
+        "superset": f"https://superset.{DOMAIN}",
+    }
+    if "stackstorm" in MODULES:
+        urls["stackstorm"] = f"https://st2.{DOMAIN}"
+    if "rundeck" in MODULES:
+        urls["rundeck"] = f"https://rundeck.{DOMAIN}"
+    return urls
+
+
+def collect() -> dict[str, Any]:
+    started = time.monotonic()
+    probes: dict[str, Any] = {
+        "zabbix": probe_zabbix,
+        "keep": lambda: probe_http_service("http://keep-api:8080/", label="API radi"),
+        "holmes": lambda: probe_http_service("http://holmes:5050/healthz", label="spreman"),
+        "vllm": probe_vllm,
+        "netbox": probe_netbox,
+        "vector": lambda: probe_tcp_service("vector", 8688, "prima logove"),
+        "superset": lambda: probe_http_service("http://superset:8088/health", label="radi"),
+        "authelia": lambda: probe_http_service("http://authelia:9091/api/health", label="SSO radi"),
+        "email": lambda: probe_tcp_service(ENV("SMTP_HOST", "localhost"), int(ENV("SMTP_PORT", "587")), "SMTP dostupan"),
+        "ad": probe_ldap,
+    }
+    if "stackstorm" in MODULES:
+        probes["stackstorm"] = lambda: probe_http_service("http://st2web:80/", label="radi")
+    if "rundeck" in MODULES:
+        probes["rundeck"] = lambda: probe_http_service("http://rundeck:4440/", ok_codes=(200, 302, 401, 403), label="radi")
+
+    services: dict[str, Any] = {}
+    metrics: dict[str, Any] = {}
+    with concurrent.futures.ThreadPoolExecutor(max_workers=12) as pool:
+        futures = {pool.submit(fn): name for name, fn in probes.items()}
+        ch_future = pool.submit(probe_clickhouse)
+        for fut in concurrent.futures.as_completed(futures):
+            name = futures[fut]
+            try:
+                services[name] = fut.result()
+            except Exception as exc:  # noqa: BLE001 — provera nikad ne sme da obori portal
+                services[name] = result("down", f"greška provere: {type(exc).__name__}")
+        try:
+            services["clickhouse"], metrics = ch_future.result()
+        except Exception as exc:  # noqa: BLE001
+            services["clickhouse"] = result("down", f"greška provere: {type(exc).__name__}")
+
+    # Komponente bez sopstvene provere — stanje izvedeno iz podataka
+    logs_per_min = metrics.get("logs_per_min")
+    if logs_per_min is None:
+        services["devices"] = result("disabled", "nema podataka (ClickHouse)")
+    elif logs_per_min > 0:
+        services["devices"] = result("ok", f"{logs_per_min} logova/min")
+    else:
+        services["devices"] = result("warn", "nema syslog poruka u poslednjem minutu")
+    services["k8s"] = result("ok", "read-only pristup") if K8S_ENABLED else result("disabled", "nije podešen")
+
+    states = [s["state"] for s in services.values() if s["state"] != "disabled"]
+    overall = "down" if "down" in states else ("warn" if "warn" in states else "ok")
+    return {
+        "generated_at": int(time.time()),
+        "collect_ms": round((time.monotonic() - started) * 1000),
+        "overall": overall,
+        "problems": sum(1 for s in states if s != "ok"),
+        "domain": DOMAIN,
+        "modules": sorted(MODULES),
+        "k8s_enabled": K8S_ENABLED,
+        "netbox_mode": NETBOX_MODE,
+        "model": ENV("AI_LLM_MODEL", ""),
+        "urls": tool_urls(),
+        "services": services,
+        "metrics": metrics,
+    }
+
+
+# -----------------------------------------------------------------------------
+# Pozadinsko osvežavanje
+# -----------------------------------------------------------------------------
+_SNAPSHOT: dict[str, Any] = {"overall": "unknown", "services": {}, "metrics": {}, "generated_at": 0}
+_LOCK = threading.Lock()
+
+
+def refresher() -> None:
+    global _SNAPSHOT
+    while True:
+        try:
+            snap = collect()
+        except Exception as exc:  # noqa: BLE001
+            snap = {"overall": "unknown", "error": type(exc).__name__, "services": {}, "metrics": {},
+                    "generated_at": int(time.time())}
+        with _LOCK:
+            _SNAPSHOT = snap
+        time.sleep(REFRESH_SECONDS)
+
+
+# -----------------------------------------------------------------------------
+# HTTP server
+# -----------------------------------------------------------------------------
+STATIC_FILES = {
+    "/": ("index.html", "text/html; charset=utf-8"),
+    "/index.html": ("index.html", "text/html; charset=utf-8"),
+    "/app.css": ("app.css", "text/css; charset=utf-8"),
+    "/app.js": ("app.js", "text/javascript; charset=utf-8"),
+    "/favicon.svg": ("favicon.svg", "image/svg+xml"),
+}
+
+SECURITY_HEADERS = {
+    # Strogi CSP: samo sopstveni fajlovi, bez inline skripti i spoljnih resursa
+    "Content-Security-Policy": ("default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; "
+                                "connect-src 'self'; frame-ancestors 'self'; base-uri 'none'; form-action 'none'"),
+    "X-Content-Type-Options": "nosniff",
+    "Referrer-Policy": "same-origin",
+}
+
+
+class Handler(BaseHTTPRequestHandler):
+    server_version = "HydraPortal"
+    sys_version = ""
+
+    def log_message(self, fmt: str, *args: Any) -> None:  # tiši log: samo greške
+        if args and str(args[1]).startswith(("4", "5")):
+            super().log_message(fmt, *args)
+
+    def _send(self, code: int, body: bytes, ctype: str, cache: str = "no-store") -> None:
+        self.send_response(code)
+        self.send_header("Content-Type", ctype)
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", cache)
+        for key, value in SECURITY_HEADERS.items():
+            self.send_header(key, value)
+        self.end_headers()
+        if self.command != "HEAD":
+            self.wfile.write(body)
+
+    def do_HEAD(self) -> None:  # noqa: N802
+        self.do_GET()
+
+    def do_GET(self) -> None:  # noqa: N802
+        path = urllib.parse.urlparse(self.path).path
+        if path == "/healthz":
+            self._send(200, b"ok\n", "text/plain")
+            return
+        if path == "/api/status":
+            with _LOCK:
+                snap = dict(_SNAPSHOT)
+            snap["age_s"] = max(0, int(time.time()) - int(snap.get("generated_at", 0)))
+            self._send(200, json.dumps(snap, ensure_ascii=False).encode(), "application/json; charset=utf-8")
+            return
+        if path in STATIC_FILES:
+            name, ctype = STATIC_FILES[path]
+            try:
+                with open(os.path.join(STATIC_DIR, name), "rb") as handle:
+                    body = handle.read()
+            except OSError:
+                self._send(404, b"not found\n", "text/plain")
+                return
+            self._send(200, body, ctype, cache="no-cache")
+            return
+        self._send(404, b"not found\n", "text/plain")
+
+    def do_POST(self) -> None:  # noqa: N802 — portal je samo za čitanje
+        self._send(int(HTTPStatus.METHOD_NOT_ALLOWED), b"method not allowed\n", "text/plain")
+
+    do_PUT = do_DELETE = do_PATCH = do_POST  # noqa: N815
+
+
+def main() -> None:
+    threading.Thread(target=refresher, name="refresher", daemon=True).start()
+    httpd = ThreadingHTTPServer(("0.0.0.0", LISTEN_PORT), Handler)
+    httpd.daemon_threads = True
+    print(f"[hydra-portal] slušam na :{LISTEN_PORT}, osvežavanje na {REFRESH_SECONDS}s, moduli: {sorted(MODULES) or '—'}",
+          flush=True)
+    httpd.serve_forever()
+
+
+if __name__ == "__main__":
+    main()

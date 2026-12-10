@@ -13,7 +13,12 @@ read-only. Inženjer čita izveštaj i sam odlučuje šta dalje.
 
 > Detaljni dijagrami, tokovi i sve tabele portova su u **[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)**.
 
-![Celokupna slika](docs/img/01-celokupna-slika.png)
+![Hydra portal — interaktivna mapa sistema](docs/img/06-portal.png)
+
+*Početna strana (`https://portal.<domen>`): komponente kao kocke, veze kao tokovi
+podataka. Tačke se kreću samo kada se nešto stvarno desi (novi alarm, nova AI
+analiza, novi logovi). Klik na kocku otvara alat; kocke bez web interfejsa prikazuju
+detalje. Slika je iz demo režima (`?demo=1`).*
 
 ---
 
@@ -39,7 +44,7 @@ read-only. Inženjer čita izveštaj i sam odlučuje šta dalje.
 | Server | Uloga | Šta radi na njemu |
 |---|---|---|
 | **AI server** (postoji) | AI inference | vLLM + **Qwen3.6-35B-A3B** na NVIDIA H200, OpenAI-kompatibilan API na `:8000/v1` |
-| **Hydra server** | Hydra AIOps (ovaj repozitorijum) | Docker Compose: Traefik, Authelia, Homer, Keep, HolmesGPT, NetBox, Superset, Vector, PostgreSQL, Redis |
+| **Hydra server** | Hydra AIOps (ovaj repozitorijum) | Docker Compose: Traefik, Authelia, portal, Keep, HolmesGPT, NetBox, Superset, Vector, PostgreSQL, Redis; opciono Rundeck i StackStorm |
 | **Storage server** | Arhiva i analitika | ClickHouse (`:8123` HTTP, `:9000` native) na velikom HDD-u |
 | **DB server** (opciono) | PostgreSQL | Samo ako bazu ne želite u kontejneru na Hydra serveru |
 | **NetBox server** (opciono, postoji) | Source of Truth | Ako već imate NetBox, Hydra ga koristi umesto svog kontejnera (samo čitanje preko API-ja) |
@@ -64,8 +69,10 @@ Docker Engine 24+ i Docker Compose v2.24+.
 | 10 | **Redis 7** | Hydra server | Keš, redovi čekanja, sesije |
 | 11 | **Traefik 3.8** | Hydra server | **Jedina ulazna vrata** (HTTPS :443) |
 | 12 | **Authelia 4.39** | Hydra server | **Prijava** jednom AD lozinkom za sve alate |
-| 13 | **Homer** | Hydra server | **Početna strana** sa linkovima |
-| 14 | SMTP, Active Directory | postoje | Email i provera korisnika |
+| 13 | **Hydra portal** | Hydra server | **Početna strana**: interaktivna mapa sistema sa stanjem uživo |
+| 14 | **Rundeck 5.20** *(opciono)* | Hydra server | **Runbook-ovi na dugme**: admin napravi job, L2/L3 ga svesno pokreće, sve se beleži |
+| 15 | **StackStorm 3.9** *(opciono)* | Hydra server | **Event-driven automatizacija**, radnje samo uz ljudsko odobrenje |
+| 16 | SMTP, Active Directory | postoje | Email i provera korisnika |
 
 ## 3. Redosled komunikacije
 
@@ -113,7 +120,8 @@ Sve što nije navedeno: **DENY**. Smer = ko otvara konekciju.
 
 AI server i Storage server **nikada ne otvaraju konekciju** ka Hydra serveru.
 
-**DNS (interni):** `portal`, `auth`, `keep`, `keep-api`, `superset` (i `netbox` ako je lokalni) +
+**DNS (interni):** `portal`, `auth`, `keep`, `keep-api`, `superset` (i `netbox` ako je lokalni,
+`rundeck` i `st2` ako su ti moduli uključeni) +
 `.<HYDRA_DOMAIN>` → IP Hydra servera. Najlakše je napraviti wildcard zapis
 `*.hydra.firma.lan`.
 
@@ -158,8 +166,25 @@ Ako već imate NetBox, `install.sh` (Opcija 2) pita **„NetBox Lokalno ili Spol
 - Podržani su v2 tokeni (NetBox 4.5+, `nbt_...`) i stari v1 tokeni (40 heks. znakova).
 - Ako NetBox koristi internu CA, njen sertifikat stavite u `certs/trusted/`
   (isti folder kao za AD). HolmesGPT ga automatski dodaje u poverenje.
-- Portal (Homer) linkuje direktno na vaš NetBox.
+- Portal linkuje direktno na vaš NetBox.
 - Prelazak lokalni ↔ spoljni: ponovo pokrenite Opciju 2 i izaberite drugu opciju.
+
+### Automatizacija: Rundeck i StackStorm (opciono)
+Opcija 1 i Opcija 2 pitaju da li se dodaju. Oba modula su **isključena dok ih ne izaberete**
+i uvek se mogu dodati kasnije (Opcija 1 dok ste online → Opcija 2).
+
+| | Rundeck | StackStorm |
+|---|---|---|
+| Namena | runbook-ovi „na dugme“ (sakupi dijagnostiku, restart servisa…) | event-driven automatizacija (pravila, workflow-i, pack-ovi) |
+| Prijava | **Authelia SSO** (AD), bez druge prijave | Authelia SSO **samo za administratore** + StackStorm nalog `st2admin` |
+| Ko šta sme | admini prave job-ove; L2/L3 ih samo pokreću (bez ad-hoc komandi) | samo administratori |
+| Baza | postojeći PostgreSQL (baza `rundeck`) | sopstveni MongoDB, RabbitMQ i Redis na izolovanoj mreži `hydra_automation` |
+| Veličina | 1 kontejner, ~1–2 GB RAM | ~16 kontejnera, ~4 GB RAM, **samo x86_64** |
+| Zapis | svako pokretanje: ko, kada, sa kojim parametrima | istorija izvršavanja (90 dana) |
+
+**Važno:** Hydra ih **ne poziva automatski**. AI i dalje samo čita, a radnju na
+infrastrukturi uvek pokreće inženjer: u Rundeck-u dugmetom, u StackStorm-u kroz
+workflow sa odobrenjem (*Inquiry*). Lozinku za `st2admin` prikazuje Opcija 4.
 
 ### Kubernetes (opciono)
 Read-only kubeconfig za HolmesGPT:
@@ -208,6 +233,7 @@ sudo ./install.sh 1
 - Pravi Superset sliku sa ClickHouse drajverom.
 - Pakuje sve u `offline-bundle/hydra-aiops-images.tar.gz` (+ `.sha256`).
 - Preuzima gum TUI za x86_64 i arm64 u `tools/`, da bi i offline instalacija imala TUI.
+- Pita za opcione module (Rundeck, StackStorm) i preuzima samo njihove slike ako ih izaberete.
 
 Paket čuvajte, jer omogućava ponovnu instalaciju ili oporavak bez interneta.
 Za prenos na drugu mašinu kopirajte **ceo** folder `hydra-aiops/` (uključujući
@@ -272,9 +298,11 @@ omogućava merenje koliko AI zaista pomaže.
 | Zahtev | Kako je rešeno |
 |---|---|
 | Read-only AI | Svi nalozi HolmesGPT-a su read-only (tabela u ARCHITECTURE.md §8). HTTP alati dozvoljavaju samo navedene hostove, putanje i metode. `bash` i `internet` alati su isključeni. |
-| Bez hardkodovanih lozinki | Sve tajne su u `secrets/` (chmod 600, `.gitignore`) i ulaze kao **Docker Secrets**. Za slike bez `*_FILE` podrške mali wrapper učitava tajnu tek pri pokretanju. |
+| Bez hardkodovanih lozinki | Sve tajne su u `secrets/` (`.gitignore`) i ulaze kao **Docker Secrets**. Folder `secrets/` je `chmod 700` (vidi ga samo root); fajlovi su `644` jer ih Docker Compose montira sa istim pravima, a deo kontejnera (PostgreSQL, NetBox, Superset, portal) ne radi kao root. Za slike bez `*_FILE` podrške mali wrapper učitava tajnu tek pri pokretanju. |
 | Mrežna izolacija | `hydra_internal` (`internal: true`): PostgreSQL i Redis nemaju izlaz. `hydra_edge`: Traefik i odlazni saobraćaj. |
 | Jedan ulaz | Na hostu su izloženi samo 80/443 (Traefik) i 514, 8687 (logovi). HolmesGPT i interni Vector portovi nemaju rutu. |
+| Portal | Samo čita: proverava komponente i čita brojke iz ClickHouse-a nalogom `hydra_ro`. Strogi CSP (bez spoljnih resursa i inline skripti), radi kao neprivilegovan korisnik na read-only fajl sistemu. |
+| Opciona automatizacija | StackStorm ima sopstvenu izolovanu mrežu za MongoDB/RabbitMQ/Redis; dostupan je samo administratorima. Rundeck koristi SSO i ACL (L2/L3 bez ad-hoc komandi). |
 | Lažiranje identiteta | Traefik briše `Remote-*` zaglavlja iz zahteva klijenta; postavlja ih samo Authelia. |
 | Webhook | Dozvoljen samo sa IP-a Zabbix-a, samo `POST /alerts/event/zabbix`, uz API ključ i rate limit. |
 | Docker socket | Traefik **ne** koristi Docker socket (rute su u fajlu). |
@@ -331,7 +359,9 @@ hydra-aiops/
 │   ├── traefik/traefik.yml       ← statička konfiguracija (ulaz :443)
 │   ├── traefik/dynamic.yml       ← rute, SSO, sigurnosna zaglavlja, TLS
 │   ├── authelia/configuration.yml← SSO prema Active Directory-ju
-│   ├── homer/config.yml.tpl      ← početna strana portala
+│   ├── portal/                   ← početna strana: mapa sistema + read-only status API
+│   ├── rundeck/                  ← (opciono) ACL: ko sme da pravi, a ko da pokreće job-ove
+│   ├── stackstorm/               ← (opciono) StackStorm konfiguracija
 │   ├── keep/
 │   │   ├── keep-api-entrypoint.sh
 │   │   └── workflows/
@@ -365,7 +395,7 @@ Sve komponente su besplatne za self-hosting, bez komercijalnih licenci:
 
 | Komponenta | Licenca |
 |---|---|
-| Traefik, Authelia, NetBox, Superset, ClickHouse, Homer, vLLM | Apache 2.0 |
+| Traefik, Authelia, NetBox, Superset, ClickHouse, vLLM | Apache 2.0 |
 | Keep (bez `ee/` direktorijuma, koji se ne koristi), HolmesGPT | MIT |
 | Vector | MPL 2.0 |
 | PostgreSQL | PostgreSQL License |
@@ -373,5 +403,8 @@ Sve komponente su besplatne za self-hosting, bez komercijalnih licenci:
 | Zabbix 7.0 (postojeći, nije deo ovog repozitorijuma) | AGPL 3.0 |
 | Qwen3.6 model | Apache 2.0 |
 | gum (TUI za install.sh) | MIT |
+| Rundeck Community, StackStorm *(opciono)* | Apache 2.0 |
+| MongoDB 7 *(samo uz StackStorm)* | SSPL — besplatno za interni self-hosting |
+| RabbitMQ *(samo uz StackStorm)* | MPL 2.0 |
 
 Licencu za sam kod ovog repozitorijuma određuje vlasnik (predlog: Apache 2.0, dodati LICENSE fajl).

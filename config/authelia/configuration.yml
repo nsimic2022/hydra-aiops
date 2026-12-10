@@ -65,6 +65,17 @@ access_control:
         - 'group:{{ env "LDAP_USERS_GROUP" }}'
         - 'group:{{ env "LDAP_ADMINS_GROUP" }}'
       policy: 'one_factor'
+    # Opciono — Rundeck: L2/L3 pokreću job-ove, admini ih prave (ACL u Rundeck-u)
+    - domain: 'rundeck.{{ env "HYDRA_DOMAIN" }}'
+      subject:
+        - 'group:{{ env "LDAP_USERS_GROUP" }}'
+        - 'group:{{ env "LDAP_ADMINS_GROUP" }}'
+      policy: 'one_factor'
+    # Opciono — StackStorm: može da menja infrastrukturu → SAMO administratori
+    - domain: 'st2.{{ env "HYDRA_DOMAIN" }}'
+      subject:
+        - 'group:{{ env "LDAP_ADMINS_GROUP" }}'
+      policy: 'one_factor'
 
 # -----------------------------------------------------------------------------
 # Sesije (kolačić važi za sve poddomene HYDRA_DOMAIN)
