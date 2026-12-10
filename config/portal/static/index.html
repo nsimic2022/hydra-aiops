@@ -40,19 +40,7 @@
         </div>
       </section>
 
-      <section class="panel" aria-labelledby="map-title">
-        <span class="corner tl" aria-hidden="true"></span><span class="corner tr" aria-hidden="true"></span>
-        <span class="corner bl" aria-hidden="true"></span><span class="corner br" aria-hidden="true"></span>
-
-        <div class="panel-head">
-          <h2 id="map-title" class="panel-title">Process map</h2>
-        </div>
-
-        <div class="map-wrap">
-          <svg id="map" viewBox="0 0 1200 630" role="group" aria-label="Interaktivna mapa komponenti Hydra AIOps"></svg>
-        </div>
-
-
+      <section class="stats-wrap" aria-label="Brojke uživo">
         <div class="stats" role="list">
           <div class="stat" role="listitem"><span class="stat-k mono">ALARMI · 15 MIN</span><span class="stat-v" id="m-alerts15">—</span></div>
           <div class="stat" role="listitem"><span class="stat-k mono">AKTIVNI ALARMI</span><span class="stat-v" id="m-active">—</span></div>
@@ -66,9 +54,22 @@
         </div>
       </section>
 
-      <section aria-labelledby="quick-title">
-        <p class="eyebrow mono section-eyebrow" id="quick-title"><span class="accent">BRZI PRISTUP</span> · ALATI SA WEB INTERFEJSOM</p>
+      <section class="quick" aria-labelledby="quick-title">
+        <h2 class="block-title" id="quick-title">Web interface</h2>
         <div class="cards" id="cards"></div>
+      </section>
+
+      <section class="panel" aria-labelledby="map-title">
+        <span class="corner tl" aria-hidden="true"></span><span class="corner tr" aria-hidden="true"></span>
+        <span class="corner bl" aria-hidden="true"></span><span class="corner br" aria-hidden="true"></span>
+
+        <div class="panel-head">
+          <h2 id="map-title" class="panel-title">AIOps pipeline</h2>
+        </div>
+
+        <div class="map-wrap">
+          <svg id="map" viewBox="0 0 1200 630" role="group" aria-label="Interaktivna mapa komponenti Hydra AIOps"></svg>
+        </div>
       </section>
 
       <footer class="footer mono">

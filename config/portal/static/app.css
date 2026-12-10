@@ -78,14 +78,14 @@ a { color: inherit; }
 .dot.down { background: var(--down); box-shadow: 0 0 8px var(--down); }
 
 /* ---------- naslov ---------- */
-.hero { position: relative; text-align: center; padding: 22px 0 22px; }
+.hero { position: relative; text-align: center; padding: 16px 0 18px; }
 .halo {
-  position: absolute; left: 50%; top: 0; width: 560px; height: 190px; transform: translateX(-50%);
+  position: absolute; left: 50%; top: 0; width: 420px; height: 130px; transform: translateX(-50%);
   background: radial-gradient(ellipse at center, rgba(124, 58, 237, .22), rgba(124, 58, 237, 0) 70%);
   pointer-events: none;
 }
 .hero-title {
-  position: relative; margin: 0; font-size: clamp(36px, 5vw, 62px); font-weight: 800; letter-spacing: .1em;
+  position: relative; margin: 0; font-size: clamp(28px, 3.4vw, 42px); font-weight: 800; letter-spacing: .14em;
   background: linear-gradient(90deg, #eef2ff 0%, #93c5fd 45%, #c084fc 100%);
   -webkit-background-clip: text; background-clip: text; color: transparent;
 }
@@ -126,7 +126,7 @@ a { color: inherit; }
 .lg-ro { border-top: 2px dotted #7c6bbd; }
 .lg-pkt { width: 9px; height: 9px; border: 0; border-radius: 50%; background: #c4b5fd; box-shadow: 0 0 8px #a78bfa; }
 
-.map-wrap { margin: 6px -6px 12px; }
+.map-wrap { margin: 6px -6px 0; }
 #map { display: block; width: 100%; height: auto; }
 .map-hint { margin: 2px 0 14px; text-align: center; font-size: 11px; letter-spacing: .08em; color: var(--dim); }
 
@@ -180,18 +180,20 @@ a { color: inherit; }
 .stat.live.off .stat-v { color: var(--down); }
 
 /* ---------- kartice za brzi pristup ---------- */
-.section-eyebrow { margin: 30px 0 12px; }
-.cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 14px; }
+.stats-wrap { margin: 0 0 22px; }
+.quick { margin: 0 0 24px; }
+.block-title { margin: 0 0 12px; font-size: 20px; font-weight: 700; letter-spacing: .01em; }
+.cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); gap: 12px; }
 .card {
   position: relative; display: flex; flex-direction: column; align-items: center; gap: 8px; text-align: center;
-  padding: 18px 14px 16px; border: 1px solid var(--card-c); border-radius: 14px; background: #0d0f15;
+  padding: 14px 10px 12px; border: 1px solid var(--card-c); border-radius: 12px; background: #0d0f15;
   text-decoration: none; color: var(--text); transition: transform .18s, box-shadow .18s, background .18s;
 }
 .card:hover, .card:focus-visible { transform: translateY(-2px); background: #10141c; box-shadow: 0 0 0 1px var(--card-c), 0 8px 28px -10px var(--card-c); outline: none; }
-.card .icon { width: 44px; height: 44px; border-radius: 50%; display: grid; place-items: center; background: #151822; }
+.card .icon { width: 38px; height: 38px; border-radius: 50%; display: grid; place-items: center; background: #151822; }
 .card .icon svg { width: 22px; height: 22px; stroke: var(--card-c); fill: none; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
 .card .code { font-family: var(--mono); font-size: 11px; letter-spacing: .22em; color: var(--card-c); }
-.card .name { font-weight: 700; letter-spacing: .06em; font-size: 15px; }
+.card .name { font-weight: 700; letter-spacing: .06em; font-size: 14px; }
 .card .desc { font-size: 12px; color: var(--muted); }
 .card .dot { position: absolute; top: 12px; right: 12px; }
 

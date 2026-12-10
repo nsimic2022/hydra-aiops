@@ -451,9 +451,9 @@
       icon.appendChild(isvg);
       const code = Object.assign(document.createElement("span"), { className: "code", textContent: c.code });
       const name = Object.assign(document.createElement("span"), { className: "name", textContent: c.name });
-      const desc = Object.assign(document.createElement("span"), { className: "desc", textContent: c.desc });
       const dot = Object.assign(document.createElement("span"), { className: "dot" });
-      a.append(dot, icon, code, name, desc);
+      a.title = c.desc;   // opis samo kao napomena na hover
+      a.append(dot, icon, code, name);
       box.appendChild(a);
     }
   }
