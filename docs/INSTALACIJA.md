@@ -413,6 +413,14 @@ HYDRA_NO_GUM=1 sudo ./install.sh   # običan tekstualni režim
   ```
 - Polja nude vrednost: **Enter** je prihvata. Pri ponovnom pokretanju to su vrednosti
   iz postojećeg `.env`.
+- **Preskakanje:** sve adrese drugih sistema (AI server, Storage server, Zabbix, SMTP,
+  primaoci email-a, Active Directory, DB server, postojeći NetBox) mogu ostati prazne.
+  Prazno polje + **Enter** = preskoči (u tekstualnom režimu i `-`). Instalacija se
+  nastavlja, sistem se pokreće, a na kraju se prikazuje spisak preskočenog. Kada
+  sistem bude spreman, ponovo pokrenite **Opciju 1**: ponuđene su sve već unete
+  vrednosti, pa popunjavate samo ono što nedostaje.
+- Boje: samo zelena na crnoj pozadini. Stanje se vidi po znaku: ✔ uspeh, ! upozorenje,
+  ✘ greška, » preskočeno.
 - Izbor strelicama **↑ ↓**, Da/Ne strelicama **← →** ili tasterima **d / n**.
 - **Esc** ili **Ctrl+C** prekida korak i vraća u meni. Već sačuvane tajne i `.env` ostaju.
 - TUI koristi [gum](https://github.com/charmbracelet/gum). Skripta ga sama preuzima
@@ -502,12 +510,28 @@ Ako model za lokalni LLM ne postoji u `models/`, skripta ga preuzima pre pokreta
 | Dodati Rundeck? StackStorm? | Da / Ne | uključuje Compose profile i rute `rundeck.` / `st2.` |
 | Kubernetes read-only? | Da / Ne | putanja do kubeconfig-a (poglavlje 6.3) |
 
+### Šta ako nešto još ne postoji
+Svako od ovih polja može ostati prazno (Enter):
+
+| Preskočeno | Šta radi do tada | Kako se dopuni |
+|---|---|---|
+| AI server | sve radi osim AI analize; Keep šalje email „AI analiza NIJE uspela“ | Opcija 1 → IP AI servera |
+| Storage server (ClickHouse) | Vector prima logove i čuva ih u disk baferu (do 1 GB); Superset bez izvora | Opcija 1 → IP Storage servera, pa `clickhouse_init.sql` |
+| Zabbix | webhook je zatvoren (prima samo sa samog servera); HolmesGPT bez Zabbix alata | Opcija 1 → adrese i token, pa Opcija 4 |
+| SMTP / primaoci | alarmi i arhiva rade, email se ne šalje | Opcija 1 |
+| Active Directory | prijava **lokalnim admin nalogom** (korisnik `admin`, lozinku prikazuje Opcija 4) | Opcija 1 → AD; lokalni nalog se tada više ne koristi |
+| DB server | koristi se PostgreSQL kontejner | Opcija 1 → „Postojeći DB server“ |
+| Postojeći NetBox | koristi se NetBox kontejner | Opcija 1 → „Postojeći NetBox“ |
+
+Opcija 3 prikazuje preskočeno kao upozorenje (!), ne kao grešku.
+
 ### Pregled pre upisa
 Tabela sa svim podešavanjima i izbor **Sačuvaj i nastavi / Izmeni / Odustani**.
 „Izmeni“ ponavlja pitanja sa upravo unetim vrednostima.
 
 ### Lozinke i tokeni
-Unose se skriveno i čuvaju **samo** u `secrets/`:
+Unose se skriveno i čuvaju **samo** u `secrets/` (svaku možete preskočiti praznim unosom;
+pitanje za Zabbix token i AD lozinku se ne postavlja ako je taj sistem preskočen):
 - Zabbix API token (poglavlje 5);
 - lozinka AD servisnog naloga;
 - SMTP lozinka (samo ako je unet SMTP korisnik);

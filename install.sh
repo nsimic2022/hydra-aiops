@@ -67,6 +67,7 @@ GENERATED_SECRETS=(
   pg_rundeck_password
   st2_admin_password
   ch_admin_password
+  authelia_local_admin_password
 )
 
 # Tajne koje unosi administrator (prazne dok se ne unesu)
@@ -83,7 +84,8 @@ MANUAL_SECRETS=(
 # Izgled i jezik
 # -----------------------------------------------------------------------------
 if [[ -t 1 ]]; then
-  C_RED=$'\e[31m'; C_GRN=$'\e[32m'; C_YLW=$'\e[33m'; C_BLU=$'\e[34m'
+  # Samo zelena (na crnoj pozadini terminala); stanja se razlikuju po znaku ✔ ! ✘
+  C_RED=$'\e[1;32m'; C_GRN=$'\e[32m'; C_YLW=$'\e[32m'; C_BLU=$'\e[92m'
   C_BLD=$'\e[1m'; C_RST=$'\e[0m'
 else
   C_RED=""; C_GRN=""; C_YLW=""; C_BLU=""; C_BLD=""; C_RST=""
@@ -107,11 +109,13 @@ TOOLS_DIR="${SCRIPT_DIR}/tools"
 GUM=""
 
 # Boje (ANSI 256)
-GUM_ACCENT="212"   # roze — naslovi, kursor
-GUM_MUTED="245"    # sivo — pomoćni tekst
-GUM_OKC="42"       # zeleno
-GUM_WARNC="214"    # narandžasto
-GUM_ERRC="196"     # crveno
+# Samo zelena na crnoj pozadini; stanja se razlikuju po znaku (✔ ! ✘), ne po boji
+GUM_ACCENT="46"    # jarko zelena — naslovi, kursor, izbor
+GUM_MUTED="28"     # tamno zelena — pomoćni tekst
+GUM_OKC="42"       # zelena — uspeh
+GUM_WARNC="34"     # zelena — upozorenje (znak !)
+GUM_ERRC="40"      # zelena — greška (znak ✘, podebljano)
+GUM_BG="0"         # crna
 
 gum_arch() {
   case "$(uname -m)" in
@@ -176,7 +180,12 @@ ui_init() {
   export GUM_INPUT_CURSOR_FOREGROUND="${GUM_ACCENT}" GUM_INPUT_PROMPT_FOREGROUND="${GUM_ACCENT}"
   export GUM_INPUT_HEADER_FOREGROUND="${GUM_ACCENT}" GUM_CHOOSE_HEADER_FOREGROUND="${GUM_ACCENT}"
   export GUM_CHOOSE_CURSOR_FOREGROUND="${GUM_ACCENT}" GUM_CHOOSE_SELECTED_FOREGROUND="${GUM_ACCENT}"
-  export GUM_SPIN_SPINNER_FOREGROUND="${GUM_ACCENT}"
+  export GUM_SPIN_SPINNER_FOREGROUND="${GUM_ACCENT}" GUM_SPIN_TITLE_FOREGROUND="${GUM_OKC}"
+  export GUM_INPUT_PLACEHOLDER_FOREGROUND="${GUM_MUTED}"
+  export GUM_CHOOSE_ITEM_FOREGROUND="${GUM_OKC}"
+  export GUM_CONFIRM_PROMPT_FOREGROUND="${GUM_ACCENT}"
+  export GUM_CONFIRM_SELECTED_FOREGROUND="${GUM_BG}" GUM_CONFIRM_SELECTED_BACKGROUND="${GUM_ACCENT}"
+  export GUM_CONFIRM_UNSELECTED_FOREGROUND="${GUM_OKC}" GUM_CONFIRM_UNSELECTED_BACKGROUND="${GUM_BG}"
   return 0
 }
 
@@ -201,6 +210,13 @@ ok()    { _line "${GUM_OKC}"    "${C_GRN}" "✔" "$*"; }
 warn()  { _line "${GUM_WARNC}"  "${C_YLW}" "!" "$*" >&2; }
 err()   { _line "${GUM_ERRC}"   "${C_RED}" "✘" "$*" >&2; }
 die()   { err "$*"; exit 1; }
+
+# Preskočena podešavanja (prazan unos) — prikazuju se na kraju instalacije
+SKIPPED=()
+skipped() {
+  SKIPPED+=("$1")
+  _line "${GUM_MUTED}" "${C_YLW}" "»" "$1: $(t "preskočeno — podesite kasnije (Opcija 1)" "skipped — set it later (Option 1)")"
+}
 
 # Naslov koraka (okvir)
 title() {
@@ -249,16 +265,27 @@ trap 'err "$(t "Neočekivana greška u liniji" "Unexpected error at line") ${LIN
 # -----------------------------------------------------------------------------
 
 # ask VAR "pitanje" "podrazumevano" [regex za proveru] ["pomoćni tekst"]
+# ask PROMENLJIVA "pitanje" [podrazumevano] [regex] [napomena]
+# Regex koji počinje sa "?" znači OPCIONO polje: prazan unos (Enter) = preskoči.
 ask() {
-  local __var="$1" __prompt="$2" __default="${3:-}" __regex="${4:-}" __hint="${5:-}" __answer __rc
+  local __var="$1" __prompt="$2" __default="${3:-}" __regex="${4:-}" __hint="${5:-}" __answer __rc __optional=0
+  if [[ "${__regex}" == \?* ]]; then
+    __optional=1; __regex="${__regex#\?}"
+    if [[ -n "${GUM}" ]]; then
+      __hint="${__hint:-$(t "prazno + Enter = preskoči, podesite kasnije" "empty + Enter = skip, set it later")}"
+    else
+      __hint="${__hint:-$(t "prazno ili - = preskoči, podesite kasnije" "empty or - = skip, set it later")}"
+    fi
+  fi
   while true; do
     if [[ -n "${GUM}" ]]; then
       __rc=0
       __answer="$("${GUM}" input --header "${__prompt}" --value "${__default}" \
                    --placeholder "${__hint:-…}" --char-limit 0 --width 90)" || __rc=$?
       [[ "${__rc}" -eq 0 ]] || ui_abort
-      __answer="${__answer:-${__default}}"
-      printf '  %s %s\n' "$("${GUM}" style --foreground "${GUM_MUTED}" "${__prompt}:")" "${__answer}"
+      [[ "${__optional}" -eq 1 ]] || __answer="${__answer:-${__default}}"
+      printf '  %s %s\n' "$("${GUM}" style --foreground "${GUM_MUTED}" "${__prompt}:")" \
+        "${__answer:-$(t "— preskočeno" "— skipped")}"
     else
       [[ -n "${__hint}" ]] && printf '  (%s)\n' "${__hint}"
       if [[ -n "${__default}" ]]; then
@@ -267,6 +294,10 @@ ask() {
       else
         read -r -p "  ${__prompt}: " __answer || ui_abort
       fi
+    fi
+    if [[ "${__optional}" -eq 1 && ( -z "${__answer}" || "${__answer}" == "-" ) ]]; then
+      printf -v "${__var}" '%s' ""
+      return 0
     fi
     if [[ -n "${__regex}" && ! "${__answer}" =~ ${__regex} ]]; then
       warn "$(t "Neispravan unos, pokušajte ponovo." "Invalid input, please try again.")"
@@ -932,6 +963,7 @@ collect_configuration() {
   title "$(t "Podešavanja okruženja (.env)" "Environment settings (.env)")"
   hint "$(t "Enter = prihvati ponuđenu vrednost · Esc/Ctrl+C = prekid" "Enter = accept the suggested value · Esc/Ctrl+C = abort")"
 
+  SKIPPED=()
   local re_ip='^([0-9]{1,3}\.){3}[0-9]{1,3}$'
   local re_domain='^[a-zA-Z0-9]([a-zA-Z0-9.-]*[a-zA-Z0-9])?$'
   local re_url='^https?://[^[:space:]]+$'
@@ -969,7 +1001,11 @@ collect_configuration() {
     [[ "${ai_ip}" == "llm" ]] && ai_ip=""
     ai_port="$(env_get AI_LLM_BASE_URL "" | sed -nE 's#^https?://[^:/]+:([0-9]+).*#\1#p')"
     [[ "$(env_get AI_ENGINE vllm)" != "${AI_ENGINE}" ]] && ai_port=""
-    ask AI_IP "$(t "IP adresa AI servera" "AI server IP address")" "${ai_ip}" "${re_ip}"
+    ask AI_IP "$(t "IP adresa AI servera" "AI server IP address")" "${ai_ip}" "?${re_ip}"
+    if [[ -z "${AI_IP}" ]]; then
+      AI_LLM_BASE_URL=""; AI_LLM_MODEL=""
+      skipped "$(t "AI server" "AI server")"
+    else
     ask AI_PORT "$(t "Port (vLLM 8000, Ollama 11434)" "Port (vLLM 8000, Ollama 11434)")" "${ai_port:-${ai_port_default}}" "${re_port}"
     AI_LLM_BASE_URL="http://${AI_IP}:${AI_PORT}/v1"
     # Model bira korisnik: lista modela koje AI server stvarno nudi (/v1/models)
@@ -995,7 +1031,9 @@ collect_configuration() {
     else
       warn "$(t "AI server trenutno ne odgovara na" "AI server does not respond at") ${AI_LLM_BASE_URL}/models — $(t "unesite ime modela ručno" "enter the model name manually")"
       ask AI_LLM_MODEL "$(t "Ime modela (kako ga vraća /v1/models)" "Model name (as returned by /v1/models)")" \
-        "${prev_model}" '^[^[:space:]]+$'
+        "${prev_model}" '?^[^[:space:]]+$'
+      [[ -z "${AI_LLM_MODEL}" ]] && skipped "$(t "ime modela" "model name")"
+    fi
     fi
     if [[ "${AI_ENGINE}" == "ollama" ]]; then
       hint "$(t "Ollama server: postavite OLLAMA_CONTEXT_LENGTH (npr. 131072) i OLLAMA_HOST=0.0.0.0, inače je kontekst premali za istragu." \
@@ -1053,8 +1091,13 @@ collect_configuration() {
     local ch_host_default
     ch_host_default="$(env_get CLICKHOUSE_HOST "")"
     [[ "${ch_host_default}" == "clickhouse" ]] && ch_host_default=""
-    ask CLICKHOUSE_HOST "$(t "IP adresa Storage servera" "Storage server IP address")" "${ch_host_default}" "${re_ip}"
-    ask CLICKHOUSE_HTTP_PORT "$(t "ClickHouse HTTP port" "ClickHouse HTTP port")" "$(env_get CLICKHOUSE_HTTP_PORT 8123)" "${re_port}"
+    ask CLICKHOUSE_HOST "$(t "IP adresa Storage servera" "Storage server IP address")" "${ch_host_default}" "?${re_ip}"
+    if [[ -z "${CLICKHOUSE_HOST}" ]]; then
+      CLICKHOUSE_HTTP_PORT="8123"
+      skipped "Storage server (ClickHouse)"
+    else
+      ask CLICKHOUSE_HTTP_PORT "$(t "ClickHouse HTTP port" "ClickHouse HTTP port")" "$(env_get CLICKHOUSE_HTTP_PORT 8123)" "${re_port}"
+    fi
     CLICKHOUSE_DATA_DIR=""
   else
     CLICKHOUSE_HOST="clickhouse"; CLICKHOUSE_HTTP_PORT="8123"
@@ -1064,8 +1107,13 @@ collect_configuration() {
   fi
 
   section "Zabbix 7.0"
-  ask ZABBIX_WEB_URL "$(t "Web adresa Zabbix-a (npr. https://zabbix.firma.lan)" "Zabbix web URL (e.g. https://zabbix.firma.lan)")" "$(env_get ZABBIX_WEB_URL)" "${re_url}"
+  ask ZABBIX_WEB_URL "$(t "Web adresa Zabbix-a (npr. https://zabbix.firma.lan)" "Zabbix web URL (e.g. https://zabbix.firma.lan)")" "$(env_get ZABBIX_WEB_URL)" "?${re_url}"
   ZABBIX_WEB_URL="${ZABBIX_WEB_URL%/}"
+  if [[ -z "${ZABBIX_WEB_URL}" ]]; then
+    ZABBIX_API_URL=""; ZABBIX_ORIGIN=""; ZABBIX_API_PATH=""
+    ZABBIX_VERIFY_SSL="$(env_get ZABBIX_VERIFY_SSL true)"; ZABBIX_SOURCE_CIDRS=""
+    skipped "Zabbix"
+  else
   ask ZABBIX_API_URL "$(t "Puna adresa Zabbix API-ja" "Full Zabbix API URL")" "$(env_get ZABBIX_API_URL "${ZABBIX_WEB_URL}/api_jsonrpc.php")" "${re_url}"
   ZABBIX_ORIGIN="$(printf '%s' "${ZABBIX_API_URL}" | sed -E 's#^(https?://[^/]+).*#\1#')"
   ZABBIX_API_PATH="/$(printf '%s' "${ZABBIX_API_URL}" | sed -E 's#^https?://[^/]+/?##')"
@@ -1073,23 +1121,40 @@ collect_configuration() {
     "$(t "Da — proveravaj (preporučeno; CA stavite u certs/trusted/)" "Yes — verify (recommended; put the CA into certs/trusted/)")|true" \
     "$(t "Ne — samopotpisan sertifikat" "No — self-signed certificate")|false"
   ask ZABBIX_SOURCE_CIDRS "$(t "IP/CIDR sa kojih Zabbix šalje webhook (zarezom odvojeno)" "IP/CIDR the Zabbix webhook comes from (comma separated)")" \
-    "$(env_get ZABBIX_SOURCE_CIDRS)" '^[0-9./,:a-fA-F ]+$'
+    "$(env_get ZABBIX_SOURCE_CIDRS)" '?^[0-9./,:a-fA-F ]+$'
   ZABBIX_SOURCE_CIDRS="${ZABBIX_SOURCE_CIDRS// /}"
+  [[ -z "${ZABBIX_SOURCE_CIDRS}" ]] && skipped "$(t "Zabbix webhook (IP adrese)" "Zabbix webhook (source IPs)")"
+  fi
 
   section "$(t "Email (SMTP)" "Email (SMTP)")"
-  ask SMTP_HOST "$(t "SMTP server" "SMTP server")" "$(env_get SMTP_HOST)" "${re_domain}"
+  ask SMTP_HOST "$(t "SMTP server" "SMTP server")" "$(env_get SMTP_HOST)" "?${re_domain}"
+  if [[ -z "${SMTP_HOST}" ]]; then
+    SMTP_PORT="$(env_get SMTP_PORT 587)"; SMTP_ENCRYPTION="$(env_get SMTP_ENCRYPTION TLS)"; SMTP_USER=""
+    skipped "SMTP"
+  else
   ask SMTP_PORT "$(t "SMTP port" "SMTP port")" "$(env_get SMTP_PORT 587)" "${re_port}"
   choose SMTP_ENCRYPTION "$(t "SMTP enkripcija" "SMTP encryption")" "$(env_get SMTP_ENCRYPTION TLS)" \
     "STARTTLS (port 587)|TLS" \
     "SSL/TLS (port 465)|SSL" \
     "$(t "Bez enkripcije (port 25, samo interni relay)" "None (port 25, internal relay only)")|None"
   ask SMTP_USER "$(t "SMTP korisnik (prazno = bez prijave)" "SMTP user (empty = no auth)")" "$(env_get SMTP_USER "")"
+  fi
   ask MAIL_FROM "$(t "Pošiljalac (From)" "Sender (From)")" "$(env_get MAIL_FROM "hydra-aiops@${HYDRA_DOMAIN#*.}")" '^[^@[:space:]]+@[^@[:space:]]+$'
-  ask MAIL_TO "$(t "Primaoci AI izveštaja (zarezom odvojeni)" "AI report recipients (comma separated)")" "$(env_get MAIL_TO)" '^[^[:space:]]+@[^[:space:]]+$'
+  ask MAIL_TO "$(t "Primaoci AI izveštaja (zarezom odvojeni)" "AI report recipients (comma separated)")" "$(env_get MAIL_TO)" '?^[^[:space:]]+@[^[:space:]]+$'
   MAIL_TO="${MAIL_TO// /}"
+  [[ -z "${MAIL_TO}" ]] && skipped "$(t "primaoci email-a" "email recipients")"
 
   section "Active Directory"
-  ask LDAP_URL "$(t "LDAPS adresa domain controller-a" "Domain controller LDAPS URL")" "$(env_get LDAP_URL "ldaps://dc01.${HYDRA_DOMAIN#*.}:636")" '^ldaps?://.+$'
+  ask LDAP_URL "$(t "LDAPS adresa domain controller-a (npr. ldaps://dc01.firma.lan:636)" "Domain controller LDAPS URL (e.g. ldaps://dc01.firma.lan:636)")" \
+    "$(env_get LDAP_URL "")" '?^ldaps?://.+$' \
+    "$(t "prazno = preskoči; prijava lokalnim admin nalogom dok se AD ne poveže" "empty = skip; sign in with a local admin account until AD is connected")"
+  LDAP_USERS_GROUP="$(env_get LDAP_USERS_GROUP Hydra-Users)"
+  LDAP_ADMINS_GROUP="$(env_get LDAP_ADMINS_GROUP Hydra-Admins)"
+  if [[ -z "${LDAP_URL}" ]]; then
+    LDAP_TLS_SERVER_NAME=""; LDAP_TLS_SKIP_VERIFY="false"; LDAP_BASE_DN=""; LDAP_BIND_USER=""
+    skipped "Active Directory ($(t "lokalni admin nalog" "local admin account"))"
+    ask HYDRA_ADMIN_USER "$(t "Korisničko ime lokalnog administratora" "Local admin username")" "$(env_get HYDRA_ADMIN_USER admin)" '^[A-Za-z0-9._-]+$'
+  else
   LDAP_TLS_SERVER_NAME="$(printf '%s' "${LDAP_URL}" | sed -E 's#^ldaps?://([^:/]+).*#\1#')"
   choose LDAP_TLS_SKIP_VERIFY "$(t "Provera sertifikata domain controller-a" "Domain controller certificate verification")" "$(env_get LDAP_TLS_SKIP_VERIFY false)" \
     "$(t "Proveravaj (preporučeno; CA stavite u certs/trusted/)" "Verify (recommended; put the CA into certs/trusted/)")|false" \
@@ -1099,6 +1164,7 @@ collect_configuration() {
   ask LDAP_USERS_GROUP "$(t "AD grupa korisnika (L2/L3)" "AD users group (L2/L3)")" "$(env_get LDAP_USERS_GROUP Hydra-Users)"
   ask LDAP_ADMINS_GROUP "$(t "AD grupa administratora" "AD admins group")" "$(env_get LDAP_ADMINS_GROUP Hydra-Admins)"
   ask HYDRA_ADMIN_USER "$(t "AD korisničko ime prvog administratora (sAMAccountName)" "AD username of the first admin (sAMAccountName)")" "$(env_get HYDRA_ADMIN_USER)" '^[A-Za-z0-9._-]+$'
+  fi
 
   section "PostgreSQL"
   local pg_default="local" pg_choice
@@ -1110,8 +1176,16 @@ collect_configuration() {
     PG_LOCAL="true"; PG_HOST="postgres"; PG_PORT="5432"
   else
     PG_LOCAL="false"
-    ask PG_HOST "$(t "IP adresa DB servera" "DB server IP address")" "$(env_get PG_HOST)" "${re_ip}"
-    ask PG_PORT "$(t "PostgreSQL port" "PostgreSQL port")" "$(env_get PG_PORT 5432)" "${re_port}"
+    local pg_host_default
+    pg_host_default="$(env_get PG_HOST "")"; [[ "${pg_host_default}" == "postgres" ]] && pg_host_default=""
+    ask PG_HOST "$(t "IP adresa DB servera" "DB server IP address")" "${pg_host_default}" "?${re_ip}" \
+      "$(t "prazno = za sada kontejner na Hydra serveru" "empty = use a container on the Hydra server for now")"
+    if [[ -z "${PG_HOST}" ]]; then
+      PG_LOCAL="true"; PG_HOST="postgres"; PG_PORT="5432"
+      info "$(t "DB server nije unet — za sada se koristi PostgreSQL kontejner." "No DB server entered — using a PostgreSQL container for now.")"
+    else
+      ask PG_PORT "$(t "PostgreSQL port" "PostgreSQL port")" "$(env_get PG_PORT 5432)" "${re_port}"
+    fi
   fi
 
   section "NetBox"
@@ -1130,8 +1204,16 @@ collect_configuration() {
     nb_url_default="$(env_get NETBOX_URL "")"
     [[ "${nb_url_default}" == "http://netbox:8080" ]] && nb_url_default=""
     ask NETBOX_URL "$(t "Adresa postojećeg NetBox-a (npr. https://netbox.firma.lan)" \
-                        "URL of the existing NetBox (e.g. https://netbox.firma.lan)")" "${nb_url_default}" "${re_url}"
+                        "URL of the existing NetBox (e.g. https://netbox.firma.lan)")" "${nb_url_default}" "?${re_url}" \
+      "$(t "prazno = za sada NetBox kontejner na Hydra serveru" "empty = use a NetBox container on the Hydra server for now")"
     NETBOX_URL="${NETBOX_URL%/}"
+  fi
+  if [[ "${nb_choice}" == "external" && -z "${NETBOX_URL}" ]]; then
+    info "$(t "NetBox adresa nije uneta — za sada se koristi NetBox kontejner." "No NetBox URL entered — using a NetBox container for now.")"
+    nb_choice="local"
+    NETBOX_MODE="local"; NETBOX_URL="http://netbox:8080"
+    NETBOX_WEB_URL="https://netbox.${HYDRA_DOMAIN}"; NETBOX_VERIFY_SSL="true"
+  elif [[ "${nb_choice}" == "external" ]]; then
     NETBOX_WEB_URL="${NETBOX_URL}"
     choose NETBOX_VERIFY_SSL "$(t "Provera TLS sertifikata NetBox-a" "NetBox TLS certificate verification")" "$(env_get NETBOX_VERIFY_SSL true)" \
       "$(t "Da — proveravaj (preporučeno; CA stavite u certs/trusted/)" "Yes — verify (recommended; put the CA into certs/trusted/)")|true" \
@@ -1189,10 +1271,15 @@ collect_configuration() {
 
 collect_manual_secrets() {
   title "$(t "Lozinke i tokeni (čuvaju se samo u secrets/)" "Passwords and tokens (stored only in secrets/)")"
-  ask_secret zabbix_api_token "$(t "Zabbix API token (korisnik sa *.get dozvolama)" "Zabbix API token (user with *.get permissions)")"
-  ask_secret ldap_bind_password "$(t "Lozinka AD servisnog naloga" "AD service account password")"
+  hint "$(t "Prazno + Enter = preskoči (unesite kasnije ponovnim pokretanjem Opcije 1)" "Empty + Enter = skip (enter later by rerunning Option 1)")"
+  if [[ -n "${ZABBIX_API_URL}" ]]; then
+    ask_secret zabbix_api_token "$(t "Zabbix API token (korisnik sa *.get dozvolama)" "Zabbix API token (user with *.get permissions)")" 1
+  fi
+  if [[ -n "${LDAP_URL}" ]]; then
+    ask_secret ldap_bind_password "$(t "Lozinka AD servisnog naloga" "AD service account password")" 1
+  fi
   if [[ -n "${SMTP_USER}" ]]; then
-    ask_secret smtp_password "$(t "SMTP lozinka" "SMTP password")"
+    ask_secret smtp_password "$(t "SMTP lozinka" "SMTP password")" 1
   fi
   ask_secret llm_api_key "$(t "vLLM API ključ (Enter ako ga nema)" "vLLM API key (Enter if none)")" 1
 }
@@ -1200,19 +1287,37 @@ collect_manual_secrets() {
 # Tabela svih podešavanja pre upisa; vraća 0 = sačuvaj, 1 = izmeni
 review_configuration() {
   title "$(t "Pregled podešavanja" "Settings review")"
+  local sk llm ch smtp ad
+  sk="$(t "— preskočeno" "— skipped")"
+  if [[ "${AI_MODE}" == "local" ]]; then
+    llm="$(t "lokalno" "local"): ${AI_ENGINE}$([[ "${AI_ENGINE}" == "ollama" && "${OLLAMA_GPU}" != "true" ]] && printf ' (CPU)')"
+  elif [[ -n "${AI_LLM_BASE_URL}" ]]; then
+    llm="AI server (${AI_ENGINE}): ${AI_LLM_BASE_URL}"
+  else
+    llm="${sk}"
+  fi
+  if [[ "${CLICKHOUSE_MODE}" == "local" ]]; then
+    ch="$(t "kontejner" "container")${CLICKHOUSE_DATA_DIR:+ (${CLICKHOUSE_DATA_DIR})}"
+  elif [[ -n "${CLICKHOUSE_HOST}" ]]; then
+    ch="${CLICKHOUSE_HOST}:${CLICKHOUSE_HTTP_PORT}"
+  else
+    ch="${sk}"
+  fi
+  if [[ -n "${SMTP_HOST}" ]]; then smtp="${SMTP_HOST}:${SMTP_PORT} (${SMTP_ENCRYPTION})"; else smtp="${sk}"; fi
+  if [[ -n "${LDAP_URL}" ]]; then ad="${LDAP_URL}"; else ad="${sk} ($(t "lokalni admin nalog" "local admin account"))"; fi
   local rows=(
     "$(t "Bazni domen" "Base domain")|${HYDRA_DOMAIN}"
     "$(t "IP Hydra servera" "Hydra server IP")|${HYDRA_SERVER_IP}"
-    "LLM|$([[ "${AI_MODE}" == "local" ]] && t "lokalno" "local" || t "AI server" "AI server"): ${AI_ENGINE}$([[ "${AI_MODE}" == "local" && "${AI_ENGINE}" == "ollama" && "${OLLAMA_GPU}" != "true" ]] && printf ' (CPU)')  ${AI_LLM_BASE_URL}"
-    "$(t "Model" "Model")|${AI_LLM_MODEL} (ctx ${AI_MAX_CONTEXT})"
-    "ClickHouse|$([[ "${CLICKHOUSE_MODE}" == "local" ]] && printf '%s%s' "$(t "kontejner" "container")" "${CLICKHOUSE_DATA_DIR:+ (${CLICKHOUSE_DATA_DIR})}" || printf '%s:%s' "${CLICKHOUSE_HOST}" "${CLICKHOUSE_HTTP_PORT}")"
-    "Zabbix API|${ZABBIX_API_URL}"
-    "$(t "Zabbix webhook sa" "Zabbix webhook from")|${ZABBIX_SOURCE_CIDRS}"
-    "SMTP|${SMTP_HOST}:${SMTP_PORT} (${SMTP_ENCRYPTION})"
-    "$(t "Email primaoci" "Email recipients")|${MAIL_TO}"
-    "Active Directory|${LDAP_URL}"
-    "Base DN|${LDAP_BASE_DN}"
-    "$(t "AD grupe" "AD groups")|${LDAP_USERS_GROUP}, ${LDAP_ADMINS_GROUP}"
+    "LLM|${llm}"
+    "$(t "Model" "Model")|${AI_LLM_MODEL:-${sk}} (ctx ${AI_MAX_CONTEXT})"
+    "ClickHouse|${ch}"
+    "Zabbix API|${ZABBIX_API_URL:-${sk}}"
+    "$(t "Zabbix webhook sa" "Zabbix webhook from")|${ZABBIX_SOURCE_CIDRS:-${sk}}"
+    "SMTP|${smtp}"
+    "$(t "Email primaoci" "Email recipients")|${MAIL_TO:-${sk}}"
+    "Active Directory|${ad}"
+    "Base DN|${LDAP_BASE_DN:-—}"
+    "$(t "Grupe" "Groups")|${LDAP_USERS_GROUP}, ${LDAP_ADMINS_GROUP}"
     "$(t "Prvi admin" "First admin")|${HYDRA_ADMIN_USER}"
     "PostgreSQL|$([[ "${PG_LOCAL}" == "true" ]] && t "kontejner" "container" || printf '%s:%s' "${PG_HOST}" "${PG_PORT}")"
     "NetBox|$([[ "${NETBOX_MODE}" == "local" ]] && t "kontejner" "container" || printf '%s' "${NETBOX_URL}")"
@@ -1221,7 +1326,7 @@ review_configuration() {
   )
   if [[ -n "${GUM}" ]]; then
     printf '%s\n' "${rows[@]}" | "${GUM}" table --print --separator "|" --border rounded \
-      --border.foreground "${GUM_ACCENT}" --columns "$(t "Podešavanje" "Setting"),$(t "Vrednost" "Value")"
+      --border.foreground "${GUM_ACCENT}" --header.foreground "${GUM_ACCENT}" --cell.foreground "${GUM_OKC}" --columns "$(t "Podešavanje" "Setting"),$(t "Vrednost" "Value")"
   else
     local r
     for r in "${rows[@]}"; do printf '  %-22s %s\n' "${r%%|*}" "${r#*|}"; done
@@ -1390,6 +1495,26 @@ render_templates() {
       "${SCRIPT_DIR}/config/rundeck/hydra.aclpolicy.tpl" > "${RUNTIME_DIR}/rundeck/hydra.aclpolicy"
   chmod 644 "${RUNTIME_DIR}/rundeck/hydra.aclpolicy"
   ok "runtime/rundeck/hydra.aclpolicy"
+
+  # --- Authelia: lokalni admin nalog (koristi se samo dok AD nije podešen) ---
+  # SHA-512 crypt heš (Authelia "sha2crypt"); lozinka ostaje samo u secrets/
+  mkdir -p "${RUNTIME_DIR}/authelia"
+  local admin_hash
+  admin_hash="$(openssl passwd -6 -stdin < "${SECRETS_DIR}/authelia_local_admin_password")"
+  cat > "${RUNTIME_DIR}/authelia/users.yml" <<EOF_USERS
+# Generisao install.sh — lokalni administrator Hydre (dok Active Directory nije povezan)
+users:
+  ${HYDRA_ADMIN_USER:-admin}:
+    disabled: false
+    displayname: 'Hydra administrator'
+    password: '${admin_hash}'
+    email: '${HYDRA_ADMIN_USER:-admin}@${HYDRA_DOMAIN}'
+    groups:
+      - '${LDAP_ADMINS_GROUP:-Hydra-Admins}'
+      - '${LDAP_USERS_GROUP:-Hydra-Users}'
+EOF_USERS
+  chmod 644 "${RUNTIME_DIR}/authelia/users.yml"
+  ok "runtime/authelia/users.yml"
 
   # --- StackStorm htpasswd: samo heš lozinke (apr1), lozinka ostaje u secrets/ ---
   local st2_hash
@@ -1626,6 +1751,9 @@ option_install() {
   title "ClickHouse"
   if [[ "${CLICKHOUSE_MODE}" == "local" ]]; then
     setup_local_clickhouse
+  elif [[ -z "${CLICKHOUSE_HOST}" ]]; then
+    info "$(t "Storage server nije unet — Vector čuva logove u baferu dok ga ne unesete (Opcija 1)." \
+              "No Storage server entered — Vector buffers logs until you enter it (Option 1).")"
   elif ! check_clickhouse_ready; then
     printf '\n'
     info "$(t "Na Storage serveru pokrenite (kao ClickHouse administrator):" "On the Storage server run (as ClickHouse admin):")"
@@ -1664,6 +1792,26 @@ option_install() {
     "3. $(t "Otvorite" "Open") https://portal.${HYDRA_DOMAIN}" \
     "4. $(t "Opcija 4: NetBox token + Zabbix webhook." "Option 4: NetBox token + Zabbix webhook.")" \
     "5. $(t "Pre izolacije servera: Opcija 2 (offline paket za ponovnu instalaciju)." "Before isolating the server: Option 2 (offline bundle for reinstall).")"
+  show_pending_summary
+}
+
+# Šta je preskočeno + lokalni admin nalog dok AD nije podešen
+show_pending_summary() {
+  local lines=() item
+  if [[ "${#SKIPPED[@]}" -gt 0 ]]; then
+    lines+=("$(t "Preskočeno — sistem radi, ali ovo treba uneti kasnije:" "Skipped — the system runs, but enter these later:")" "")
+    for item in "${SKIPPED[@]}"; do lines+=("  » ${item}"); done
+    lines+=("" "$(t "Kada budete spremni: sudo ./install.sh 1 (ponuđene su sve već unete vrednosti," "When ready: sudo ./install.sh 1 (all entered values are offered again,")")
+    lines+=("$(t "dovoljno je popuniti samo ono što nedostaje)." "you only fill in what is missing).")")
+  fi
+  if [[ -z "${LDAP_URL}" || ! -s "${SECRETS_DIR}/ldap_bind_password" ]]; then
+    [[ "${#lines[@]}" -gt 0 ]] && lines+=("")
+    lines+=("$(t "Prijava dok AD nije povezan (lokalni admin):" "Sign-in until AD is connected (local admin):")")
+    lines+=("  $(t "korisnik:" "user:")  ${HYDRA_ADMIN_USER:-admin}")
+    lines+=("  $(t "lozinka: sudo cat secrets/authelia_local_admin_password  (ili Opcija 4)" "password: sudo cat secrets/authelia_local_admin_password  (or Option 4)")")
+  fi
+  [[ "${#lines[@]}" -gt 0 ]] && box "${GUM_WARNC}" "${lines[@]}"
+  return 0
 }
 
 # =============================================================================
@@ -1704,7 +1852,9 @@ option_healthcheck() {
     section "$(t "AI server" "AI server") (${AI_ENGINE:-vllm})"
   fi
   local models
-  if models="$(llm_request /models "" 10)" && [[ -n "${models}" ]]; then
+  if [[ -z "${AI_LLM_BASE_URL:-}" ]]; then
+    hc_warn "$(t "LLM nije podešen (preskočeno) → Opcija 1" "LLM not configured (skipped) → Option 1")"
+  elif models="$(llm_request /models "" 10)" && [[ -n "${models}" ]]; then
     hc_ok "${AI_LLM_BASE_URL}/models"
     if grep -qF "\"${AI_LLM_MODEL}\"" <<< "${models}"; then
       hc_ok "$(t "Model postoji:" "Model available:") ${AI_LLM_MODEL}"
@@ -1741,7 +1891,9 @@ option_healthcheck() {
   else
     section "$(t "Storage server (ClickHouse)" "Storage server (ClickHouse)")"
   fi
-  if ch_ping; then
+  if [[ -z "${CLICKHOUSE_HOST:-}" ]]; then
+    hc_warn "$(t "ClickHouse nije podešen (preskočeno) — logovi čekaju u baferu → Opcija 1" "ClickHouse not configured (skipped) — logs wait in the buffer → Option 1")"
+  elif ch_ping; then
     hc_ok "ClickHouse: $(ch_where)"
     local ro_pw w_pw cnt
     ro_pw="$(cat "${SECRETS_DIR}/ch_ro_password")"
@@ -1763,6 +1915,9 @@ option_healthcheck() {
   fi
 
   section "Zabbix"
+  if [[ -z "${ZABBIX_API_URL:-}" ]]; then
+    hc_warn "$(t "Zabbix nije podešen (preskočeno) → Opcija 1" "Zabbix not configured (skipped) → Option 1")"
+  else
   local zcurl=(-fsS --max-time 10)
   [[ "${ZABBIX_VERIFY_SSL}" == "false" ]] && zcurl+=(-k)
   local zver
@@ -1785,17 +1940,24 @@ option_healthcheck() {
   else
     hc_fail "$(t "Zabbix API nedostupan:" "Zabbix API unreachable:") ${ZABBIX_API_URL}"
   fi
+  fi
 
   section "$(t "Active Directory i SMTP" "Active Directory and SMTP")"
   local ldap_port
   ldap_port="$(printf '%s' "${LDAP_URL}" | sed -nE 's#^ldaps?://[^:/]+:([0-9]+).*#\1#p')"
   [[ -z "${ldap_port}" ]] && { [[ "${LDAP_URL}" == ldaps* ]] && ldap_port=636 || ldap_port=389; }
-  if tcp_check "${LDAP_TLS_SERVER_NAME}" "${ldap_port}"; then
+  if [[ -z "${LDAP_URL:-}" ]]; then
+    hc_warn "$(t "AD nije podešen — prijava lokalnim admin nalogom (Opcija 4) → Opcija 1" "AD not configured — sign in with the local admin (Option 4) → Option 1")"
+  elif [[ ! -s "${SECRETS_DIR}/ldap_bind_password" ]]; then
+    hc_warn "$(t "AD lozinka servisnog naloga nije uneta — prijava lokalnim admin nalogom → Opcija 1" "AD service account password not set — local admin sign-in → Option 1")"
+  elif tcp_check "${LDAP_TLS_SERVER_NAME}" "${ldap_port}"; then
     hc_ok "AD ${LDAP_TLS_SERVER_NAME}:${ldap_port}"
   else
     hc_fail "$(t "AD nedostupan:" "AD unreachable:") ${LDAP_TLS_SERVER_NAME}:${ldap_port}"
   fi
-  if tcp_check "${SMTP_HOST}" "${SMTP_PORT}"; then
+  if [[ -z "${SMTP_HOST:-}" ]]; then
+    hc_warn "$(t "SMTP nije podešen (preskočeno) — email se ne šalje → Opcija 1" "SMTP not configured (skipped) — no email is sent → Option 1")"
+  elif tcp_check "${SMTP_HOST}" "${SMTP_PORT}"; then
     hc_ok "SMTP ${SMTP_HOST}:${SMTP_PORT}"
   else
     hc_fail "$(t "SMTP nedostupan:" "SMTP unreachable:") ${SMTP_HOST}:${SMTP_PORT}"
@@ -1853,6 +2015,17 @@ option_healthcheck() {
 option_post_install() {
   title "$(t "Opcija 4: Podešavanja posle instalacije" "Option 4: Post-install settings")"
   load_env
+
+  if [[ -z "${LDAP_URL:-}" || ! -s "${SECRETS_DIR}/ldap_bind_password" ]]; then
+    section "$(t "Lokalni admin nalog (AD još nije povezan)" "Local admin account (AD not connected yet)")"
+    if confirm "$(t "Prikazati lozinku lokalnog admin naloga?" "Show the local admin password?")" yes; then
+      box "${GUM_WARNC}" \
+        "$(t "korisnik:" "user:")  ${HYDRA_ADMIN_USER:-admin}" \
+        "$(t "lozinka:" "password:") $(cat "${SECRETS_DIR}/authelia_local_admin_password")" \
+        "$(t "Obrišite ekran posle kopiranja (clear). Kada povežete AD (Opcija 1), ovaj nalog se više ne koristi." \
+             "Clear the screen after copying. Once AD is connected (Option 1), this account is no longer used.")"
+    fi
+  fi
 
   section "$(t "A) NetBox read-only token za HolmesGPT" "A) NetBox read-only token for HolmesGPT")"
   box "${GUM_ACCENT}" \

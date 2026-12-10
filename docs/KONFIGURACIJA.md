@@ -207,6 +207,7 @@ Opcija 1 (preuzima nove slike dok ste online) i Opcija 2 (novi offline paket).
 | `ch_ro_password` | holmes, superset, portal | ClickHouse `hydra_ro` |
 | `ch_writer_password` | vector | ClickHouse `hydra_writer` |
 | `st2_admin_password` | — | ulazi samo kao heš u `runtime/stackstorm/htpasswd` |
+| `authelia_local_admin_password` | authelia (samo heš u `runtime/authelia/users.yml`) | lokalni admin dok AD nije povezan |
 | `ch_admin_password` | clickhouse (lokalni) | administrator `default` lokalnog ClickHouse-a; koristi ga samo install.sh za šemu |
 
 ### Unosi ih korisnik
@@ -315,7 +316,13 @@ Fajl: `config/authelia/configuration.yml` (šablon: vrednosti iz okruženja prek
 `{{ env "…" }}`, a tajne preko `AUTHELIA_*_FILE`).
 
 - **Backend:** LDAP sa `implementation: activedirectory`. Korisnik se prijavljuje
-  sAMAccountName-om, a grupe se čitaju iz `memberOf`.
+  sAMAccountName-om, a grupe se čitaju iz `memberOf`. Lozinka servisnog naloga se
+  čita pri pokretanju iz `/run/secrets/ldap_bind_password` (`{{ secret … }}` u šablonu).
+- **Bez AD-a:** ako je `LDAP_URL` prazan ili AD lozinka nije uneta, Authelia koristi
+  fajl `runtime/authelia/users.yml` sa jednim lokalnim administratorom
+  (`HYDRA_ADMIN_USER`, podrazumevano `admin`; član obe grupe). Lozinka je u
+  `secrets/authelia_local_admin_password` (prikazuje je Opcija 4), a u fajlu je samo
+  njen SHA-512 crypt heš. Kada unesete AD (Opcija 1), koristi se samo AD.
 - **Pravila pristupa** (`access_control`, podrazumevano `deny`):
   - svi Hydra domeni → `Hydra-Users` i `Hydra-Admins`;
   - `rundeck.` → obe grupe (prava unutar Rundeck-a određuje ACL, §16);
@@ -719,6 +726,7 @@ sudo docker compose exec postgres psql -U postgres -c '\l'
 
 | Simptom | Uzrok / rešenje |
 |---|---|
+| Ne mogu da se prijavim, a AD nije podešen | prijava lokalnim admin nalogom: korisnik `HYDRA_ADMIN_USER` (podrazumevano `admin`), lozinka iz Opcije 4 |
 | Stranica „403 Forbidden“ posle prijave | korisnik nije u `Hydra-Users`/`Hydra-Admins` (ili `st2.` za ne-admina) |
 | Prijava ne uspeva | `docker compose logs authelia`: bind DN/lozinka, LDAPS sertifikat (`certs/trusted/`), `LDAP_TLS_SERVER_NAME` |
 | Zabbix test → 403 | IP Zabbix servera nije u `ZABBIX_SOURCE_CIDRS` |

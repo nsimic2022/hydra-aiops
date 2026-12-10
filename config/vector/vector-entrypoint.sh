@@ -17,8 +17,10 @@ if [ ! -s /run/secrets/ch_writer_password ]; then
   exit 1
 fi
 if [ -z "${CLICKHOUSE_HOST:-}" ]; then
-  echo "[hydra] GREŠKA: CLICKHOUSE_HOST nije postavljen (.env)" >&2
-  exit 1
+  # ClickHouse još nije podešen (preskočen u install.sh). Vector ipak prima logove
+  # i čuva ih u disk baferu (do 1 GB) dok se ClickHouse ne unese (Opcija 1).
+  echo "[hydra] UPOZORENJE: CLICKHOUSE_HOST nije podešen — logovi čekaju u baferu" >&2
+  CLICKHOUSE_HOST="clickhouse-not-configured.invalid"
 fi
 
 umask 077

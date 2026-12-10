@@ -251,7 +251,7 @@ services:
       AUTHELIA_STORAGE_ENCRYPTION_KEY_FILE: /run/secrets/authelia_storage_encryption_key
       AUTHELIA_STORAGE_POSTGRES_PASSWORD_FILE: /run/secrets/pg_authelia_password
       AUTHELIA_SESSION_REDIS_PASSWORD_FILE: /run/secrets/redis_password
-      AUTHELIA_AUTHENTICATION_BACKEND_LDAP_PASSWORD_FILE: /run/secrets/ldap_bind_password
+      # Lozinka AD naloga: {{ secret "/run/secrets/ldap_bind_password" }} u configuration.yml
     secrets:
       - authelia_jwt_secret
       - authelia_session_secret
@@ -261,6 +261,8 @@ services:
       - ldap_bind_password
     volumes:
       - ./config/authelia/configuration.yml:/config/configuration.yml:ro
+      # Lokalni admin nalog (koristi se samo dok AD nije podešen; pravi install.sh)
+      - ./runtime/authelia/users.yml:/config/users.yml:ro
       # CA sertifikat AD domain controllera (za LDAPS). Stavi .crt/.pem u certs/trusted/
       - ./certs/trusted:/config/certificates:ro
       - authelia_data:/data

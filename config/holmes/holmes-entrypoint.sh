@@ -20,6 +20,24 @@ read_secret() {
   fi
 }
 
+# --- Vrednosti koje još nisu podešene (preskočene u install.sh) -----------------
+# Neispravne .invalid adrese: alat se isključi / poziv ne uspe, ali ništa ne ide
+# na internet (npr. podrazumevani OpenAI API).
+if [ -z "${OPENAI_API_BASE:-}" ]; then
+  echo "[hydra] UPOZORENJE: LLM nije podešen (AI_LLM_BASE_URL) — istrage neće raditi" >&2
+  export OPENAI_API_BASE="http://llm-not-configured.invalid/v1"
+fi
+[ "${MODEL:-openai/}" = "openai/" ] && export MODEL="openai/not-configured"
+if [ -z "${ZABBIX_ORIGIN:-}" ]; then
+  echo "[hydra] UPOZORENJE: Zabbix nije podešen — Zabbix alat neće raditi" >&2
+  export ZABBIX_ORIGIN="https://zabbix-not-configured.invalid" ZABBIX_API_PATH="/api_jsonrpc.php"
+  export ZABBIX_API_URL="https://zabbix-not-configured.invalid/api_jsonrpc.php"
+fi
+if [ -z "${CLICKHOUSE_HOST:-}" ]; then
+  echo "[hydra] UPOZORENJE: ClickHouse nije podešen — istorija logova nije dostupna" >&2
+  export CLICKHOUSE_HOST="clickhouse-not-configured.invalid"
+fi
+
 # --- LLM (vLLM obično ne traži ključ; LiteLLM ipak očekuje neku vrednost) ---
 OPENAI_API_KEY="$(read_secret llm_api_key)"
 export OPENAI_API_KEY="${OPENAI_API_KEY:-none}"

@@ -280,7 +280,8 @@ def collect() -> dict[str, Any]:
         "vector": lambda: probe_tcp_service("vector", 8688, "prima logove"),
         "superset": lambda: probe_http_service("http://superset:8088/health", label="radi"),
         "authelia": lambda: probe_http_service("http://authelia:9091/api/health", label="SSO radi"),
-        "email": lambda: probe_tcp_service(ENV("SMTP_HOST", "localhost"), int(ENV("SMTP_PORT", "587")), "SMTP dostupan"),
+        "email": lambda: (probe_tcp_service(ENV("SMTP_HOST"), int(ENV("SMTP_PORT", "587") or 587), "SMTP dostupan")
+                          if ENV("SMTP_HOST") else result("disabled", "nije podešen")),
         "ad": probe_ldap,
     }
     if "stackstorm" in MODULES:

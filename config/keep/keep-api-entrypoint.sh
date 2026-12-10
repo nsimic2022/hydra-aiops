@@ -42,6 +42,12 @@ export HYDRA_SMTP_PASSWORD
 
 mkdir -p /tmp/hydra
 umask 077
+if [ -z "${SMTP_HOST:-}" ]; then
+  # SMTP još nije podešen (preskočen u install.sh): bez SMTP providera.
+  # Alarmi i arhiva rade; email se ne šalje dok se SMTP ne unese (Opcija 1).
+  echo "[hydra] UPOZORENJE: SMTP_HOST nije podešen — email se ne šalje" >&2
+  printf '{}\n' > /tmp/hydra/providers.json
+else
 {
   printf '{\n'
   printf '  "hydra-smtp": {\n'
@@ -58,6 +64,7 @@ umask 077
   printf '  }\n'
   printf '}\n'
 } > /tmp/hydra/providers.json
+fi
 
 # --- 4) Pokretanje Keep-a -------------------------------------------------------
 # Putanja zavisi od Python verzije u slici (npr. python3.13), zato je tražimo.

@@ -4,7 +4,8 @@
 #  - Šabloni {{ env "..." }} su uključeni (X_AUTHELIA_CONFIG_FILTERS=template).
 #  - U ovom fajlu NEMA lozinki. Sve tajne dolaze iz /run/secrets preko
 #    AUTHELIA_*_FILE promenljivih (vidi docker-compose.yml).
-#  - Pristup imaju samo članovi AD grupa LDAP_USERS_GROUP i LDAP_ADMINS_GROUP.
+#  - Pristup imaju samo članovi grupa LDAP_USERS_GROUP i LDAP_ADMINS_GROUP
+#    (AD grupe, ili grupe lokalnog admin naloga dok AD nije podešen).
 # =============================================================================
 
 theme: auto
@@ -28,12 +29,16 @@ identity_validation:
     jwt_lifespan: '5 minutes'
 
 # -----------------------------------------------------------------------------
-# Active Directory
+# Prijava: Active Directory, ili lokalni admin nalog dok AD nije podešen
 # -----------------------------------------------------------------------------
+#  LDAP_URL ili lozinka AD naloga prazni (AD preskočen) → fajl /config/users.yml sa
+#  jednim administratorom (lozinka: secrets/authelia_local_admin_password,
+#  prikazuje je Opcija 4). Kada unesete AD (Opcija 1), koristi se samo AD.
 authentication_backend:
   # Lozinke se menjaju u AD-u, ne u Hydri
   password_reset:
     disable: true
+{{- if and (env "LDAP_URL") (secret "/run/secrets/ldap_bind_password") }}
   refresh_interval: '5 minutes'
   ldap:
     implementation: 'activedirectory'   # sAMAccountName, memberOf, isključeni nalozi se odbijaju
@@ -46,7 +51,15 @@ authentication_backend:
       minimum_version: 'TLS1.2'
     base_dn: '{{ env "LDAP_BASE_DN" }}'
     user: '{{ env "LDAP_BIND_USER" }}'
-    # password: učitava se iz AUTHELIA_AUTHENTICATION_BACKEND_LDAP_PASSWORD_FILE
+    # Lozinka se čita iz Docker secret-a pri pokretanju (nije u ovom fajlu)
+    # (blok |- : lozinka sme da sadrži bilo koje znakove, uključujući ' i ")
+    password: |-
+      {{ secret "/run/secrets/ldap_bind_password" }}
+{{- else }}
+  file:
+    path: '/config/users.yml'
+    watch: false
+{{- end }}
 
 # -----------------------------------------------------------------------------
 # Ko sme šta

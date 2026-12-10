@@ -29,6 +29,11 @@ unset RANDOM_PW
 echo "[hydra] Superset: uloge i dozvole..."
 superset init
 
+if [ -z "${CLICKHOUSE_HOST:-}" ]; then
+  echo "[hydra] ClickHouse još nije podešen — registracija se preskače (Opcija 1 kada ga unesete)."
+  echo "[hydra] Superset inicijalizacija završena."
+  exit 0
+fi
 echo "[hydra] Superset: registracija ClickHouse baze 'Hydra ClickHouse'..."
 CH_RO_PASSWORD="$(tr -d '\r\n' < /run/secrets/ch_ro_password)"
 superset set-database-uri \

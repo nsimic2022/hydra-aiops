@@ -143,7 +143,8 @@ http:
     zabbix-only:
       ipAllowList:
         sourceRange:
-{{- range $cidr := splitList "," (env "ZABBIX_SOURCE_CIDRS") }}
+{{- /* Prazno (Zabbix još nije podešen) = webhook zatvoren za sve osim samog hosta */}}
+{{- range $cidr := splitList "," (env "ZABBIX_SOURCE_CIDRS" | default "127.0.0.1/32") }}
           - "{{ trim $cidr }}"
 {{- end }}
 
