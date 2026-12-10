@@ -80,14 +80,11 @@ dc exec -T portal python -c '
 import json, urllib.request
 d = json.load(urllib.request.urlopen("http://127.0.0.1:8080/api/status", timeout=10))
 s = d.get("services", {}); m = d.get("metrics", {})
-def show(k, label):
-    v = s.get(k) or {}
-    print(f"  {label:<11} {v.get(\"state\", \"?\"):<9} {v.get(\"detail\", \"\")}")
-show("clickhouse", "clickhouse:")
-show("devices", "syslog:")
-show("vector", "vector:")
-print(f"  logs/min:   {m.get(\"logs_per_min\")}")
-print(f"  incidenti:  {len(d.get(\"incidents\") or [])}   starost podataka: {d.get(\"age_s\")} s")
+for key, label in (("clickhouse", "clickhouse:"), ("devices", "syslog:"), ("vector", "vector:")):
+    v = s.get(key) or {}
+    print("  %-11s %-9s %s" % (label, v.get("state", "?"), v.get("detail", "")))
+print("  logs/min:   %s" % m.get("logs_per_min"))
+print("  incidenti:  %s   starost podataka: %s s" % (len(d.get("incidents") or []), d.get("age_s")))
 ' 2>&1 || bad "portal ne odgovara"
 
 # -----------------------------------------------------------------------------
