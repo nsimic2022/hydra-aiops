@@ -1094,8 +1094,16 @@ collect_configuration() {
   fi
   local ctx_default=131072
   # Mali lokalni model: manji kontekst = mnogo manje RAM-a (KV keš)
-  [[ "${AI_MODE}" == "local" && "${AI_ENGINE}" == "ollama" ]] && ctx_default=32768
-  [[ "$(env_get AI_MODE external)-$(env_get AI_ENGINE vllm)" == "${AI_MODE}-${AI_ENGINE}" ]] && ctx_default="$(env_get AI_MAX_CONTEXT "${ctx_default}")"
+  # Ollama na CPU-u: 16384 (manje RAM-a; uz OLLAMA_NUM_PARALLEL=1 oko 4× manji KV keš); na GPU-u 32768.
+  if [[ "${AI_MODE}" == "local" && "${AI_ENGINE}" == "ollama" ]]; then
+    ctx_default=32768
+    [[ "${OLLAMA_GPU}" != "true" ]] && ctx_default=16384
+  fi
+  if [[ "$(env_get AI_MODE external)-$(env_get AI_ENGINE vllm)" == "${AI_MODE}-${AI_ENGINE}" ]]; then
+    local ctx_old; ctx_old="$(env_get AI_MAX_CONTEXT "${ctx_default}")"
+    # Stara podrazumevana vrednost (32768) za Ollama na CPU-u → nova (16384)
+    if [[ ! ( "${ctx_default}" == "16384" && "${ctx_old}" == "32768" ) ]]; then ctx_default="${ctx_old}"; fi
+  fi
   ask AI_MAX_CONTEXT "$(t "Maks. kontekst u tokenima" "Max context tokens")" "${ctx_default}" '^[0-9]+$'
 
   # ---------------------------------------------------------------- ClickHouse
@@ -1364,6 +1372,13 @@ review_configuration() {
 write_env_file() {
   title "$(t "Upisujem .env" "Writing .env")"
   [[ -f "${ENV_FILE}" ]] && cp -p "${ENV_FILE}" "${ENV_FILE}.bak"
+  # Odgovor AI-ja mora da stane u kontekst zajedno sa pitanjem i podacima:
+  # mali lokalni model → 4096 tokena za odgovor, ostalo 16384.
+  local ai_max_output=16384 ollama_parallel=4
+  if [[ "${AI_MODE}" == "local" && "${AI_ENGINE}" == "ollama" ]]; then
+    ai_max_output=4096
+    [[ "${OLLAMA_GPU}" != "true" ]] && ollama_parallel=1
+  fi
   (
     umask 077
     cat > "${ENV_FILE}" <<EOF
@@ -1382,7 +1397,7 @@ AI_ENGINE=${AI_ENGINE}
 AI_LLM_BASE_URL=${AI_LLM_BASE_URL}
 AI_LLM_MODEL=${AI_LLM_MODEL}
 AI_MAX_CONTEXT=${AI_MAX_CONTEXT}
-AI_MAX_OUTPUT=16384
+AI_MAX_OUTPUT=${ai_max_output}
 # Lokalni vLLM: model u models/hf/\${VLLM_MODEL_DIR}/ (Hugging Face format)
 VLLM_HF_REPO=${VLLM_HF_REPO}
 VLLM_MODEL_DIR=${VLLM_MODEL_DIR}
@@ -1392,6 +1407,8 @@ VLLM_EXTRA_ARGS=${VLLM_EXTRA_ARGS}
 # Lokalni Ollama: model u models/ollama/
 OLLAMA_MODEL=${OLLAMA_MODEL}
 OLLAMA_GPU=${OLLAMA_GPU}
+# Istovremenih zahteva u Ollami (svaki dobija svoj kontekst u RAM-u): CPU 1, GPU 4
+OLLAMA_NUM_PARALLEL=${ollama_parallel}
 
 # ClickHouse: CLICKHOUSE_MODE = external (Storage server) | local (kontejner)
 CLICKHOUSE_MODE=${CLICKHOUSE_MODE}

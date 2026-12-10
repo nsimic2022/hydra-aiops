@@ -468,7 +468,7 @@ Zatim, zavisno od izbora:
 | Hugging Face ime modela | `Qwen/Qwen3.6-35B-A3B` | samo lokalni vLLM; model u `models/hf/Qwen3.6-35B-A3B/` |
 | Ollama model | `qwen3.5:4b` | samo lokalni Ollama; mali model (~3,4 GB) sa pozivanjem alata, u `models/ollama/` |
 | Ollama na GPU-u? | Da / Ne | samo lokalni Ollama; skripta predlaže „Da“ ako Docker vidi NVIDIA GPU |
-| Maks. kontekst | `131072` (lokalni Ollama: `32768`) | vLLM: ne veće od `--max-model-len`; lokalni Ollama: postaje `OLLAMA_CONTEXT_LENGTH` (manji kontekst = manje RAM-a) |
+| Maks. kontekst | `131072` (lokalni Ollama: `16384` na CPU-u, `32768` na GPU-u) | vLLM: ne veće od `--max-model-len`; lokalni Ollama: postaje `OLLAMA_CONTEXT_LENGTH` (manji kontekst = manje RAM-a) |
 
 Ako model za lokalni LLM ne postoji u `models/`, skripta ga preuzima pre pokretanja
 (dok je server online) ili javlja da ga treba doneti sa offline paketom.

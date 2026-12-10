@@ -414,7 +414,7 @@ njega vLLM ili Ollama, na AI serveru ili lokalno.
 | AI server, vLLM | na AI serveru | vLLM mora imati `--enable-auto-tool-choice --tool-call-parser qwen3_coder --reasoning-parser qwen3` |
 | AI server, Ollama | na AI serveru | `OLLAMA_CONTEXT_LENGTH` ≥ `AI_MAX_CONTEXT`, `OLLAMA_HOST=0.0.0.0`; model sa oznakom „tools“ |
 | Lokalni vLLM | `models/hf/<VLLM_MODEL_DIR>/` (samo čitanje) | `config/llm/vllm-entrypoint.sh` slaže parametre; `HF_HUB_OFFLINE=1`; API ključ iz `secrets/llm_api_key` ako postoji |
-| Lokalni Ollama | `models/ollama/` | podrazumevano `qwen3.5:4b` (~3,4 GB) i kontekst 32768; `OLLAMA_CONTEXT_LENGTH=${AI_MAX_CONTEXT}`, `OLLAMA_KEEP_ALIVE=-1`, `OLLAMA_NUM_PARALLEL=4` |
+| Lokalni Ollama | `models/ollama/` | podrazumevano `qwen3.5:4b` (~3,4 GB); kontekst 16384 na CPU-u / 32768 na GPU-u, `AI_MAX_OUTPUT=4096`; `OLLAMA_CONTEXT_LENGTH=${AI_MAX_CONTEXT}`, `OLLAMA_KEEP_ALIVE=-1`, `OLLAMA_NUM_PARALLEL` 1 na CPU-u / 4 na GPU-u (svaki paralelni zahtev rezerviše ceo kontekst u RAM-u) |
 
 **Promena modela lokalnog LLM-a:** dok ste online pokrenite Opciju 1 i unesite novo
 ime (model se preuzme pre pokretanja), ili ga preuzmite Opcijom 2. Za model druge

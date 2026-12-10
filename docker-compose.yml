@@ -57,7 +57,8 @@ x-ollama: &ollama-base
     # Bez ovoga Ollama koristi mali kontekst i HolmesGPT gubi deo podataka
     OLLAMA_CONTEXT_LENGTH: ${AI_MAX_CONTEXT:-131072}
     OLLAMA_KEEP_ALIVE: "-1"
-    OLLAMA_NUM_PARALLEL: "4"
+    # Svaki paralelni zahtev rezerviše ceo kontekst u RAM-u: na CPU-u 1 (install.sh)
+    OLLAMA_NUM_PARALLEL: ${OLLAMA_NUM_PARALLEL:-4}
     OLLAMA_NOPRUNE: "1"
   volumes:
     - ./models/ollama:/root/.ollama
