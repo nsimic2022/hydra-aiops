@@ -468,3 +468,9 @@ sudo docker compose logs keep-state-init     # [hydra] /state -> 1000:1000
 Zatim u Keep-u ponovo otvorite *Settings → Webhook*. Provera:
 `sudo docker compose logs keep-api --since 5m | grep -E 'ERROR|Permission'` ne
 vraća ništa. `zabbix-webhook` ključ (Opcija 4) radio je i pre ove ispravke.
+
+**Napomena:** poruka `Unsupported authentication scheme: Bearer` (ERROR) ostaje i
+posle ispravke i javlja se pri svakom učitavanju Keep strane. Ona je bezopasna:
+Keep UI uz svaki zahtev šalje i `Authorization: Bearer …`, Keep prvo pokuša da ga
+proveri kao API ključ, to ne uspe i zabeleži se, a zatim prijavi korisnika preko
+Authelia zaglavlja i zahtev prođe. `diag.sh` ovu poruku ne broji kao grešku.

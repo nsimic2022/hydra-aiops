@@ -321,10 +321,17 @@ fi
 # =============================================================================
 if [[ "$MODE" != "logs" ]]; then
   step "13. Greške u logovima kontejnera (poslednjih 15 min)"
+  # Poznate bezopasne poruke koje se ne broje kao greška:
+  #  - Vector E620 (upozorenje VRL kompajlera)
+  #  - Keep "Unsupported authentication scheme: Bearer": Keep UI uvek šalje prazan
+  #    Bearer; Keep to zabeleži kao ERROR, pa prijavi korisnika preko Authelia
+  #    zaglavlja (remote-user) — zahtev uspe.
+  KNOWN_NOISE='E620|Unsupported authentication scheme: Bearer'
   any=0
   for svc in $(dc ps --services 2>/dev/null); do
     lines="$(dc logs --no-log-prefix "$svc" --since 15m 2>&1 \
-             | grep -E 'ERROR|Traceback|level=error|level=fatal|FATAL|"levelname": "(ERROR|CRITICAL)"' | grep -v E620)"
+             | grep -E 'ERROR|Traceback|level=error|level=fatal|FATAL|"levelname": "(ERROR|CRITICAL)"' \
+             | grep -vE "$KNOWN_NOISE")"
     n="$(grep -c . <<< "$lines")"
     if [[ -n "$lines" && "${n:-0}" -gt 0 ]]; then
       warn "$svc: $n redova sa greškom → sudo docker compose logs $svc --since 15m"
