@@ -12,6 +12,15 @@ theme: auto
 
 server:
   address: 'tcp://:9091/'
+  endpoints:
+    authz:
+      # Traefik proverava SAMO Hydra sesiju (kolačić). Zaglavlje "Authorization"
+      # se NE tumači kao Authelia prijava, već prolazi do alata — potrebno za
+      # StackStorm (Basic auth na /auth/tokens), Rundeck/NetBox API tokene i sl.
+      forward-auth-session:
+        implementation: 'ForwardAuth'
+        authn_strategies:
+          - name: 'CookieSession'
 
 log:
   level: info
