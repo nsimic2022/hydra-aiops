@@ -1876,7 +1876,7 @@ option_healthcheck() {
   while IFS='|' read -r name state health code; do
     [[ -z "${name}" ]] && continue
     # Jednokratni init kontejneri: urade posao i namerno se ugase (exit 0)
-    if [[ "${name}" == *superset-init* || "${name}" == *st2makesecrets* ]]; then
+    if [[ "${name}" == *superset-init* || "${name}" == *st2makesecrets* || "${name}" == *keep-state-init* ]]; then
       if [[ "${state}" == "exited" && "${code}" == "0" ]]; then
         hc_ok "${name}: $(t "završen" "completed")"
       elif [[ "${state}" == "exited" ]]; then

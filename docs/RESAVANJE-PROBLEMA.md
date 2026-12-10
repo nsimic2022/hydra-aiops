@@ -74,6 +74,7 @@ sudo docker compose ps
 
 20. [Kako da pročitam log i nađem pravu grešku](#20-kako-da-pročitam-log-i-nađem-pravu-grešku)
 21. [Preuzimanje ispravki (git pull) i primena](#21-preuzimanje-ispravki-git-pull-i-primena)
+22. [Keep: „Permission denied: '/state/…'“ / „Error creating API key“](#22-keep-permission-denied-state--error-creating-api-key)
 
 ---
 
@@ -178,12 +179,12 @@ baza (lozinka ili spoljni DB server nedostupan).
 
 ### 7. Opcija 3 prijavljuje grešku za `st2makesecrets` ili `superset-init`
 
-Ovo **nije greška**. Ta dva kontejnera jednom urade posao (ključ za StackStorm,
-priprema Superset-a) i ugase se sa kodom 0. Ažurna Opcija 3 ih prikazuje kao
+Ovo **nije greška**. Ti kontejneri (i `keep-state-init`) jednom urade posao (ključ za StackStorm,
+priprema Superset-a, prava na Keep folder) i ugase se sa kodom 0. Ažurna Opcija 3 ih prikazuje kao
 „završen“. Prava greška je samo ako je kod različit od 0:
 
 ```bash
-sudo docker compose ps -a --format '{{.Service}} {{.State}} {{.ExitCode}}' | grep -E 'st2makesecrets|superset-init'
+sudo docker compose ps -a --format '{{.Service}} {{.State}} {{.ExitCode}}' | grep -E 'st2makesecrets|superset-init|keep-state-init'
 ```
 
 ---
@@ -446,3 +447,24 @@ git stash && git pull && git stash pop
 ```
 Tajne (`secrets/`), `.env`, `certs/`, `runtime/` i `models/` nisu u git-u, pa ih
 `git pull` nikad ne dira.
+
+### 22. Keep: „Permission denied: '/state/…'“ / „Error creating API key“
+
+U logu `keep-api` se vide redovi:
+`Error creating API key: [Errno 13] Permission denied: '/state/keep-webhook'`,
+`Error retrieving webhook settings` i `Unsupported authentication scheme: Bearer`.
+
+**Uzrok:** Docker volumen `keep_state` (folder `/state`) pravi kao `root`, a Keep
+radi kao korisnik `keep` (UID 1000), pa ne može da upiše svoje ključeve. Strana
+*Settings → Webhook* u Keep-u tada ne radi.
+
+**Rešenje:** od ove verzije jednokratni kontejner `keep-state-init` pre Keep-a
+podesi vlasnika foldera. Na postojećoj instalaciji:
+```bash
+cd /opt/hydra-aiops && git pull
+sudo docker compose up -d
+sudo docker compose logs keep-state-init     # [hydra] /state -> 1000:1000
+```
+Zatim u Keep-u ponovo otvorite *Settings → Webhook*. Provera:
+`sudo docker compose logs keep-api --since 5m | grep -E 'ERROR|Permission'` ne
+vraća ništa. `zabbix-webhook` ključ (Opcija 4) radio je i pre ove ispravke.

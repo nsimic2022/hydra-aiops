@@ -92,7 +92,7 @@ while IFS='|' read -r svc state health code; do
   [[ -z "$svc" ]] && continue
   cid="$(dc ps -q "$svc" 2>/dev/null | head -n 1)"
   restarts="$(docker inspect --format '{{.RestartCount}}' "$cid" 2>/dev/null || echo 0)"
-  if [[ "$svc" == "superset-init" || "$svc" == "st2makesecrets" ]]; then
+  if [[ "$svc" == "superset-init" || "$svc" == "st2makesecrets" || "$svc" == "keep-state-init" ]]; then
     if [[ "$state" == "exited" && "$code" == "0" ]]; then ok "$svc: završen (jednokratni, tako treba)"
     elif [[ "$state" == "exited" ]]; then bad "$svc: završen sa greškom (exit $code) → sudo docker compose logs $svc"
     else info "$svc: $state"; fi

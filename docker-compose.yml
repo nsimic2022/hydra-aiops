@@ -332,11 +332,31 @@ services:
   # ===========================================================================
   #  ALERT MANAGER: Keep (API + UI)
   # ===========================================================================
+  # Jednokratno: volumen /state Docker pravi kao root, a Keep radi kao korisnik
+  # "keep" (UID 1000). Bez ovoga Keep ne može da upiše svoje ključeve
+  # ("Permission denied: '/state/keep-webhook'"). Vlasnika čita iz slike (/venv).
+  keep-state-init:
+    image: ${KEEP_API_IMAGE}
+    user: "0:0"
+    restart: "no"
+    logging: *default-logging
+    security_opt:
+      - no-new-privileges:true
+    network_mode: none
+    entrypoint:
+      - /bin/sh
+      - -c
+      - 'o="$$(stat -c %u:%g /venv 2>/dev/null || echo 1000:1000)"; chown -R "$$o" /state && chmod 700 /state && echo "[hydra] /state -> $$o"'
+    volumes:
+      - keep_state:/state
+
   keep-api:
     <<: *hardening
     image: ${KEEP_API_IMAGE}
     depends_on:
       <<: *pg-dependency
+      keep-state-init:
+        condition: service_completed_successfully
     # Wrapper učitava tajne iz /run/secrets i zatim pokreće originalni Keep entrypoint
     entrypoint: ["/bin/sh", "/hydra/keep-api-entrypoint.sh"]
     environment:
