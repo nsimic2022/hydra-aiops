@@ -12,15 +12,17 @@
 
   <!-- ================= Gornja traka (cela širina) ================= -->
   <header class="topbar">
-    <!-- Mesto za buduće prečice (najčešće korišćeni alati) -->
-    <nav class="shortcuts" id="shortcuts" aria-label="Prečice"></nav>
+    <div class="topbar-left">
+      <a href="#" class="logout mono" id="logout-link" title="Odjava (Authelia)">⏻ LOGOUT</a>
+      <!-- Mesto za buduće prečice (najčešće korišćeni alati) -->
+      <nav class="shortcuts" id="shortcuts" aria-label="Prečice"></nav>
+    </div>
     <div class="topbar-right">
       <span id="demo-flag" class="demo-flag mono" hidden>DEMO PODACI</span>
       <div class="pill mono" id="overall-pill" aria-live="polite">
         <span class="dot" id="overall-dot"></span>
         <span id="overall-text">PROVERAVAM…</span>
       </div>
-      <a href="#" class="logout mono" id="logout-link" title="Odjava (Authelia)">⏻ ODJAVA</a>
     </div>
   </header>
 

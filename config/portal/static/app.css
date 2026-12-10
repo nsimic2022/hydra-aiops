@@ -53,6 +53,7 @@ a { color: inherit; }
   backdrop-filter: blur(6px);
 }
 .shortcuts { display: flex; align-items: center; gap: 8px; min-height: 1px; }
+.topbar-left { display: flex; align-items: center; gap: 12px; }
 .topbar-right { display: flex; align-items: center; gap: 12px; margin-left: auto; }
 .logout {
   display: inline-flex; align-items: center; gap: 6px; padding: 7px 12px; border: 1px solid var(--line-2);
