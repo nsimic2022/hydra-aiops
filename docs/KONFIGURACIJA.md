@@ -575,13 +575,13 @@ FROM hydra.ai_reports GROUP BY nedelja, severity ORDER BY nedelja;
 2. Pregledač čita `GET /api/status` (keš, bez opterećenja izvora) i crta stanje.
 3. Tačke na vezama se pokreću **samo kada se brojka promeni**: novi alarm, novi AI
    izveštaj. Tok logova prati broj logova u minutu. Nema izmišljenih animacija.
-4. **Desni panel „Aktuelni incidenti“** je uvek otvoren: Zabbix događaji čije je
+4. **Desni panel „Incidents“** je uvek otvoren: Zabbix događaji čije je
    poslednje stanje „problem“ (poslednjih 7 dana), sortirani po ozbiljnosti, sa
    Zabbix bojama (Disaster, High, Warning, Information, Not classified). Ispod
    svakog incidenta je HolmesGPT analiza (prvih 5 redova; „cela analiza“ otvara
    ostatak). Podaci: `hydra.alert_events` i `hydra.ai_reports` (nalog `hydra_ro`).
    Klik na kocku bez web interfejsa prikazuje njene detalje u istom panelu
-   (← povratak na incidente ili Esc).
+   (← INCIDENTS ili Esc).
 
 ### `GET /api/status` — polja
 | Polje | Opis |

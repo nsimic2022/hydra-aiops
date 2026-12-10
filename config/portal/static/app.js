@@ -32,7 +32,7 @@
       role: "Centrala za alarme: spaja duplikate, grupiše povezane alarme u incident i pokreće workflow — AI istragu, email i arhivu.",
       where: "Hydra server (kontejner)", ports: "8080 API, 3000 UI" },
     { id: "holmes", code: "H/03", name: "HolmesGPT", group: "ai", x: 640, y: 110,
-      role: "AI detektiv. Za svaki High/Disaster alarm samo ČITA Zabbix, NetBox, ClickHouse i Kubernetes i traži najverovatniji uzrok. Nikada ništa ne menja. Nema svoj web interfejs: radi u pozadini, a njegove analize su u panelu „Aktuelni incidenti“ desno, u emailu i u Superset-u.",
+      role: "AI detektiv. Za svaki High/Disaster alarm samo ČITA Zabbix, NetBox, ClickHouse i Kubernetes i traži najverovatniji uzrok. Nikada ništa ne menja. Nema svoj web interfejs: radi u pozadini, a njegove analize su u panelu „Incidents“ desno, u emailu i u Superset-u.",
       where: "Hydra server (kontejner, bez rute spolja)", ports: "5050 (samo interno)" },
     { id: "vllm", code: "H/04", name: "vLLM", group: "ai", x: 900, y: 110,
       role: "Jezički model (vLLM ili Ollama). HolmesGPT ga pita šta da proveri i kako da protumači podatke. Nema web interfejs (samo API za HolmesGPT).",
