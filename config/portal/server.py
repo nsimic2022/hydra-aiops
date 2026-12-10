@@ -50,6 +50,10 @@ DOMAIN = ENV("HYDRA_DOMAIN", "hydra.local")
 MODULES = {m.strip() for m in ENV("HYDRA_MODULES", "").split(",") if m.strip()}
 K8S_ENABLED = ENV("K8S_ENABLED", "false").lower() == "true"
 NETBOX_MODE = ENV("NETBOX_MODE", "local")
+AI_MODE = ENV("AI_MODE", "external")          # external = AI server, local = kontejner
+AI_ENGINE = ENV("AI_ENGINE", "vllm")          # vllm | ollama
+OLLAMA_GPU = ENV("OLLAMA_GPU", "true").lower() == "true"
+CLICKHOUSE_MODE = ENV("CLICKHOUSE_MODE", "external")
 
 
 def _env_bool(name: str, default: bool = True) -> bool:
@@ -164,7 +168,8 @@ def probe_vllm() -> dict[str, Any]:
         headers["Authorization"] = f"Bearer {key}"
     ok, code, ms, body = http_probe(f"{base}/models", headers=headers)
     if not ok:
-        return result("down", f"AI server ne odgovara (HTTP {code or '—'})", ms)
+        where = "lokalni LLM" if AI_MODE == "local" else "AI server"
+        return result("down", f"{where} ne odgovara (HTTP {code or '—'})", ms)
     try:
         ids = [m.get("id") for m in json.loads(body).get("data", [])]
     except (ValueError, AttributeError):
@@ -231,7 +236,8 @@ def probe_clickhouse() -> tuple[dict[str, Any], dict[str, Any]]:
     base = f"http://{host}:{port}"
     ok, code, ms, _ = http_probe(f"{base}/ping")
     if not ok:
-        return result("down", f"Storage server ne odgovara (HTTP {code or '—'})", ms), {}
+        where = "lokalni ClickHouse" if CLICKHOUSE_MODE == "local" else "Storage server"
+        return result("down", f"{where} ne odgovara (HTTP {code or '—'})", ms), {}
     auth = base64.b64encode(f"hydra_ro:{read_secret('ch_ro_password')}".encode()).decode()
     query = urllib.parse.urlencode({"query": METRICS_SQL})
     ok, code, ms_q, body = http_probe(f"{base}/?{query}", headers={"Authorization": f"Basic {auth}"})
@@ -319,6 +325,10 @@ def collect() -> dict[str, Any]:
         "modules": sorted(MODULES),
         "k8s_enabled": K8S_ENABLED,
         "netbox_mode": NETBOX_MODE,
+        "ai_mode": AI_MODE,
+        "ai_engine": AI_ENGINE,
+        "ai_gpu": OLLAMA_GPU if AI_ENGINE == "ollama" else True,
+        "clickhouse_mode": CLICKHOUSE_MODE,
         "model": ENV("AI_LLM_MODEL", ""),
         "urls": tool_urls(),
         "services": services,

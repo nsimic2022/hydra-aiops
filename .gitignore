@@ -34,3 +34,6 @@ __pycache__/
 
 # gum TUI (preuzima install.sh)
 tools/
+
+# Modeli za lokalni LLM (desetine GB; prenose se zajedno sa folderom)
+models/

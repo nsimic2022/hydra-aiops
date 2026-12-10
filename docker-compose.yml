@@ -1,7 +1,7 @@
 # =============================================================================
 #  HYDRA AIOps — Hydra server (Docker Compose)
 # =============================================================================
-#  Pokretanje:   ./install.sh  (Opcija 2)   ili   docker compose up -d
+#  Pokretanje:   ./install.sh  (Opcija 1)   ili   docker compose up -d
 #  Zahteva:      Docker Engine 24+ i Docker Compose v2.24+
 #
 #  Mreže:
@@ -11,12 +11,15 @@
 #                      Redis i aplikacije koje ih koriste.
 #    hydra_automation— internal: true. Samo za opcioni StackStorm: njegov
 #                      MongoDB, RabbitMQ i Redis su odvojeni od ostatka Hydre.
+#    hydra_data      — internal: true. Opcioni lokalni ClickHouse i lokalni LLM.
 #
 #  Profili (COMPOSE_PROFILES u .env, bira install.sh):
 #    localdb      — PostgreSQL kontejner (izostaviti ako je baza na DB serveru)
 #    localnetbox  — NetBox kontejner (izostaviti ako već imate NetBox server)
 #    stackstorm   — OPCIONO: StackStorm (event-driven automatizacija)
 #    rundeck      — OPCIONO: Rundeck (runbook-ovi "na dugme" uz odobrenje)
+#    localch      — OPCIONO: ClickHouse na Hydra serveru (umesto Storage servera)
+#    localvllm / localollama / localollamacpu — OPCIONO: LLM na Hydra serveru
 #
 #  Tajne:  sve lozinke i ključevi su fajlovi u ./secrets/ (folder chmod 700) i ulaze
 #          u kontejnere isključivo kao Docker Secrets (/run/secrets/<ime>).
@@ -40,6 +43,33 @@ x-hardening: &hardening
   logging: *default-logging
   security_opt:
     - no-new-privileges:true
+
+# Lokalni Ollama (GPU i CPU varijanta dele sve osim GPU rezervacije)
+x-ollama: &ollama-base
+  restart: unless-stopped
+  logging: *default-logging
+  security_opt:
+    - no-new-privileges:true
+  image: ${OLLAMA_IMAGE:-docker.io/ollama/ollama:0.40.19}
+  environment:
+    TZ: ${TZ:-UTC}
+    OLLAMA_HOST: 0.0.0.0:11434
+    # Bez ovoga Ollama koristi mali kontekst i HolmesGPT gubi deo podataka
+    OLLAMA_CONTEXT_LENGTH: ${AI_MAX_CONTEXT:-131072}
+    OLLAMA_KEEP_ALIVE: "-1"
+    OLLAMA_NUM_PARALLEL: "4"
+    OLLAMA_NOPRUNE: "1"
+  volumes:
+    - ./models/ollama:/root/.ollama
+  healthcheck:
+    test: ["CMD", "ollama", "list"]
+    interval: 30s
+    timeout: 10s
+    retries: 5
+    start_period: 60s
+  networks:
+    hydra_data:
+      aliases: [llm]
 
 x-pg-dependency: &pg-dependency
   postgres:
@@ -133,6 +163,7 @@ x-superset: &superset-base
   networks:
     - hydra_edge
     - hydra_internal
+    - hydra_data
 
 # StackStorm servisi dele konfiguraciju i mrežu (profil "stackstorm")
 x-st2: &st2-base
@@ -262,6 +293,10 @@ services:
       ZABBIX_VERIFY_SSL: ${ZABBIX_VERIFY_SSL:-true}
       AI_LLM_BASE_URL: ${AI_LLM_BASE_URL}
       AI_LLM_MODEL: ${AI_LLM_MODEL}
+      AI_MODE: ${AI_MODE:-external}
+      AI_ENGINE: ${AI_ENGINE:-vllm}
+      OLLAMA_GPU: ${OLLAMA_GPU:-true}
+      CLICKHOUSE_MODE: ${CLICKHOUSE_MODE:-external}
       CLICKHOUSE_HOST: ${CLICKHOUSE_HOST}
       CLICKHOUSE_HTTP_PORT: ${CLICKHOUSE_HTTP_PORT:-8123}
       NETBOX_MODE: ${NETBOX_MODE:-local}
@@ -288,6 +323,7 @@ services:
       start_period: 15s
     networks:
       - hydra_edge
+      - hydra_data
 
   # ===========================================================================
   #  ALERT MANAGER: Keep (API + UI)
@@ -388,7 +424,7 @@ services:
       HOLMES_HOST: 0.0.0.0
       HOLMES_PORT: "5050"
       HOLMES_CONFIGPATH_DIR: /etc/holmes
-      # --- LLM na AI serveru (OpenAI-kompatibilan vLLM API) ---
+      # --- LLM: AI server ili lokalni kontejner "llm" (OpenAI-kompatibilan API: vLLM ili Ollama) ---
       MODEL: openai/${AI_LLM_MODEL}
       OPENAI_API_BASE: ${AI_LLM_BASE_URL}
       OVERRIDE_MAX_CONTENT_SIZE: ${AI_MAX_CONTEXT:-131072}
@@ -430,6 +466,7 @@ services:
       start_period: 60s
     networks:
       - hydra_edge
+      - hydra_data
 
   # ===========================================================================
   #  SOURCE OF TRUTH: NetBox
@@ -524,6 +561,7 @@ services:
       start_period: 20s
     networks:
       - hydra_edge
+      - hydra_data
 
   # ===========================================================================
   #  OPCIONO — AUTOMATIZACIJA: StackStorm (profil "stackstorm")
@@ -772,6 +810,106 @@ services:
       - hydra_internal
 
   # ===========================================================================
+  #  OPCIONO LOKALNO: ClickHouse (profil "localch") — umesto Storage servera
+  # ===========================================================================
+  #  Samo na izolovanoj mreži hydra_data (bez izlaza, bez objavljenog porta).
+  #  Šemu i naloge (hydra_ro, hydra_writer) primenjuje install.sh posle pokretanja.
+  clickhouse:
+    <<: *hardening
+    image: ${CLICKHOUSE_IMAGE:-docker.io/clickhouse/clickhouse-server:26.8}
+    profiles: ["localch"]
+    environment:
+      TZ: ${TZ:-UTC}
+      # Administratorski nalog "default" (lozinka iz Docker secret-a), samo za install.sh
+      CLICKHOUSE_PASSWORD_FILE: /run/secrets/ch_admin_password
+      CLICKHOUSE_DEFAULT_ACCESS_MANAGEMENT: "1"
+    secrets:
+      - ch_admin_password
+    cap_add:
+      - SYS_NICE
+    ulimits:
+      nofile:
+        soft: 262144
+        hard: 262144
+    volumes:
+      # CLICKHOUSE_DATA_DIR: prazno = Docker volume; ili apsolutna putanja na velikom disku
+      - ${CLICKHOUSE_DATA_DIR:-clickhouse_data}:/var/lib/clickhouse
+      - clickhouse_logs:/var/log/clickhouse-server
+      - ./config/clickhouse/local-server.xml:/etc/clickhouse-server/config.d/hydra.xml:ro
+    healthcheck:
+      test: ["CMD", "bash", "-c", "exec 3<>/dev/tcp/127.0.0.1/8123"]
+      interval: 15s
+      timeout: 5s
+      retries: 10
+      start_period: 30s
+    networks:
+      - hydra_data
+
+  # ===========================================================================
+  #  OPCIONO LOKALNO: LLM — umesto AI servera
+  # ===========================================================================
+  #  Tri varijante (bira install.sh; radi samo jedna):
+  #    localvllm       — vLLM, NVIDIA GPU (model iz ./models/hf/)
+  #    localollama     — Ollama, NVIDIA GPU (modeli u ./models/ollama/)
+  #    localollamacpu  — Ollama bez GPU-a (radi, ali je istraga višestruko sporija)
+  #  Sve varijante su na mreži hydra_data pod imenom "llm" i bez izlaza na internet.
+  vllm:
+    <<: *hardening
+    image: ${VLLM_IMAGE:-docker.io/vllm/vllm-openai:v0.32.0}
+    profiles: ["localvllm"]
+    entrypoint: ["/bin/sh", "/hydra/vllm-entrypoint.sh"]
+    environment:
+      TZ: ${TZ:-UTC}
+      HF_HUB_OFFLINE: "1"
+      TRANSFORMERS_OFFLINE: "1"
+      VLLM_NO_USAGE_STATS: "1"
+      DO_NOT_TRACK: "1"
+      AI_LLM_MODEL: ${AI_LLM_MODEL}
+      VLLM_MODEL_PATH: /models/${VLLM_MODEL_DIR:-Qwen3.6-35B-A3B}
+      AI_MAX_CONTEXT: ${AI_MAX_CONTEXT:-131072}
+      VLLM_TOOL_PARSER: ${VLLM_TOOL_PARSER:-qwen3_coder}
+      VLLM_REASONING_PARSER: ${VLLM_REASONING_PARSER:-qwen3}
+      VLLM_EXTRA_ARGS: ${VLLM_EXTRA_ARGS:-}
+    secrets:
+      - llm_api_key
+    shm_size: 16gb
+    volumes:
+      - ./config/llm/vllm-entrypoint.sh:/hydra/vllm-entrypoint.sh:ro
+      - ./models/hf:/models:ro
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: all
+              capabilities: [gpu]
+    healthcheck:
+      test: ["CMD", "python3", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=5)"]
+      interval: 30s
+      timeout: 10s
+      retries: 10
+      # Učitavanje 35B modela u GPU traje nekoliko minuta
+      start_period: 900s
+    networks:
+      hydra_data:
+        aliases: [llm]
+
+  ollama:
+    <<: *ollama-base
+    profiles: ["localollama"]
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: all
+              capabilities: [gpu]
+
+  ollama-cpu:
+    <<: *ollama-base
+    profiles: ["localollamacpu"]
+
+  # ===========================================================================
   #  BAZE: PostgreSQL 16 i Redis 7 (samo izolovana mreža hydra_internal)
   # ===========================================================================
   postgres:
@@ -843,6 +981,11 @@ networks:
     name: hydra_automation
     driver: bridge
     internal: true
+  # Lokalni ClickHouse i lokalni LLM (bez izlaza van hosta)
+  hydra_data:
+    name: hydra_data
+    driver: bridge
+    internal: true
 
 # -----------------------------------------------------------------------------
 # Trajni podaci
@@ -856,6 +999,9 @@ volumes:
   netbox_reports:
   netbox_scripts:
   vector_data:
+  # Opciono lokalno: ClickHouse
+  clickhouse_data:
+  clickhouse_logs:
   # Opciono: StackStorm
   stackstorm_keys:
   stackstorm_packs:
@@ -915,6 +1061,9 @@ secrets:
     file: ./secrets/ch_ro_password
   ch_writer_password:
     file: ./secrets/ch_writer_password
+  # Administrator lokalnog ClickHouse-a (samo profil "localch")
+  ch_admin_password:
+    file: ./secrets/ch_admin_password
   # Uneti ručno tokom instalacije
   zabbix_api_token:
     file: ./secrets/zabbix_api_token

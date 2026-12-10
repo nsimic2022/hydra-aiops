@@ -1,8 +1,11 @@
 -- =============================================================================
---  ClickHouse 26.8 LTS — šema za Hydra AIOps (Storage server)
+--  ClickHouse 26.8 LTS — šema za Hydra AIOps (Storage server ili lokalni kontejner)
 -- =============================================================================
---  Ovaj fajl je ŠABLON. install.sh (Opcija 2) zamenjuje:
---    __HYDRA_SERVER_IP__        IP adresa Hydra servera (jedini dozvoljeni klijent)
+--  Ovaj fajl je ŠABLON. install.sh (Opcija 1) zamenjuje:
+--    __CH_HOST_CLAUSE__         odakle nalozi smeju da se prijave:
+--                               Storage server → HOST IP '<IP Hydra servera>'
+--                               lokalni kontejner → HOST ANY (mreža hydra_data
+--                               je izolovana, port nije objavljen na hostu)
 --    __CH_WRITER_PASSWORD__     lozinka naloga hydra_writer (Vector)
 --    __CH_RO_PASSWORD__         lozinka naloga hydra_ro (HolmesGPT, Superset)
 --  i upisuje gotov fajl u out/clickhouse_init.sql (chmod 600).
@@ -188,7 +191,7 @@ SETTINGS
 -- Vector: SAMO INSERT u tri Hydra tabele, SAMO sa IP adrese Hydra servera
 CREATE USER IF NOT EXISTS hydra_writer
     IDENTIFIED WITH sha256_password BY '__CH_WRITER_PASSWORD__'
-    HOST IP '__HYDRA_SERVER_IP__'
+    __CH_HOST_CLAUSE__
     SETTINGS PROFILE 'hydra_writer_profile';
 GRANT INSERT ON hydra.logs         TO hydra_writer;
 GRANT INSERT ON hydra.ai_reports   TO hydra_writer;
@@ -197,10 +200,10 @@ GRANT INSERT ON hydra.alert_events TO hydra_writer;
 -- HolmesGPT i Superset: SAMO SELECT nad bazom hydra, SAMO sa Hydra servera
 CREATE USER IF NOT EXISTS hydra_ro
     IDENTIFIED WITH sha256_password BY '__CH_RO_PASSWORD__'
-    HOST IP '__HYDRA_SERVER_IP__'
+    __CH_HOST_CLAUSE__
     SETTINGS PROFILE 'hydra_readonly_profile';
 GRANT SELECT ON hydra.* TO hydra_ro;
 
 -- Ako se lozinke promene (ponovna instalacija), ažuriraj postojeće naloge:
-ALTER USER hydra_writer IDENTIFIED WITH sha256_password BY '__CH_WRITER_PASSWORD__';
-ALTER USER hydra_ro     IDENTIFIED WITH sha256_password BY '__CH_RO_PASSWORD__';
+ALTER USER hydra_writer IDENTIFIED WITH sha256_password BY '__CH_WRITER_PASSWORD__' __CH_HOST_CLAUSE__;
+ALTER USER hydra_ro     IDENTIFIED WITH sha256_password BY '__CH_RO_PASSWORD__' __CH_HOST_CLAUSE__;

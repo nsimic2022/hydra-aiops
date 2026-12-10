@@ -46,12 +46,17 @@ detalje. Slika je iz demo režima (`?demo=1`).*
 
 | Server | Uloga | Šta radi na njemu |
 |---|---|---|
-| **AI server** (postoji) | AI inference | vLLM + **Qwen3.6-35B-A3B** na NVIDIA H200, OpenAI-kompatibilan API na `:8000/v1` |
+| **AI server** (postoji) | AI inference | vLLM + **Qwen3.6-35B-A3B** na NVIDIA H200, OpenAI-kompatibilan API na `:8000/v1`; može i **Ollama** (`:11434/v1`) |
 | **Hydra server** | Hydra AIOps (ovaj repozitorijum) | Docker Compose: Traefik, Authelia, portal, Keep, HolmesGPT, NetBox, Superset, Vector, PostgreSQL, Redis; opciono Rundeck i StackStorm |
 | **Storage server** | Arhiva i analitika | ClickHouse (`:8123` HTTP, `:9000` native) na velikom HDD-u |
 | **DB server** (opciono) | PostgreSQL | Samo ako bazu ne želite u kontejneru na Hydra serveru |
 | **NetBox server** (opciono, postoji) | Source of Truth | Ako već imate NetBox, Hydra ga koristi umesto svog kontejnera (samo čitanje preko API-ja) |
 | Zabbix 7.0.2 (postoji) | Monitoring | Šalje alarme Keep-u; HolmesGPT ga samo čita |
+
+> **Sve na jednom serveru (opciono):** ClickHouse i LLM su predviđeni za zasebne
+> servere, ali instalacija nudi i da se podignu kao kontejneri na Hydra serveru:
+> ClickHouse, vLLM (NVIDIA GPU) ili Ollama (GPU ili CPU). Rade na izolovanoj mreži
+> `hydra_data`, bez objavljenih portova. Zasebni AI server može biti vLLM ili Ollama.
 
 **Preporuka za Hydra server:** 8 vCPU, 32 GB RAM, 200 GB SSD, Ubuntu 24.04 / RHEL 9,
 Docker Engine 24+ i Docker Compose v2.24+.
@@ -163,18 +168,18 @@ Proveru radi `install.sh` → Opcija 3 („Pozivanje alata radi“).
 4. **Users → API tokens → Create** za `hydra-ro`. Token unosite u `install.sh`.
 
 ### Postojeći NetBox (opciono)
-Ako već imate NetBox, `install.sh` (Opcija 2) pita **„NetBox Lokalno ili Spoljni?“**. Izaberite **S**:
+Ako već imate NetBox, `install.sh` (Opcija 1) pita **„NetBox Lokalno ili Spoljni?“**. Izaberite **S**:
 - NetBox kontejner se tada **ne pokreće** na Hydra serveru (profil `localnetbox` je isključen).
 - HolmesGPT čita vaš NetBox preko API-ja, **samo `GET`**, sa read-only tokenom.
 - Podržani su v2 tokeni (NetBox 4.5+, `nbt_...`) i stari v1 tokeni (40 heks. znakova).
 - Ako NetBox koristi internu CA, njen sertifikat stavite u `certs/trusted/`
   (isti folder kao za AD). HolmesGPT ga automatski dodaje u poverenje.
 - Portal linkuje direktno na vaš NetBox.
-- Prelazak lokalni ↔ spoljni: ponovo pokrenite Opciju 2 i izaberite drugu opciju.
+- Prelazak lokalni ↔ spoljni: ponovo pokrenite Opciju 1 i izaberite drugu opciju.
 
 ### Automatizacija: Rundeck i StackStorm (opciono)
 Opcija 1 i Opcija 2 pitaju da li se dodaju. Oba modula su **isključena dok ih ne izaberete**
-i uvek se mogu dodati kasnije (Opcija 1 dok ste online → Opcija 2).
+i uvek se mogu dodati kasnije (Opcija 1; bez interneta slike moraju biti u offline paketu).
 
 | | Rundeck | StackStorm |
 |---|---|---|
@@ -227,42 +232,62 @@ sudo ./install.sh 3      # direktno jedan korak, bez menija
 ```
 
 ```bash
-git clone https://github.com/nsimic2022/hydra.git hydra-aiops
+git clone https://github.com/nsimic2022/hydra-aiops.git
 cd hydra-aiops
 chmod +x install.sh
 ```
 
-### Korak 1: online priprema (dok server ima internet)
+### Meni
+
+| # | Korak |
+|---|---|
+| **1** | **Instalacija**: vođena podešavanja, Docker slike, pokretanje |
+| **2** | **Offline paket**: slike i modeli za rad bez interneta ili za drugu mašinu |
+| 3 | Provera zdravlja |
+| 4 | Posle instalacije: NetBox token, Zabbix webhook |
+
+Svaka slika koja se preuzima ima svoju liniju sa progres trakom:
+
+```
+  ✔ [ 3/14] docker.io/library/traefik:v3.8.1        ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ 100%
+  ↓ [ 4/14] docker.io/authelia/authelia:4.39.28     ━━━━━━━━━━━━━━━━━━────────────  61%
+```
+
+### Korak 1: instalacija
 ```bash
 sudo ./install.sh 1
 ```
-- Preuzima sve slike iz `versions.env` (fiksne verzije).
-- Pravi Superset sliku sa ClickHouse drajverom.
-- Pakuje sve u `offline-bundle/hydra-aiops-images.tar.gz` (+ `.sha256`).
-- Preuzima gum TUI za x86_64 i arm64 u `tools/`, da bi i offline instalacija imala TUI.
-- Pita za opcione module (Rundeck, StackStorm) i preuzima samo njihove slike ako ih izaberete.
+Skripta redom:
+1. **Generiše tajne** u `secrets/`: 32 bajta entropije (`openssl rand -hex 32`), folder
+   `chmod 700`. Postojeće tajne se nikad ne prepisuju.
+2. Pita za Hydra server, **LLM** (AI server sa vLLM ili Ollama, ili lokalni kontejner),
+   **ClickHouse** (Storage server ili lokalni kontejner), Zabbix, SMTP, AD, PostgreSQL,
+   NetBox, opcione module i Kubernetes. Na kraju prikazuje **tabelu sa svim
+   podešavanjima** (Sačuvaj / Izmeni / Odustani), pa pravi `.env`. U `.env` **nema lozinki**.
+3. Traži lozinke i tokene (Zabbix token, AD servisni nalog, SMTP), koji idu samo u `secrets/`.
+4. Pravi TLS sertifikat (sopstvena Hydra CA) ako ga ne obezbedite sami.
+5. Docker slike: iz offline paketa (provera sha256), a ako paketa nema, preuzima sa
+   interneta samo one koje nedostaju.
+6. Lokalni LLM: proverava da model postoji u `models/` (dok ste online i preuzima ga).
+7. ClickHouse: lokalni kontejner pokreće i sam pravi šemu i naloge; za Storage server
+   pravi `out/clickhouse_init.sql` i proverava naloge.
+8. Pokreće `docker compose up -d --pull never`.
 
-Paket čuvajte, jer omogućava ponovnu instalaciju ili oporavak bez interneta.
-Za prenos na drugu mašinu kopirajte **ceo** folder `hydra-aiops/` (uključujući
-`offline-bundle/` i `tools/`).
-
-### Korak 2: instalacija (radi i bez interneta)
+### Korak 2: offline paket (pre izolacije servera)
 ```bash
 sudo ./install.sh 2
 ```
-Skripta redom:
-1. Učitava slike iz offline paketa (ako nedostaju) i proverava sha256.
-2. **Generiše tajne** u `secrets/`: 32 bajta entropije (`openssl rand -hex 32`), `chmod 600`.
-   Postojeće tajne se nikad ne prepisuju.
-3. Pita za IP adrese (AI server, Storage server), Zabbix, SMTP, AD, PostgreSQL i NetBox.
-   Na kraju prikazuje **tabelu sa svim podešavanjima** (Sačuvaj / Izmeni / Odustani),
-   pa pravi `.env`. U `.env` **nema lozinki**.
-4. Traži lozinke i tokene (Zabbix token, AD servisni nalog, SMTP), koji idu samo u `secrets/`.
-5. Pravi TLS sertifikat (sopstvena Hydra CA) ako ga ne obezbedite sami.
-6. Generiše `out/clickhouse_init.sql` za Storage server.
-7. Pokreće `docker compose up -d --pull never` (bez interneta).
+- Pita za opcione module (Rundeck, StackStorm) i lokalne komponente (ClickHouse, vLLM, Ollama).
+- Preuzima slike iz `versions.env` (fiksne verzije) i pravi Superset sliku sa ClickHouse drajverom.
+- Za lokalni LLM preuzima model u `models/` (vLLM sa Hugging Face-a, Ollama iz svog registra).
+- Pakuje slike u `offline-bundle/hydra-aiops-images.tar.gz` (+ `.sha256`).
+- Preuzima gum TUI za x86_64 i arm64 u `tools/`, da bi i offline instalacija imala TUI.
 
-**Na Storage serveru** (kada skripta to zatraži):
+Paket čuvajte, jer omogućava ponovnu instalaciju ili oporavak bez interneta.
+Za prenos na drugu mašinu kopirajte **ceo** folder `hydra-aiops/` (uključujući
+`offline-bundle/`, `tools/` i `models/`).
+
+**Na Storage serveru** (kada skripta to zatraži; kod lokalnog ClickHouse-a nije potrebno):
 ```bash
 clickhouse-client --user default --password --multiquery < /tmp/clickhouse_init.sql
 shred -u /tmp/clickhouse_init.sql
@@ -306,7 +331,7 @@ omogućava merenje koliko AI zaista pomaže.
 |---|---|
 | Read-only AI | Svi nalozi HolmesGPT-a su read-only (tabela u ARCHITECTURE.md §8). HTTP alati dozvoljavaju samo navedene hostove, putanje i metode. `bash` i `internet` alati su isključeni. |
 | Bez hardkodovanih lozinki | Sve tajne su u `secrets/` (`.gitignore`) i ulaze kao **Docker Secrets**. Folder `secrets/` je `chmod 700` (vidi ga samo root); fajlovi su `644` jer ih Docker Compose montira sa istim pravima, a deo kontejnera (PostgreSQL, NetBox, Superset, portal) ne radi kao root. Za slike bez `*_FILE` podrške mali wrapper učitava tajnu tek pri pokretanju. |
-| Mrežna izolacija | `hydra_internal` (`internal: true`): PostgreSQL i Redis nemaju izlaz. `hydra_edge`: Traefik i odlazni saobraćaj. |
+| Mrežna izolacija | `hydra_internal` (`internal: true`): PostgreSQL i Redis nemaju izlaz. `hydra_data` (`internal: true`): opcioni lokalni ClickHouse i LLM, bez objavljenih portova. `hydra_edge`: Traefik i odlazni saobraćaj. |
 | Jedan ulaz | Na hostu su izloženi samo 80/443 (Traefik) i 514, 8687 (logovi). HolmesGPT i interni Vector portovi nemaju rutu. |
 | Portal | Samo čita: proverava komponente i čita brojke iz ClickHouse-a nalogom `hydra_ro`. Strogi CSP (bez spoljnih resursa i inline skripti), radi kao neprivilegovan korisnik na read-only fajl sistemu. |
 | Opciona automatizacija | StackStorm ima sopstvenu izolovanu mrežu za MongoDB/RabbitMQ/Redis; dostupan je samo administratorima. Rundeck koristi SSO i ACL (L2/L3 bez ad-hoc komandi). |
@@ -328,13 +353,13 @@ sudo ./install.sh 3                        # kompletna provera
 docker compose restart keep-api            # restart servisa
 ```
 
-- **Promena workflow-a:** izmenite `config/keep/workflows/*.yaml`, pa pokrenite Opciju 2
+- **Promena workflow-a:** izmenite `config/keep/workflows/*.yaml`, pa pokrenite Opciju 1
   (generiše `runtime/`) i `docker compose restart keep-api`.
 - **Novi runbook za AI:** dodajte `config/holmes/skills/<ime>/SKILL.md` i
   `docker compose restart holmes`.
 - **Backup:** `docker run --rm -v hydra-aiops_pg_data:/d -v $PWD:/b alpine tar czf /b/pg.tgz -C /d .`,
   plus `secrets/`, `.env` i `certs/`. Čuvati na sigurnom mestu.
-- **Nadogradnja:** promenite verziju u `versions.env` → Opcija 1 (online) → Opcija 2.
+- **Nadogradnja:** promenite verziju u `versions.env` → Opcija 1 (online, preuzima nove slike) → Opcija 2 (novi paket).
 
 ## 10. Rešavanje problema
 
@@ -382,7 +407,9 @@ hydra-aiops/
 │   │   ├── holmes-entrypoint.sh
 │   │   └── skills/l2-network-triage/SKILL.md  ← runbook za L2/L3 mrežnu trijažu
 │   ├── vector/vector.toml        ← syslog/HTTP → filter → batch → ClickHouse
-│   ├── clickhouse/init_schema.sql← tabele, TTL, pogledi, nalozi (za Storage server)
+│   ├── clickhouse/init_schema.sql← tabele, TTL, pogledi, nalozi (Storage server ili lokalni)
+│   ├── clickhouse/local-server.xml← (opciono) lokalni ClickHouse kontejner
+│   ├── llm/vllm-entrypoint.sh    ← (opciono) lokalni vLLM: parametri i pozivanje alata
 │   ├── netbox/extra.py           ← samo za lokalni NetBox kontejner
 │   ├── superset/                 ← Dockerfile (ClickHouse drajver), config, init
 │   ├── postgres/init/            ← baze i nalozi pri prvom pokretanju
@@ -391,6 +418,7 @@ hydra-aiops/
 ├── certs/                        ← (generiše install.sh, NIKAD u git)
 ├── runtime/  out/                ← (generiše install.sh, NIKAD u git)
 ├── offline-bundle/               ← Docker slike za offline instalaciju
+├── models/                       ← (opciono) modeli lokalnog LLM-a (ne ide u git)
 └── tools/                        ← gum TUI (preuzima install.sh; ne ide u git)
 ```
 
@@ -405,6 +433,7 @@ Sve komponente su besplatne za self-hosting, bez komercijalnih licenci:
 | Komponenta | Licenca |
 |---|---|
 | Traefik, Authelia, NetBox, Superset, ClickHouse, vLLM | Apache 2.0 |
+| Ollama | MIT |
 | Keep (bez `ee/` direktorijuma, koji se ne koristi), HolmesGPT | MIT |
 | Vector | MPL 2.0 |
 | PostgreSQL | PostgreSQL License |

@@ -4,13 +4,14 @@
 # =============================================================================
 #
 #  Opcije:
-#    1) Online priprema   — preuzima sve Docker slike, pravi Superset sliku sa
-#                           ClickHouse drajverom i pakuje sve u
+#    1) Instalacija       — vođena podešavanja, tajne (32 bajta entropije;
+#                           secrets/ chmod 700), .env, sertifikati, konfiguracije,
+#                           Docker slike (iz offline paketa ili sa interneta, uz
+#                           progres liniju) i "docker compose up -d"
+#    2) Offline paket     — (online) preuzima sve Docker slike i izabrane lokalne
+#                           AI modele, pravi Superset sliku sa ClickHouse
+#                           drajverom i pakuje sve u
 #                           offline-bundle/hydra-aiops-images.tar.gz
-#    2) Instalacija       — (radi i bez interneta) učitava slike iz paketa,
-#                           generiše tajne (32 bajta entropije; secrets/ chmod 700),
-#                           pravi .env, sertifikate i konfiguracije, pa
-#                           pokreće "docker compose up -d"
 #    3) Provera zdravlja  — kontejneri, AI server, Storage server, Zabbix,
 #                           AD, SMTP
 #    4) Posle instalacije — NetBox read-only token za HolmesGPT i podaci za
@@ -41,6 +42,7 @@ RUNTIME_DIR="${SCRIPT_DIR}/runtime"
 OUT_DIR="${SCRIPT_DIR}/out"
 BUNDLE_DIR="${SCRIPT_DIR}/offline-bundle"
 BUNDLE_FILE="${BUNDLE_DIR}/hydra-aiops-images.tar.gz"
+MODELS_DIR="${SCRIPT_DIR}/models"
 
 # Tajne koje skripta generiše automatski (openssl rand -hex 32 = 32 bajta entropije)
 GENERATED_SECRETS=(
@@ -62,6 +64,7 @@ GENERATED_SECRETS=(
   ch_writer_password
   pg_rundeck_password
   st2_admin_password
+  ch_admin_password
 )
 
 # Tajne koje unosi administrator (prazne dok se ne unesu)
@@ -319,6 +322,10 @@ choose() {
     while true; do
       read -r -p "  $(t "Izbor" "Choice") [*]: " __answer || ui_abort   # EOF (nema terminala) → prekid
       if [[ -z "${__answer}" && -n "${__default}" ]]; then __answer="${__default}"; break; fi
+      # Prihvata i samu vrednost (npr. "0" u meniju), ne samo redni broj
+      local __hit=""
+      for __i in "${!__values[@]}"; do [[ "${__values[${__i}]}" == "${__answer}" ]] && __hit=1; done
+      [[ -n "${__hit}" && -n "${__answer}" ]] && break
       if [[ "${__answer}" =~ ^[0-9]+$ ]] && (( __answer >= 1 && __answer <= ${#__values[@]} )); then
         __answer="${__values[$((__answer - 1))]}"; break
       fi
@@ -396,6 +403,133 @@ run_step() {
   fi
 }
 
+# =============================================================================
+#  Preuzimanje Docker slika sa progres linijom
+# =============================================================================
+#  Docker Engine API (/images/create) šalje JSON tok sa napretkom svakog sloja.
+#  Iz njega računamo jedan procenat po slici (preuzimanje 80 %, raspakivanje
+#  20 %, težinski po veličini slojeva) i crtamo jednu liniju:
+#    [ 3/27] docker.io/library/traefik:v3.8.1   ━━━━━━━━━━━━━━━━━━────────  64%
+#  Ako Docker socket nije dostupan, koristi se "docker pull --quiet".
+
+docker_socket() {
+  if [[ "${DOCKER_HOST:-}" == unix://* ]]; then printf '%s' "${DOCKER_HOST#unix://}"
+  elif [[ -z "${DOCKER_HOST:-}" ]]; then printf '%s' /var/run/docker.sock
+  fi
+}
+
+# awk: JSON tok → "P<TAB>procenat" ili "E<TAB>poruka greške"
+PULL_PROGRESS_AWK='
+function val(key,   re) {
+  re = "\"" key "\":\"[^\"]*\""
+  if (match(line, re)) return substr(line, RSTART + length(key) + 4, RLENGTH - length(key) - 5)
+  return ""
+}
+function num(key,   re) {
+  re = "\"" key "\":[0-9]+"
+  if (match(line, re)) return substr(line, RSTART + length(key) + 3, RLENGTH - length(key) - 3) + 0
+  return -1
+}
+BEGIN { last = -1; n = 0 }
+{
+  line = $0
+  if (line == "") next
+  if (substr(line, 1, 1) != "{") { print "E\t" line; fflush(); next }
+  e = val("error");   if (e != "") { print "E\t" e; fflush(); next }
+  e = val("message"); if (e != "") { print "E\t" e; fflush(); next }
+  st = val("status"); id = val("id")
+  if (st ~ /^Status:/) { print "P\t100"; fflush(); next }
+  if (id == "" || st ~ /^(Pulling from|Digest:)/) next
+  if (!(id in seen)) { seen[id] = 1; ids[++n] = id; prog[id] = 0 }
+  cur = num("current"); tot = num("total")
+  if (st == "Already exists") skip[id] = 1
+  else if (st == "Downloading") { if (tot > 0) { size[id] = tot; if (cur >= 0) prog[id] = 0.8 * cur / tot } }
+  else if (st == "Verifying Checksum" || st == "Download complete") prog[id] = 0.8
+  else if (st == "Extracting") { if (tot > 0 && cur >= 0) prog[id] = 0.8 + 0.2 * cur / tot; else if (prog[id] < 0.8) prog[id] = 0.8 }
+  else if (st == "Pull complete") prog[id] = 1
+  known = 0; ks = 0
+  for (i = 1; i <= n; i++) { k = ids[i]; if ((k in size) && !(k in skip)) { ks += size[k]; known++ } }
+  avg = (known > 0) ? ks / known : 1
+  wsum = 0; psum = 0
+  for (i = 1; i <= n; i++) {
+    k = ids[i]; if (k in skip) continue
+    w = (k in size) ? size[k] : avg
+    wsum += w; psum += w * prog[k]
+  }
+  if (wsum > 0) {
+    p = int(100 * psum / wsum); if (p > 99) p = 99
+    if (p != last) { print "P\t" p; fflush(); last = p }
+  }
+}'
+
+# draw_pull_line LABEL ŠIRINA_LABELE PROCENAT STANJE(run|ok|fail)
+draw_pull_line() {
+  local label="$1" lw="$2" pct="$3" state="$4" width=30 bar="" i filled mark
+  filled=$(( pct * width / 100 ))
+  for (( i = 0; i < width; i++ )); do
+    if (( i < filled )); then bar+="━"; else bar+="─"; fi
+  done
+  case "${state}" in
+    ok)   mark="${C_GRN}✔${C_RST}" ;;
+    fail) mark="${C_RED}✘${C_RST}" ;;
+    *)    mark="${C_BLU}↓${C_RST}" ;;
+  esac
+  local color="${C_BLU}"
+  [[ "${state}" == "ok" ]] && color="${C_GRN}"
+  [[ "${state}" == "fail" ]] && color="${C_RED}"
+  if [[ -t 1 ]]; then
+    printf '\r\e[K  %s %-*s  %s%s%s %3d%%' "${mark}" "${lw}" "${label}" "${color}" "${bar}" "${C_RST}" "${pct}"
+    [[ "${state}" != "run" ]] && printf '\n'
+  elif [[ "${state}" != "run" ]]; then
+    printf '  %-4s %-*s  %s %3d%%\n' "$([[ "${state}" == ok ]] && echo OK || echo FAIL)" "${lw}" "${label}" "${bar}" "${pct}"
+  fi
+  return 0
+}
+
+# pull_image_progress SLIKA OZNAKA ŠIRINA — vraća 0 ako je slika posle toga lokalno prisutna
+pull_image_progress() {
+  local img="$1" label="$2" lw="$3" sock name tag pct=0 kind v errmsg=""
+  sock="$(docker_socket)"
+  if [[ -n "${sock}" && -S "${sock}" && -r "${sock}" ]]; then
+    name="${img%:*}"; tag="${img##*:}"
+    if [[ "${tag}" == */* || "${name}" == "${img}" ]]; then name="${img}"; tag="latest"; fi
+    draw_pull_line "${label}" "${lw}" 0 run
+    while IFS=$'\t' read -r kind v; do
+      case "${kind}" in
+        P) if (( v > pct )); then pct="${v}"; draw_pull_line "${label}" "${lw}" "${pct}" run; fi ;;
+        E) errmsg="${v}" ;;
+      esac
+    done < <(curl -sSN --unix-socket "${sock}" -X POST \
+               "http://localhost/images/create?fromImage=${name}&tag=${tag}" 2>&1 \
+             | awk "${PULL_PROGRESS_AWK}")
+  else
+    draw_pull_line "${label}" "${lw}" 0 run
+    errmsg="$(docker pull --quiet "${img}" 2>&1 >/dev/null || true)"
+  fi
+  if docker image inspect "${img}" >/dev/null 2>&1; then
+    draw_pull_line "${label}" "${lw}" 100 ok
+    return 0
+  fi
+  draw_pull_line "${label}" "${lw}" "${pct}" fail
+  [[ -n "${errmsg}" ]] && printf '      %s%s%s\n' "${C_RED}" "${errmsg}" "${C_RST}" >&2
+  return 1
+}
+
+# pull_images SLIKA... — preuzima redom, jedna linija po slici
+pull_images() {
+  local total=$# idx=0 img lw=0 label failed=0
+  for img in "$@"; do (( ${#img} > lw )) && lw=${#img}; done
+  lw=$(( lw + ${#total} * 2 + 4 ))
+  (( lw > 72 )) && lw=72
+  for img in "$@"; do
+    idx=$((idx + 1))
+    label="$(printf '[%*d/%d] %s' "${#total}" "${idx}" "${total}" "${img}")"
+    (( ${#label} > lw )) && label="${label:0:$((lw - 1))}…"
+    pull_image_progress "${img}" "${label}" "${lw}" || failed=$((failed + 1))
+  done
+  return "${failed}"
+}
+
 # Escape za sed zamenu (/, &, \ i novi red)
 sed_escape() { printf '%s' "$1" | sed -e 's/[\/&|\\]/\\&/g'; }
 
@@ -418,7 +552,7 @@ env_get() {
 }
 
 load_env() {
-  [[ -f "${ENV_FILE}" ]] || die "$(t ".env ne postoji — prvo pokrenite Opciju 2." ".env not found — run Option 2 first.")"
+  [[ -f "${ENV_FILE}" ]] || die "$(t ".env ne postoji — prvo pokrenite Opciju 1." ".env not found — run Option 1 first.")"
   set -a
   # shellcheck disable=SC1090
   source "${ENV_FILE}"
@@ -470,11 +604,49 @@ current_modules() {
 
 has_module() { [[ ",$(current_modules)," == *",$1,"* ]]; }
 
+# Komponente koje rade LOKALNO na Hydra serveru umesto na zasebnim serverima:
+# clickhouse, vllm, ollama   (.env HYDRA_LOCAL → offline-bundle/local.txt → ništa)
+current_local() {
+  local m=""
+  if [[ -n "${HYDRA_LOCAL+x}" ]]; then
+    m="${HYDRA_LOCAL}"
+  elif [[ -f "${ENV_FILE}" ]]; then
+    m="$(grep -E '^HYDRA_LOCAL=' "${ENV_FILE}" | tail -n 1 | cut -d= -f2- || true)"
+  elif [[ -f "${BUNDLE_DIR}/local.txt" ]]; then
+    m="$(head -n 1 "${BUNDLE_DIR}/local.txt")"
+  fi
+  printf '%s' "${m}"
+}
+
+has_local() { [[ ",$(current_local)," == *",$1,"* ]]; }
+
+# Da li Docker vidi NVIDIA GPU (nvidia-container-toolkit)?
+has_nvidia_gpu() {
+  docker info --format '{{json .Runtimes}}' 2>/dev/null | grep -q nvidia && return 0
+  command -v nvidia-ctk >/dev/null 2>&1 && command -v nvidia-smi >/dev/null 2>&1 && nvidia-smi -L >/dev/null 2>&1
+}
+
+# Ime foldera modela za vLLM iz Hugging Face imena (Qwen/Qwen3.6-35B-A3B → Qwen3.6-35B-A3B)
+hf_dir_name() { printf '%s' "${1##*/}"; }
+
+vllm_model_present() { [[ -f "${MODELS_DIR}/hf/$(hf_dir_name "$1")/config.json" ]]; }
+
+# Ollama manifest: models/ollama/models/manifests/registry.ollama.ai/<ns>/<ime>/<tag>
+ollama_model_present() {
+  local ref="$1" name tag ns
+  name="${ref%%:*}"; tag="latest"; [[ "${ref}" == *:* ]] && tag="${ref##*:}"
+  ns="library"; if [[ "${name}" == */* ]]; then ns="${name%%/*}"; name="${name#*/}"; fi
+  [[ -f "${MODELS_DIR}/ollama/models/manifests/registry.ollama.ai/${ns}/${name}/${tag}" ]]
+}
+
 # Lista slika: osnovne iz versions.env + slike izabranih modula
 list_images() {
   # shellcheck disable=SC1090
   source "${VERSIONS_FILE}"
-  grep -E '^[A-Z_]+_IMAGE=' "${VERSIONS_FILE}" | grep -vE '^(ST2_|RUNDECK_)' | cut -d= -f2-
+  grep -E '^[A-Z_]+_IMAGE=' "${VERSIONS_FILE}" | grep -vE '^(ST2_|RUNDECK_|CLICKHOUSE_|VLLM_|OLLAMA_)' | cut -d= -f2-
+  has_local clickhouse && printf '%s\n' "${CLICKHOUSE_IMAGE}"
+  has_local vllm && printf '%s\n' "${VLLM_IMAGE}"
+  has_local ollama && printf '%s\n' "${OLLAMA_IMAGE}"
   if has_module stackstorm; then
     local svc
     for svc in "${ST2_SERVICES[@]}"; do printf '%s%s:%s\n' "${ST2_IMAGE_PREFIX}" "${svc}" "${ST2_VERSION}"; done
@@ -485,13 +657,13 @@ list_images() {
   fi
 }
 
-# Izbor opcionih modula (koristi se u Opciji 1 i Opciji 2)
+# Izbor opcionih modula (koristi se u Opciji 2 i Opciji 1)
 choose_modules() {
   local selected=() cur
   cur="$(current_modules)"
   section "$(t "Automatizacija (opciono)" "Automation (optional)")"
-  hint "$(t "Hydra radi i bez ovoga. Moduli se uvek mogu dodati kasnije (Opcija 1 → Opcija 2)." \
-            "Hydra works without these. Modules can be added later (Option 1 → Option 2).")"
+  hint "$(t "Hydra radi i bez ovoga. Moduli se uvek mogu dodati kasnije (Opcija 2 → Opcija 1)." \
+            "Hydra works without these. Modules can be added later (Option 2 → Option 1).")"
   if confirm "$(t "Dodati Rundeck (runbook-ovi na dugme, uz SSO i zapis ko je šta pokrenuo)?" \
                   "Add Rundeck (push-button runbooks, with SSO and audit log)?")" \
        "$([[ ",${cur}," == *",rundeck,"* ]] && echo yes || echo no)"; then
@@ -510,11 +682,70 @@ choose_modules() {
   export HYDRA_MODULES
 }
 
+# Izbor lokalnih komponenti za offline paket (u instalaciji ih bira collect_configuration)
+choose_local_services() {
+  local selected=() ai
+  section "$(t "Lokalne komponente (umesto zasebnih servera)" "Local components (instead of separate servers)")"
+  hint "$(t "Preporuka za produkciju: ClickHouse i LLM na zasebnim serverima. Lokalno je zgodno za test ili manje okruženje." \
+            "Recommended for production: ClickHouse and LLM on separate servers. Local is handy for testing or smaller sites.")"
+  if confirm "$(t "Uključiti ClickHouse kontejner (umesto Storage servera)?" "Include a ClickHouse container (instead of a Storage server)?")" \
+       "$(has_local clickhouse && echo yes || echo no)"; then
+    selected+=("clickhouse")
+  fi
+  local ai_default="none"
+  has_local vllm && ai_default="vllm"
+  has_local ollama && ai_default="ollama"
+  choose ai "$(t "Lokalni LLM (umesto AI servera)?" "Local LLM (instead of an AI server)?")" "${ai_default}" \
+    "$(t "Ne — LLM radi na AI serveru" "No — the LLM runs on an AI server")|none" \
+    "$(t "vLLM (NVIDIA GPU; najbrže, preporučeno za H100/H200)" "vLLM (NVIDIA GPU; fastest, recommended for H100/H200)")|vllm" \
+    "$(t "Ollama (GPU ili CPU; najjednostavnije)" "Ollama (GPU or CPU; simplest)")|ollama"
+  [[ "${ai}" != "none" ]] && selected+=("${ai}")
+  HYDRA_LOCAL="$(IFS=,; printf '%s' "${selected[*]}")"
+  export HYDRA_LOCAL
+}
+
+# Preuzimanje modela za lokalni vLLM (Hugging Face format) u models/hf/<ime>/
+download_vllm_model() {
+  local repo="$1" dir
+  dir="$(hf_dir_name "${repo}")"
+  mkdir -p "${MODELS_DIR}/hf"
+  info "$(t "Preuzimam model" "Downloading model") ${repo} → models/hf/${dir}/ ($(t "desetine GB; može da potraje" "tens of GB; this may take a while"))"
+  local tty=()
+  [[ -t 1 ]] && tty=(-t)
+  docker run --rm "${tty[@]}" -v "${MODELS_DIR}/hf:/models" --entrypoint sh "${VLLM_IMAGE}" -c '
+    if command -v hf >/dev/null 2>&1; then
+      exec hf download "$0" --local-dir "/models/$1"
+    fi
+    exec python3 -c "import sys; from huggingface_hub import snapshot_download as s; s(sys.argv[1], local_dir=sys.argv[2])" "$0" "/models/$1"
+  ' "${repo}" "${dir}"
+  vllm_model_present "${repo}"
+}
+
+# Preuzimanje modela za lokalni Ollama u models/ollama/ (Ollama crta svoju progres liniju)
+download_ollama_model() {
+  local ref="$1" cname="hydra-ollama-pull" _i
+  mkdir -p "${MODELS_DIR}/ollama"
+  docker rm -f "${cname}" >/dev/null 2>&1 || true
+  docker run -d --rm --name "${cname}" -v "${MODELS_DIR}/ollama:/root/.ollama" "${OLLAMA_IMAGE}" >/dev/null
+  for _i in $(seq 1 30); do
+    docker exec "${cname}" ollama list >/dev/null 2>&1 && break
+    sleep 1
+  done
+  info "$(t "Preuzimam Ollama model" "Pulling Ollama model") ${ref} → models/ollama/"
+  local tty=() rc=0
+  [[ -t 1 ]] && tty=(-t)
+  docker exec "${tty[@]}" "${cname}" ollama pull "${ref}" || rc=$?
+  docker stop "${cname}" >/dev/null 2>&1 || true
+  [[ "${rc}" -eq 0 ]] && ollama_model_present "${ref}"
+}
+
 # =============================================================================
-#  OPCIJA 1 — Online priprema: preuzimanje slika i pravljenje offline paketa
+#  OPCIJA 2 — Offline paket: preuzimanje slika i modela, pakovanje
 # =============================================================================
 option_online_staging() {
-  title "$(t "Opcija 1: Online priprema offline paketa" "Option 1: Online staging of the offline bundle")"
+  title "$(t "Opcija 2: Offline paket (za izolovan rad ili drugu mašinu)" "Option 2: Offline bundle (for isolated operation or another machine)")"
+  hint "$(t "Radi dok je server online. Paket služi za ponovnu instalaciju bez interneta ili prenos na drugu mašinu." \
+            "Run while the server is online. The bundle is used to reinstall without internet or move to another machine.")"
   check_prerequisites
 
   # shellcheck disable=SC1090
@@ -523,15 +754,18 @@ option_online_staging() {
 
   choose_modules
   printf '%s\n' "${HYDRA_MODULES}" > "${BUNDLE_DIR}/modules.txt"
+  choose_local_services
+  printf '%s\n' "${HYDRA_LOCAL}" > "${BUNDLE_DIR}/local.txt"
 
   section "$(t "Docker slike" "Docker images")"
-  local img
+  local img pull_list=()
   while read -r img; do
     [[ "${img}" == "${SUPERSET_IMAGE}" ]] && continue   # lokalna slika, gradi se ispod
-    run_step "docker pull ${img}" docker pull --quiet "${img}" \
-      || die "$(t "Preuzimanje nije uspelo — proverite ime/verziju u versions.env i internet." \
-                  "Pull failed — check name/version in versions.env and internet access.")"
+    pull_list+=("${img}")
   done < <(list_images)
+  pull_images "${pull_list[@]}" \
+    || die "$(t "Preuzimanje nekih slika nije uspelo — proverite ime/verziju u versions.env i internet." \
+                "Some pulls failed — check name/version in versions.env and internet access.")"
 
   run_step "$(t "Gradim Superset sliku sa ClickHouse drajverom" "Building Superset image with ClickHouse driver")" \
     docker build --quiet \
@@ -539,6 +773,32 @@ option_online_staging() {
       -t "${SUPERSET_IMAGE}" \
       "${SCRIPT_DIR}/config/superset" \
     || die "$(t "Izgradnja Superset slike nije uspela." "Superset image build failed.")"
+
+  # --- Modeli za lokalni LLM (ne idu u .tar.gz; ostaju u models/) ---
+  if has_local vllm; then
+    section "$(t "Model za lokalni vLLM" "Model for local vLLM")"
+    local repo
+    ask repo "$(t "Hugging Face ime modela" "Hugging Face model name")" "$(env_get VLLM_HF_REPO Qwen/Qwen3.6-35B-A3B)" '^[A-Za-z0-9._-]+/[A-Za-z0-9._-]+$'
+    if vllm_model_present "${repo}"; then
+      ok "$(t "Model već postoji:" "Model already present:") models/hf/$(hf_dir_name "${repo}")"
+    else
+      download_vllm_model "${repo}" || die "$(t "Preuzimanje modela nije uspelo." "Model download failed.")"
+      ok "models/hf/$(hf_dir_name "${repo}")"
+    fi
+    printf 'vllm %s\n' "${repo}" > "${BUNDLE_DIR}/models.txt"
+  fi
+  if has_local ollama; then
+    section "$(t "Model za lokalni Ollama" "Model for local Ollama")"
+    local oref
+    ask oref "$(t "Ollama model (npr. qwen3.6:35b-a3b)" "Ollama model (e.g. qwen3.6:35b-a3b)")" "$(env_get OLLAMA_MODEL qwen3.6:35b-a3b)" '^[A-Za-z0-9._/:-]+$'
+    if ollama_model_present "${oref}"; then
+      ok "$(t "Model već postoji:" "Model already present:") ${oref}"
+    else
+      download_ollama_model "${oref}" || die "$(t "Preuzimanje modela nije uspelo." "Model download failed.")"
+      ok "models/ollama: ${oref}"
+    fi
+    printf 'ollama %s\n' "${oref}" > "${BUNDLE_DIR}/models.txt"
+  fi
 
   section "$(t "gum TUI za offline instalaciju" "gum TUI for offline install")"
   local arch
@@ -568,11 +828,12 @@ option_online_staging() {
     "  ${BUNDLE_FILE}" \
     "  $(du -h "${BUNDLE_FILE}" | cut -f1), ${#images[@]} $(t "slika" "images") + gum TUI" \
     "  $(t "Moduli:" "Modules:") ${HYDRA_MODULES:-$(t "nijedan" "none")}" \
+    "  $(t "Lokalno:" "Local:") ${HYDRA_LOCAL:-$(t "ništa (zasebni serveri)" "nothing (separate servers)")}" \
     "" \
     "$(t "Za prenos na drugu mašinu kopirajte CEO folder hydra-aiops/" "To move to another machine copy the WHOLE hydra-aiops/ folder")" \
-    "$(t "(zajedno sa offline-bundle/ i tools/)." "(including offline-bundle/ and tools/).")" \
+    "$(t "(zajedno sa offline-bundle/, tools/ i models/)." "(including offline-bundle/, tools/ and models/).")" \
     "" \
-    "$(t "Sledeće: Opcija 2 — Instalacija" "Next: Option 2 — Install")"
+    "$(t "Instalacija bez interneta: Opcija 1" "Offline install: Option 1")"
 }
 
 # Učitava slike iz offline paketa ako neka nedostaje
@@ -595,7 +856,7 @@ load_offline_bundle_if_needed() {
       local m
       for m in ${HYDRA_MODULES//,/ }; do
         grep -qw "${m}" "${BUNDLE_DIR}/modules.txt" \
-          || warn "$(t "Modul" "Module") ${m} $(t "nije u offline paketu — ponovite Opciju 1 dok ste online." "is not in the offline bundle — rerun Option 1 while online.")"
+          || warn "$(t "Modul" "Module") ${m} $(t "nije u offline paketu — ponovite Opciju 2 dok ste online." "is not in the offline bundle — rerun Option 2 while online.")"
       done
     fi
     if [[ -f "${BUNDLE_FILE}.sha256" ]]; then
@@ -610,15 +871,32 @@ load_offline_bundle_if_needed() {
     while read -r img; do
       [[ "${img}" == "${SUPERSET_BASE_IMAGE}" ]] && continue
       docker image inspect "${img}" >/dev/null 2>&1 \
-        || die "$(t "U paketu nedostaje slika:" "Image missing from the bundle:") ${img} — $(t "ponovite Opciju 1 (online)." "rerun Option 1 (online).")"
+        || die "$(t "U paketu nedostaje slika:" "Image missing from the bundle:") ${img} — $(t "ponovite Opciju 2 (online)." "rerun Option 2 (online).")"
     done < <(list_images)
   else
-    warn "$(t "Offline paket ne postoji, a neke slike nedostaju." "Offline bundle missing and some images are not present.")"
-    if confirm "$(t "Preuzeti slike sa interneta sada (Opcija 1)?" "Pull images from the internet now (Option 1)?")"; then
-      option_online_staging
-    else
-      die "$(t "Bez slika instalacija ne može da se nastavi." "Cannot continue without images.")"
+    info "$(t "Offline paket ne postoji — preuzimam slike koje nedostaju sa interneta." "No offline bundle — pulling the missing images from the internet.")"
+    local missing_list=() build_superset=0
+    while read -r img; do
+      [[ "${img}" == "${SUPERSET_BASE_IMAGE}" ]] && continue
+      docker image inspect "${img}" >/dev/null 2>&1 && continue
+      if [[ "${img}" == "${SUPERSET_IMAGE}" ]]; then build_superset=1; continue; fi
+      missing_list+=("${img}")
+    done < <(list_images)
+    if [[ "${build_superset}" -eq 1 ]] && ! docker image inspect "${SUPERSET_BASE_IMAGE}" >/dev/null 2>&1; then
+      missing_list+=("${SUPERSET_BASE_IMAGE}")
     fi
+    if [[ "${#missing_list[@]}" -gt 0 ]]; then
+      pull_images "${missing_list[@]}" \
+        || die "$(t "Preuzimanje nije uspelo. Bez interneta: na mašini sa internetom napravite offline paket (Opcija 2) i kopirajte ceo folder." \
+                    "Pull failed. Without internet: build the offline bundle (Option 2) on a connected machine and copy the whole folder.")"
+    fi
+    if [[ "${build_superset}" -eq 1 ]]; then
+      run_step "$(t "Gradim Superset sliku sa ClickHouse drajverom" "Building Superset image with ClickHouse driver")" \
+        docker build --quiet --build-arg "SUPERSET_BASE_IMAGE=${SUPERSET_BASE_IMAGE}" \
+          -t "${SUPERSET_IMAGE}" "${SCRIPT_DIR}/config/superset" \
+        || die "$(t "Izgradnja Superset slike nije uspela." "Superset image build failed.")"
+    fi
+    hint "$(t "Savet: pre izolacije servera napravite offline paket (Opcija 2)." "Tip: build the offline bundle (Option 2) before isolating the server.")"
   fi
 }
 
@@ -664,29 +942,109 @@ collect_configuration() {
   ask HYDRA_SERVER_IP "$(t "IP adresa ovog (Hydra) servera" "IP address of this (Hydra) server")" "${default_ip}" "${re_ip}"
   ask TZ "$(t "Vremenska zona" "Time zone")" "$(env_get TZ Europe/Belgrade)"
 
-  section "$(t "AI server (vLLM)" "AI server (vLLM)")"
-  local ai_ip ai_port
-  ai_ip="$(env_get AI_LLM_BASE_URL "" | sed -E 's#^https?://([^:/]+).*#\1#')"
-  ai_port="$(env_get AI_LLM_BASE_URL "" | sed -nE 's#^https?://[^:/]+:([0-9]+).*#\1#p')"
-  ask AI_IP "$(t "IP adresa AI servera" "AI server IP address")" "${ai_ip}" "${re_ip}"
-  ask AI_PORT "$(t "vLLM port" "vLLM port")" "${ai_port:-8000}" "${re_port}"
-  AI_LLM_BASE_URL="http://${AI_IP}:${AI_PORT}/v1"
-  # Pokušaj automatskog otkrivanja imena modela
-  local detected_model=""
-  detected_model="$(curl -fsS --max-time 5 "${AI_LLM_BASE_URL}/models" 2>/dev/null \
-    | grep -oE '"id"[[:space:]]*:[[:space:]]*"[^"]+"' | head -n 1 | sed -E 's/.*"([^"]+)"$/\1/' || true)"
-  if [[ -n "${detected_model}" ]]; then
-    ok "$(t "AI server odgovara, model:" "AI server responds, model:") ${detected_model}"
-  else
-    warn "$(t "AI server trenutno ne odgovara na" "AI server does not respond at") ${AI_LLM_BASE_URL}/models — $(t "unesite ime modela ručno" "enter the model name manually")"
-  fi
-  ask AI_LLM_MODEL "$(t "Ime modela (kako ga vraća /v1/models)" "Model name (as returned by /v1/models)")" \
-    "$(env_get AI_LLM_MODEL "${detected_model:-Qwen/Qwen3.6-35B-A3B}")"
-  ask AI_MAX_CONTEXT "$(t "Maks. kontekst u tokenima (<= --max-model-len)" "Max context tokens (<= --max-model-len)")" "$(env_get AI_MAX_CONTEXT 131072)" '^[0-9]+$'
+  # ---------------------------------------------------------------- AI / LLM
+  section "$(t "AI model (LLM)" "AI model (LLM)")"
+  local ai_choice ai_default
+  ai_default="$(env_get AI_MODE external)-$(env_get AI_ENGINE vllm)"
+  choose ai_choice "$(t "Gde radi LLM?" "Where does the LLM run?")" "${ai_default}" \
+    "$(t "Zaseban AI server — vLLM (preporučeno)" "Separate AI server — vLLM (recommended)")|external-vllm" \
+    "$(t "Zaseban AI server — Ollama" "Separate AI server — Ollama")|external-ollama" \
+    "$(t "Lokalno na Hydra serveru — vLLM kontejner (NVIDIA GPU)" "Locally on the Hydra server — vLLM container (NVIDIA GPU)")|local-vllm" \
+    "$(t "Lokalno na Hydra serveru — Ollama kontejner (GPU ili CPU)" "Locally on the Hydra server — Ollama container (GPU or CPU)")|local-ollama"
+  AI_MODE="${ai_choice%%-*}"; AI_ENGINE="${ai_choice#*-}"
+  VLLM_HF_REPO="$(env_get VLLM_HF_REPO Qwen/Qwen3.6-35B-A3B)"
+  VLLM_MODEL_DIR="$(hf_dir_name "${VLLM_HF_REPO}")"
+  OLLAMA_MODEL="$(env_get OLLAMA_MODEL qwen3.6:35b-a3b)"
+  OLLAMA_GPU="$(env_get OLLAMA_GPU true)"
+  VLLM_TOOL_PARSER="$(env_get VLLM_TOOL_PARSER qwen3_coder)"
+  VLLM_REASONING_PARSER="$(env_get VLLM_REASONING_PARSER qwen3)"
+  VLLM_EXTRA_ARGS="$(env_get VLLM_EXTRA_ARGS "")"
 
-  section "$(t "Storage server (ClickHouse)" "Storage server (ClickHouse)")"
-  ask CLICKHOUSE_HOST "$(t "IP adresa Storage servera" "Storage server IP address")" "$(env_get CLICKHOUSE_HOST)" "${re_ip}"
-  ask CLICKHOUSE_HTTP_PORT "$(t "ClickHouse HTTP port" "ClickHouse HTTP port")" "$(env_get CLICKHOUSE_HTTP_PORT 8123)" "${re_port}"
+  if [[ "${AI_MODE}" == "external" ]]; then
+    local ai_ip ai_port ai_port_default=8000
+    [[ "${AI_ENGINE}" == "ollama" ]] && ai_port_default=11434
+    ai_ip="$(env_get AI_LLM_BASE_URL "" | sed -E 's#^https?://([^:/]+).*#\1#')"
+    [[ "${ai_ip}" == "llm" ]] && ai_ip=""
+    ai_port="$(env_get AI_LLM_BASE_URL "" | sed -nE 's#^https?://[^:/]+:([0-9]+).*#\1#p')"
+    [[ "$(env_get AI_ENGINE vllm)" != "${AI_ENGINE}" ]] && ai_port=""
+    ask AI_IP "$(t "IP adresa AI servera" "AI server IP address")" "${ai_ip}" "${re_ip}"
+    ask AI_PORT "$(t "Port (vLLM 8000, Ollama 11434)" "Port (vLLM 8000, Ollama 11434)")" "${ai_port:-${ai_port_default}}" "${re_port}"
+    AI_LLM_BASE_URL="http://${AI_IP}:${AI_PORT}/v1"
+    # Pokušaj automatskog otkrivanja imena modela
+    local detected_model=""
+    detected_model="$(curl -fsS --max-time 5 "${AI_LLM_BASE_URL}/models" 2>/dev/null \
+      | grep -oE '"id"[[:space:]]*:[[:space:]]*"[^"]+"' | head -n 1 | sed -E 's/.*"([^"]+)"$/\1/' || true)"
+    if [[ -n "${detected_model}" ]]; then
+      ok "$(t "AI server odgovara, model:" "AI server responds, model:") ${detected_model}"
+    else
+      warn "$(t "AI server trenutno ne odgovara na" "AI server does not respond at") ${AI_LLM_BASE_URL}/models — $(t "unesite ime modela ručno" "enter the model name manually")"
+    fi
+    local model_default="Qwen/Qwen3.6-35B-A3B"
+    [[ "${AI_ENGINE}" == "ollama" ]] && model_default="qwen3.6:35b-a3b"
+    local prev_model
+    prev_model="$(env_get AI_LLM_MODEL "")"
+    [[ "$(env_get AI_ENGINE vllm)" != "${AI_ENGINE}" || "$(env_get AI_MODE external)" != "external" ]] && prev_model=""
+    ask AI_LLM_MODEL "$(t "Ime modela (kako ga vraća /v1/models)" "Model name (as returned by /v1/models)")" \
+      "${detected_model:-${prev_model:-${model_default}}}"
+    if [[ "${AI_ENGINE}" == "ollama" ]]; then
+      hint "$(t "Ollama server: postavite OLLAMA_CONTEXT_LENGTH (npr. 131072) i OLLAMA_HOST=0.0.0.0, inače je kontekst premali za istragu." \
+                "Ollama server: set OLLAMA_CONTEXT_LENGTH (e.g. 131072) and OLLAMA_HOST=0.0.0.0, otherwise the context is too small.")"
+    fi
+  elif [[ "${AI_ENGINE}" == "vllm" ]]; then
+    has_nvidia_gpu || warn "$(t "Docker ne vidi NVIDIA GPU (nvidia-container-toolkit). vLLM kontejner neće moći da se pokrene." \
+                                "Docker does not see an NVIDIA GPU (nvidia-container-toolkit). The vLLM container will not start.")"
+    ask VLLM_HF_REPO "$(t "Hugging Face ime modela (folder u models/hf/)" "Hugging Face model name (folder in models/hf/)")" "${VLLM_HF_REPO}" '^[A-Za-z0-9._-]+/[A-Za-z0-9._-]+$'
+    VLLM_MODEL_DIR="$(hf_dir_name "${VLLM_HF_REPO}")"
+    if vllm_model_present "${VLLM_HF_REPO}"; then
+      ok "$(t "Model postoji:" "Model present:") models/hf/${VLLM_MODEL_DIR}"
+    else
+      warn "$(t "Model ne postoji u models/hf/${VLLM_MODEL_DIR}/ — preuzima se pre pokretanja (potreban internet) ili ga donesite sa offline paketom." \
+                "Model missing in models/hf/${VLLM_MODEL_DIR}/ — it is downloaded before start (internet needed) or bring it with the offline bundle.")"
+    fi
+    AI_LLM_MODEL="${VLLM_HF_REPO}"
+    AI_LLM_BASE_URL="http://llm:8000/v1"
+  else
+    ask OLLAMA_MODEL "$(t "Ollama model (npr. qwen3.6:35b-a3b)" "Ollama model (e.g. qwen3.6:35b-a3b)")" "${OLLAMA_MODEL}" '^[A-Za-z0-9._/:-]+$'
+    local gpu_default="false"
+    has_nvidia_gpu && gpu_default="true"
+    [[ -n "$(env_get OLLAMA_GPU "")" ]] && gpu_default="$(env_get OLLAMA_GPU)"
+    choose OLLAMA_GPU "$(t "Ollama na GPU-u?" "Ollama on GPU?")" "${gpu_default}" \
+      "$(t "Da — NVIDIA GPU (preporučeno)" "Yes — NVIDIA GPU (recommended)")|true" \
+      "$(t "Ne — samo CPU (radi, ali istraga traje mnogo duže)" "No — CPU only (works, but investigations take much longer)")|false"
+    if [[ "${OLLAMA_GPU}" == "true" ]] && ! has_nvidia_gpu; then
+      warn "$(t "Docker ne vidi NVIDIA GPU — Ollama kontejner sa GPU-om neće moći da se pokrene." "Docker does not see an NVIDIA GPU — the GPU Ollama container will not start.")"
+    fi
+    if ollama_model_present "${OLLAMA_MODEL}"; then
+      ok "$(t "Model postoji:" "Model present:") ${OLLAMA_MODEL}"
+    else
+      warn "$(t "Model ${OLLAMA_MODEL} ne postoji u models/ollama/ — preuzima se pre pokretanja (potreban internet)." \
+                "Model ${OLLAMA_MODEL} missing in models/ollama/ — it is pulled before start (internet needed).")"
+    fi
+    AI_LLM_MODEL="${OLLAMA_MODEL}"
+    AI_LLM_BASE_URL="http://llm:11434/v1"
+  fi
+  ask AI_MAX_CONTEXT "$(t "Maks. kontekst u tokenima" "Max context tokens")" "$(env_get AI_MAX_CONTEXT 131072)" '^[0-9]+$'
+
+  # ---------------------------------------------------------------- ClickHouse
+  section "$(t "Arhiva (ClickHouse)" "Archive (ClickHouse)")"
+  local ch_default="external"
+  [[ "$(env_get CLICKHOUSE_MODE external)" == "local" ]] && ch_default="local"
+  choose CLICKHOUSE_MODE "$(t "Gde radi ClickHouse?" "Where does ClickHouse run?")" "${ch_default}" \
+    "$(t "Zaseban Storage server (preporučeno za produkciju)" "Separate Storage server (recommended for production)")|external" \
+    "$(t "Kontejner na Hydra serveru" "Container on the Hydra server")|local"
+  if [[ "${CLICKHOUSE_MODE}" == "external" ]]; then
+    local ch_host_default
+    ch_host_default="$(env_get CLICKHOUSE_HOST "")"
+    [[ "${ch_host_default}" == "clickhouse" ]] && ch_host_default=""
+    ask CLICKHOUSE_HOST "$(t "IP adresa Storage servera" "Storage server IP address")" "${ch_host_default}" "${re_ip}"
+    ask CLICKHOUSE_HTTP_PORT "$(t "ClickHouse HTTP port" "ClickHouse HTTP port")" "$(env_get CLICKHOUSE_HTTP_PORT 8123)" "${re_port}"
+    CLICKHOUSE_DATA_DIR=""
+  else
+    CLICKHOUSE_HOST="clickhouse"; CLICKHOUSE_HTTP_PORT="8123"
+    ask CLICKHOUSE_DATA_DIR "$(t "Folder za podatke (prazno = Docker volume; npr. /data/clickhouse na velikom disku)" \
+                                 "Data folder (empty = Docker volume; e.g. /data/clickhouse on a large disk)")" \
+      "$(env_get CLICKHOUSE_DATA_DIR "")" '^(|/[^[:space:]]*)$'
+  fi
 
   section "Zabbix 7.0"
   ask ZABBIX_WEB_URL "$(t "Web adresa Zabbix-a (npr. https://zabbix.firma.lan)" "Zabbix web URL (e.g. https://zabbix.firma.lan)")" "$(env_get ZABBIX_WEB_URL)" "${re_url}"
@@ -780,7 +1138,17 @@ collect_configuration() {
   [[ "${NETBOX_MODE}" == "local" ]] && profiles+=("localnetbox")
   [[ ",${HYDRA_MODULES}," == *",stackstorm,"* ]] && profiles+=("stackstorm")
   [[ ",${HYDRA_MODULES}," == *",rundeck,"* ]] && profiles+=("rundeck")
+  local locals=()
+  if [[ "${CLICKHOUSE_MODE}" == "local" ]]; then profiles+=("localch"); locals+=("clickhouse"); fi
+  if [[ "${AI_MODE}" == "local" ]]; then
+    locals+=("${AI_ENGINE}")
+    if [[ "${AI_ENGINE}" == "vllm" ]]; then profiles+=("localvllm")
+    elif [[ "${OLLAMA_GPU}" == "true" ]]; then profiles+=("localollama")
+    else profiles+=("localollamacpu"); fi
+  fi
   COMPOSE_PROFILES="$(IFS=,; printf '%s' "${profiles[*]}")"
+  HYDRA_LOCAL="$(IFS=,; printf '%s' "${locals[*]}")"
+  export HYDRA_LOCAL
 
   section "$(t "Kubernetes (opciono)" "Kubernetes (optional)")"
   K8S_ENABLED="$(env_get K8S_ENABLED false)"
@@ -818,9 +1186,9 @@ review_configuration() {
   local rows=(
     "$(t "Bazni domen" "Base domain")|${HYDRA_DOMAIN}"
     "$(t "IP Hydra servera" "Hydra server IP")|${HYDRA_SERVER_IP}"
-    "$(t "AI server" "AI server")|${AI_LLM_BASE_URL}"
+    "LLM|$([[ "${AI_MODE}" == "local" ]] && t "lokalno" "local" || t "AI server" "AI server"): ${AI_ENGINE}$([[ "${AI_MODE}" == "local" && "${AI_ENGINE}" == "ollama" && "${OLLAMA_GPU}" != "true" ]] && printf ' (CPU)')  ${AI_LLM_BASE_URL}"
     "$(t "Model" "Model")|${AI_LLM_MODEL} (ctx ${AI_MAX_CONTEXT})"
-    "$(t "Storage server" "Storage server")|${CLICKHOUSE_HOST}:${CLICKHOUSE_HTTP_PORT}"
+    "ClickHouse|$([[ "${CLICKHOUSE_MODE}" == "local" ]] && printf '%s%s' "$(t "kontejner" "container")" "${CLICKHOUSE_DATA_DIR:+ (${CLICKHOUSE_DATA_DIR})}" || printf '%s:%s' "${CLICKHOUSE_HOST}" "${CLICKHOUSE_HTTP_PORT}")"
     "Zabbix API|${ZABBIX_API_URL}"
     "$(t "Zabbix webhook sa" "Zabbix webhook from")|${ZABBIX_SOURCE_CIDRS}"
     "SMTP|${SMTP_HOST}:${SMTP_PORT} (${SMTP_ENCRYPTION})"
@@ -868,15 +1236,31 @@ TZ=${TZ}
 HYDRA_DOMAIN=${HYDRA_DOMAIN}
 HYDRA_SERVER_IP=${HYDRA_SERVER_IP}
 
-# AI server
+# LLM: AI_MODE = external (AI server) | local (kontejner); AI_ENGINE = vllm | ollama
+AI_MODE=${AI_MODE}
+AI_ENGINE=${AI_ENGINE}
 AI_LLM_BASE_URL=${AI_LLM_BASE_URL}
 AI_LLM_MODEL=${AI_LLM_MODEL}
 AI_MAX_CONTEXT=${AI_MAX_CONTEXT}
 AI_MAX_OUTPUT=16384
+# Lokalni vLLM: model u models/hf/\${VLLM_MODEL_DIR}/ (Hugging Face format)
+VLLM_HF_REPO=${VLLM_HF_REPO}
+VLLM_MODEL_DIR=${VLLM_MODEL_DIR}
+VLLM_TOOL_PARSER=${VLLM_TOOL_PARSER}
+VLLM_REASONING_PARSER=${VLLM_REASONING_PARSER}
+VLLM_EXTRA_ARGS=${VLLM_EXTRA_ARGS}
+# Lokalni Ollama: model u models/ollama/
+OLLAMA_MODEL=${OLLAMA_MODEL}
+OLLAMA_GPU=${OLLAMA_GPU}
 
-# Storage server
+# ClickHouse: CLICKHOUSE_MODE = external (Storage server) | local (kontejner)
+CLICKHOUSE_MODE=${CLICKHOUSE_MODE}
 CLICKHOUSE_HOST=${CLICKHOUSE_HOST}
 CLICKHOUSE_HTTP_PORT=${CLICKHOUSE_HTTP_PORT}
+CLICKHOUSE_DATA_DIR=${CLICKHOUSE_DATA_DIR}
+
+# Lokalne komponente umesto zasebnih servera: clickhouse, vllm, ollama
+HYDRA_LOCAL=${HYDRA_LOCAL}
 
 # Zabbix
 ZABBIX_WEB_URL=${ZABBIX_WEB_URL}
@@ -913,7 +1297,8 @@ NETBOX_VERIFY_SSL=${NETBOX_VERIFY_SSL}
 # Opcioni moduli automatizacije: stackstorm, rundeck (prazno = bez njih)
 HYDRA_MODULES=${HYDRA_MODULES}
 
-# Profili kontejnera: localdb, localnetbox, stackstorm, rundeck
+# Profili kontejnera: localdb, localnetbox, stackstorm, rundeck,
+#                    localch, localvllm, localollama, localollamacpu
 COMPOSE_PROFILES=${COMPOSE_PROFILES}
 
 # PostgreSQL
@@ -1010,15 +1395,21 @@ render_templates() {
     ok "runtime/keep/workflows/$(basename "${wf}")"
   done
 
-  # --- ClickHouse (za Storage server) ---
+  # --- ClickHouse (Storage server ili lokalni kontejner) ---
+  local ch_host_clause="HOST IP '${HYDRA_SERVER_IP}'"
+  [[ "${CLICKHOUSE_MODE:-external}" == "local" ]] && ch_host_clause="HOST ANY"
   (
     umask 077
-    sed -e "s|__HYDRA_SERVER_IP__|$(sed_escape "${HYDRA_SERVER_IP}")|g" \
+    sed -e "s|__CH_HOST_CLAUSE__|$(sed_escape "${ch_host_clause}")|g" \
         -e "s|__CH_WRITER_PASSWORD__|$(sed_escape "$(cat "${SECRETS_DIR}/ch_writer_password")")|g" \
         -e "s|__CH_RO_PASSWORD__|$(sed_escape "$(cat "${SECRETS_DIR}/ch_ro_password")")|g" \
         "${SCRIPT_DIR}/config/clickhouse/init_schema.sql" > "${OUT_DIR}/clickhouse_init.sql"
   )
-  ok "out/clickhouse_init.sql  ($(t "sadrži lozinke — chmod 600" "contains passwords — chmod 600"))"
+  if [[ "${CLICKHOUSE_MODE:-external}" == "local" ]]; then
+    ok "out/clickhouse_init.sql  ($(t "primenjuje se automatski na lokalni ClickHouse" "applied automatically to the local ClickHouse"))"
+  else
+    ok "out/clickhouse_init.sql  ($(t "sadrži lozinke — chmod 600" "contains passwords — chmod 600"))"
+  fi
 
   # --- PostgreSQL na spoljnom DB serveru ---
   if [[ "${PG_LOCAL}" != "true" ]]; then
@@ -1043,22 +1434,121 @@ render_templates() {
   fi
 }
 
-# Proverava da je ClickHouse pripremljen (nalozi postoje) pre pokretanja
+# ch_sql KORISNIK LOZINKA "SQL" — upit nad ClickHouse-om (lokalni kontejner ili Storage server)
+ch_sql() {
+  if [[ "${CLICKHOUSE_MODE:-external}" == "local" ]]; then
+    docker compose --env-file "${ENV_FILE}" exec -T clickhouse \
+      clickhouse-client --user "$1" --password "$2" --query "$3" 2>/dev/null
+  else
+    curl -fsS --max-time 15 -u "$1:$2" --data-binary "$3" \
+      "http://${CLICKHOUSE_HOST}:${CLICKHOUSE_HTTP_PORT}/" 2>/dev/null
+  fi
+}
+
+ch_ping() {
+  if [[ "${CLICKHOUSE_MODE:-external}" == "local" ]]; then
+    docker compose --env-file "${ENV_FILE}" exec -T clickhouse \
+      bash -c 'exec 3<>/dev/tcp/127.0.0.1/8123' >/dev/null 2>&1
+  else
+    curl -fsS --max-time 5 "http://${CLICKHOUSE_HOST}:${CLICKHOUSE_HTTP_PORT}/ping" >/dev/null 2>&1
+  fi
+}
+
+ch_where() {
+  if [[ "${CLICKHOUSE_MODE:-external}" == "local" ]]; then t "lokalni kontejner" "local container"
+  else printf 'http://%s:%s' "${CLICKHOUSE_HOST}" "${CLICKHOUSE_HTTP_PORT}"; fi
+}
+
+# llm_request PUTANJA [JSON_TELO] [TIMEOUT] — poziv LLM API-ja; ispisuje odgovor.
+# Lokalni LLM je samo na izolovanoj mreži, pa se poziva iz HolmesGPT kontejnera.
+llm_request() {
+  local path="$1" body="${2:-}" tmo="${3:-10}"
+  if [[ "${AI_MODE:-external}" == "local" ]]; then
+    printf '%s' "${body}" | docker compose --env-file "${ENV_FILE}" exec -T holmes python3 -c '
+import sys, urllib.request
+url, tmo = sys.argv[1], float(sys.argv[2])
+data = sys.stdin.buffer.read() or None
+req = urllib.request.Request(url, data=data)
+try:
+    key = open("/run/secrets/llm_api_key").read().strip()
+except OSError:
+    key = ""
+if key:
+    req.add_header("Authorization", "Bearer " + key)
+if data:
+    req.add_header("Content-Type", "application/json")
+sys.stdout.write(urllib.request.urlopen(req, timeout=tmo).read().decode())
+' "${AI_LLM_BASE_URL}${path}" "${tmo}" 2>/dev/null
+  else
+    local key auth_hdr=() data_arg=()
+    key="$(cat "${SECRETS_DIR}/llm_api_key" 2>/dev/null || true)"
+    [[ -n "${key}" ]] && auth_hdr=(-H "Authorization: Bearer ${key}")
+    [[ -n "${body}" ]] && data_arg=(-H 'Content-Type: application/json' -d "${body}")
+    curl -fsS --max-time "${tmo}" "${auth_hdr[@]}" "${data_arg[@]}" "${AI_LLM_BASE_URL}${path}" 2>/dev/null
+  fi
+}
+
+# Proverava da je ClickHouse na Storage serveru pripremljen (nalozi postoje)
 check_clickhouse_ready() {
-  local url="http://${CLICKHOUSE_HOST}:${CLICKHOUSE_HTTP_PORT}"
-  if ! curl -fsS --max-time 5 "${url}/ping" >/dev/null 2>&1; then
-    warn "$(t "Storage server (ClickHouse) nije dostupan na" "Storage server (ClickHouse) not reachable at") ${url}"
+  if ! ch_ping; then
+    warn "$(t "Storage server (ClickHouse) nije dostupan na" "Storage server (ClickHouse) not reachable at") $(ch_where)"
     return 1
   fi
-  local pw
-  pw="$(cat "${SECRETS_DIR}/ch_writer_password")"
-  if curl -fsS --max-time 5 -u "hydra_writer:${pw}" "${url}/?query=SELECT%201" >/dev/null 2>&1; then
+  if ch_sql hydra_writer "$(cat "${SECRETS_DIR}/ch_writer_password")" "SELECT 1" >/dev/null; then
     ok "$(t "ClickHouse nalog hydra_writer radi." "ClickHouse account hydra_writer works.")"
     return 0
   fi
   warn "$(t "ClickHouse radi, ali nalog hydra_writer još ne postoji ili lozinka nije ista." \
             "ClickHouse is up, but account hydra_writer does not exist yet or the password differs.")"
   return 1
+}
+
+# Primena out/clickhouse_init.sql kao administrator lokalnog ClickHouse-a (lozinka se čita u kontejneru)
+_ch_apply_schema() {
+  # shellcheck disable=SC2016  # $(cat ...) se namerno izvršava u kontejneru
+  docker compose --env-file "$1" exec -T clickhouse \
+    sh -c 'clickhouse-client --password "$(cat /run/secrets/ch_admin_password)" --multiquery' < "$2"
+}
+
+# Lokalni ClickHouse: pokreni kontejner, sačekaj ga i primeni šemu + naloge
+setup_local_clickhouse() {
+  run_step "$(t "Pokrećem lokalni ClickHouse" "Starting the local ClickHouse")" \
+    docker compose --env-file "${ENV_FILE}" up -d --pull never --no-build clickhouse \
+    || die "$(t "ClickHouse kontejner nije pokrenut — docker compose logs clickhouse" "ClickHouse container did not start — docker compose logs clickhouse")"
+  local _try ready=0
+  for _try in $(seq 1 60); do
+    if ch_ping; then ready=1; break; fi
+    sleep 2
+  done
+  [[ "${ready}" -eq 1 ]] || die "$(t "ClickHouse ne odgovara posle 2 minuta — docker compose logs clickhouse" "ClickHouse not responding after 2 minutes — docker compose logs clickhouse")"
+  run_step "$(t "Primenjujem šemu i naloge (hydra_ro, hydra_writer)" "Applying schema and accounts (hydra_ro, hydra_writer)")" \
+    _ch_apply_schema "${ENV_FILE}" "${OUT_DIR}/clickhouse_init.sql" \
+    || die "$(t "Šema nije primenjena — docker compose logs clickhouse" "Schema not applied — docker compose logs clickhouse")"
+  check_clickhouse_ready || die "$(t "Nalog hydra_writer ne radi posle primene šeme." "Account hydra_writer does not work after applying the schema.")"
+}
+
+# Lokalni LLM: model mora postojati u models/ pre pokretanja (preuzima se ako ima interneta)
+ensure_local_model() {
+  [[ "${AI_MODE:-external}" == "local" ]] || return 0
+  if [[ "${AI_ENGINE}" == "vllm" ]]; then
+    vllm_model_present "${VLLM_HF_REPO}" && return 0
+    warn "$(t "Model za vLLM ne postoji:" "vLLM model missing:") models/hf/${VLLM_MODEL_DIR}/"
+    if confirm "$(t "Preuzeti ga sada sa Hugging Face-a (potreban internet)?" "Download it now from Hugging Face (internet needed)?")" yes; then
+      download_vllm_model "${VLLM_HF_REPO}" || die "$(t "Preuzimanje modela nije uspelo." "Model download failed.")"
+    else
+      die "$(t "Bez modela lokalni vLLM ne može da radi. Kopirajte models/hf/ sa mašine na kojoj je napravljen offline paket." \
+                "The local vLLM cannot run without the model. Copy models/hf/ from the machine where the offline bundle was built.")"
+    fi
+  else
+    ollama_model_present "${OLLAMA_MODEL}" && return 0
+    warn "$(t "Ollama model ne postoji:" "Ollama model missing:") ${OLLAMA_MODEL}"
+    if confirm "$(t "Preuzeti ga sada (potreban internet)?" "Pull it now (internet needed)?")" yes; then
+      download_ollama_model "${OLLAMA_MODEL}" || die "$(t "Preuzimanje modela nije uspelo." "Model download failed.")"
+    else
+      die "$(t "Bez modela lokalni Ollama ne može da radi. Kopirajte models/ollama/ sa mašine na kojoj je napravljen offline paket." \
+                "The local Ollama cannot run without the model. Copy models/ollama/ from the machine where the offline bundle was built.")"
+    fi
+  fi
 }
 
 # Baza za Rundeck se pravi automatski samo pri PRVOM pokretanju PostgreSQL-a.
@@ -1094,7 +1584,7 @@ EOSQL
 }
 
 option_install() {
-  title "$(t "Opcija 2: Instalacija i pokretanje" "Option 2: Install and start")"
+  title "$(t "Opcija 1: Instalacija i pokretanje" "Option 1: Install and start")"
   check_prerequisites
   generate_secrets
   HYDRA_EDIT_PASS=0
@@ -1111,8 +1601,15 @@ option_install() {
   title "$(t "Docker slike" "Docker images")"
   load_offline_bundle_if_needed
 
-  title "$(t "Storage server (ClickHouse)" "Storage server (ClickHouse)")"
-  if ! check_clickhouse_ready; then
+  if [[ "${AI_MODE}" == "local" ]]; then
+    title "$(t "Lokalni LLM" "Local LLM")"
+    ensure_local_model
+  fi
+
+  title "ClickHouse"
+  if [[ "${CLICKHOUSE_MODE}" == "local" ]]; then
+    setup_local_clickhouse
+  elif ! check_clickhouse_ready; then
     printf '\n'
     info "$(t "Na Storage serveru pokrenite (kao ClickHouse administrator):" "On the Storage server run (as ClickHouse admin):")"
     printf '    scp %s <storage-server>:/tmp/\n' "${OUT_DIR}/clickhouse_init.sql"
@@ -1120,7 +1617,7 @@ option_install() {
     printf '    shred -u /tmp/clickhouse_init.sql\n\n'
     confirm "$(t "Nastaviti sa pokretanjem (Vector će čuvati logove u baferu dok ClickHouse ne bude spreman)?" \
                  "Continue starting (Vector buffers logs until ClickHouse is ready)?")" || {
-      info "$(t "Pokrenite Opciju 2 ponovo kada pripremite ClickHouse." "Rerun Option 2 when ClickHouse is ready.")"
+      info "$(t "Pokrenite Opciju 1 ponovo kada pripremite ClickHouse." "Rerun Option 1 when ClickHouse is ready.")"
       return 0
     }
   fi
@@ -1144,10 +1641,12 @@ option_install() {
     "$(t "Hydra AIOps je pokrenut 🎉" "Hydra AIOps is running 🎉")" \
     "" \
     "1. $(t "Sačekajte ~3 minuta (prve migracije baza), pa Opcija 3." "Wait ~3 minutes (first DB migrations), then Option 3.")" \
+    "$([[ "${AI_MODE}" == "local" ]] && t "   Lokalni LLM učitava model u memoriju još nekoliko minuta." "   The local LLM keeps loading the model for a few more minutes.")" \
     "2. DNS: portal, auth, keep, keep-api, superset$([[ "${NETBOX_MODE}" == "local" ]] && printf ', netbox')$([[ ",${HYDRA_MODULES}," == *",stackstorm,"* ]] && printf ', st2')$([[ ",${HYDRA_MODULES}," == *",rundeck,"* ]] && printf ', rundeck')" \
     "   .${HYDRA_DOMAIN} → ${HYDRA_SERVER_IP}" \
     "3. $(t "Otvorite" "Open") https://portal.${HYDRA_DOMAIN}" \
-    "4. $(t "Opcija 4: NetBox token + Zabbix webhook." "Option 4: NetBox token + Zabbix webhook.")"
+    "4. $(t "Opcija 4: NetBox token + Zabbix webhook." "Option 4: NetBox token + Zabbix webhook.")" \
+    "5. $(t "Pre izolacije servera: Opcija 2 (offline paket za ponovnu instalaciju)." "Before isolating the server: Option 2 (offline bundle for reinstall).")"
 }
 
 # =============================================================================
@@ -1182,60 +1681,68 @@ option_healthcheck() {
     fi
   done < <(docker compose --env-file "${ENV_FILE}" ps -a --format '{{.Name}}\t{{.State}}\t{{.Health}}' 2>/dev/null)
 
-  section "$(t "AI server (vLLM)" "AI server (vLLM)")"
-  local key auth_hdr=()
-  key="$(cat "${SECRETS_DIR}/llm_api_key" 2>/dev/null || true)"
-  [[ -n "${key}" ]] && auth_hdr=(-H "Authorization: Bearer ${key}")
+  if [[ "${AI_MODE:-external}" == "local" ]]; then
+    section "$(t "Lokalni LLM" "Local LLM") (${AI_ENGINE:-vllm})"
+  else
+    section "$(t "AI server" "AI server") (${AI_ENGINE:-vllm})"
+  fi
   local models
-  if models="$(curl -fsS --max-time 10 "${auth_hdr[@]}" "${AI_LLM_BASE_URL}/models" 2>/dev/null)"; then
+  if models="$(llm_request /models "" 10)" && [[ -n "${models}" ]]; then
     hc_ok "${AI_LLM_BASE_URL}/models"
     if grep -qF "\"${AI_LLM_MODEL}\"" <<< "${models}"; then
       hc_ok "$(t "Model postoji:" "Model available:") ${AI_LLM_MODEL}"
     else
       hc_fail "$(t "Model NIJE pronađen:" "Model NOT found:") ${AI_LLM_MODEL}"
     fi
-    # Test poziva alata — HolmesGPT ne radi bez --enable-auto-tool-choice i --tool-call-parser
+    # Test poziva alata — HolmesGPT ne radi bez pozivanja alata
     local tool_test
-    [[ -n "${GUM}" ]] && hint "$(t "Testiram pozivanje alata na modelu (do 2 min)…" "Testing tool calling on the model (up to 2 min)…")"
-    tool_test="$(curl -fsS --max-time 120 "${auth_hdr[@]}" -H 'Content-Type: application/json' \
-      "${AI_LLM_BASE_URL}/chat/completions" -d "{
+    [[ -n "${GUM}" ]] && hint "$(t "Testiram pozivanje alata na modelu (do 3 min)…" "Testing tool calling on the model (up to 3 min)…")"
+    tool_test="$(llm_request /chat/completions "{
         \"model\": \"${AI_LLM_MODEL}\",
         \"messages\": [{\"role\": \"user\", \"content\": \"Koliko je sati u Beogradu? Pozovi alat.\"}],
         \"tools\": [{\"type\": \"function\", \"function\": {\"name\": \"get_time\", \"description\": \"Vraća trenutno vreme za grad\",
           \"parameters\": {\"type\": \"object\", \"properties\": {\"city\": {\"type\": \"string\"}}, \"required\": [\"city\"]}}}],
         \"tool_choice\": \"auto\", \"max_tokens\": 1024
-      }" 2>/dev/null || true)"
+      }" 180 || true)"
     if grep -q '"tool_calls"' <<< "${tool_test}" && grep -q 'get_time' <<< "${tool_test}"; then
       hc_ok "$(t "Pozivanje alata (tool calling) radi" "Tool calling works")"
+    elif [[ "${AI_ENGINE:-vllm}" == "ollama" ]]; then
+      hc_fail "$(t "Pozivanje alata NE radi — izaberite model sa oznakom \"tools\" (npr. qwen3.6:35b-a3b) i noviju verziju Ollama-e" \
+                    "Tool calling does NOT work — choose a model tagged \"tools\" (e.g. qwen3.6:35b-a3b) and a newer Ollama")"
     else
-      hc_fail "$(t "Pozivanje alata NE radi — na AI serveru pokrenite vLLM sa: --enable-auto-tool-choice --tool-call-parser qwen3_coder --reasoning-parser qwen3" \
-                    "Tool calling does NOT work — start vLLM with: --enable-auto-tool-choice --tool-call-parser qwen3_coder --reasoning-parser qwen3")"
+      hc_fail "$(t "Pozivanje alata NE radi — vLLM mora da radi sa: --enable-auto-tool-choice --tool-call-parser qwen3_coder --reasoning-parser qwen3" \
+                    "Tool calling does NOT work — vLLM must run with: --enable-auto-tool-choice --tool-call-parser qwen3_coder --reasoning-parser qwen3")"
     fi
+  elif [[ "${AI_MODE:-external}" == "local" ]]; then
+    hc_fail "$(t "Lokalni LLM ne odgovara (učitavanje modela traje do 15 min; docker compose logs" "Local LLM not responding (model load takes up to 15 min; docker compose logs") $([[ "${AI_ENGINE}" == vllm ]] && echo vllm || echo ollama))"
   else
     hc_fail "$(t "AI server nedostupan:" "AI server unreachable:") ${AI_LLM_BASE_URL}"
   fi
 
-  section "$(t "Storage server (ClickHouse)" "Storage server (ClickHouse)")"
-  local ch="http://${CLICKHOUSE_HOST}:${CLICKHOUSE_HTTP_PORT}"
-  if curl -fsS --max-time 5 "${ch}/ping" >/dev/null 2>&1; then
-    hc_ok "${ch}/ping"
-    local ro_pw w_pw
+  if [[ "${CLICKHOUSE_MODE:-external}" == "local" ]]; then
+    section "$(t "ClickHouse (lokalni kontejner)" "ClickHouse (local container)")"
+  else
+    section "$(t "Storage server (ClickHouse)" "Storage server (ClickHouse)")"
+  fi
+  if ch_ping; then
+    hc_ok "ClickHouse: $(ch_where)"
+    local ro_pw w_pw cnt
     ro_pw="$(cat "${SECRETS_DIR}/ch_ro_password")"
     w_pw="$(cat "${SECRETS_DIR}/ch_writer_password")"
-    if curl -fsS --max-time 10 -u "hydra_ro:${ro_pw}" "${ch}/?query=SELECT%20count()%20FROM%20hydra.logs" >/dev/null 2>&1; then
-      local cnt
-      cnt="$(curl -fsS --max-time 10 -u "hydra_ro:${ro_pw}" "${ch}/?query=SELECT%20count()%20FROM%20hydra.logs%20WHERE%20timestamp%20%3E%20now()%20-%20INTERVAL%201%20HOUR")"
-      hc_ok "hydra_ro: $(t "čitanje radi; logova u poslednjih sat vremena:" "read works; logs in the last hour:") ${cnt}"
+    if cnt="$(ch_sql hydra_ro "${ro_pw}" "SELECT count() FROM hydra.logs WHERE timestamp > now() - INTERVAL 1 HOUR")"; then
+      hc_ok "hydra_ro: $(t "čitanje radi; logova u poslednjih sat vremena:" "read works; logs in the last hour:") ${cnt//[[:space:]]/}"
+    elif [[ "${CLICKHOUSE_MODE:-external}" == "local" ]]; then
+      hc_fail "hydra_ro: $(t "prijava/čitanje ne radi (pokrenite Opciju 1 ponovo — primenjuje šemu)" "login/read failed (rerun Option 1 — it applies the schema)")"
     else
       hc_fail "hydra_ro: $(t "prijava/čitanje ne radi (pokrenite out/clickhouse_init.sql na Storage serveru)" "login/read failed (run out/clickhouse_init.sql on the Storage server)")"
     fi
-    if curl -fsS --max-time 10 -u "hydra_writer:${w_pw}" "${ch}/?query=SELECT%201" >/dev/null 2>&1; then
+    if ch_sql hydra_writer "${w_pw}" "SELECT 1" >/dev/null; then
       hc_ok "hydra_writer: $(t "prijava radi" "login works")"
     else
       hc_fail "hydra_writer: $(t "prijava ne radi" "login failed")"
     fi
   else
-    hc_fail "$(t "ClickHouse nedostupan:" "ClickHouse unreachable:") ${ch}"
+    hc_fail "$(t "ClickHouse nedostupan:" "ClickHouse unreachable:") $(ch_where)"
   fi
 
   section "Zabbix"
@@ -1431,7 +1938,7 @@ menu_status() {
   [[ -f "${ENV_FILE}" ]] && s_env="✔" || s_env="·"
   if [[ -f "${ENV_FILE}" ]] && docker compose --env-file "${ENV_FILE}" ps -q 2>/dev/null | grep -q .; then
     s_run="✔"; else s_run="·"; fi
-  hint "${s_bundle} $(t "offline paket" "offline bundle")   ${s_env} .env   ${s_run} $(t "kontejneri rade" "containers running")"
+  hint "${s_env} $(t "podešeno (.env)" "configured (.env)")   ${s_run} $(t "kontejneri rade" "containers running")   ${s_bundle} $(t "offline paket" "offline bundle")"
 }
 
 show_menu() {
@@ -1439,8 +1946,8 @@ show_menu() {
   printf '\n'
   menu_status
   choose "${__choice_var}" "$(t "Izaberite korak" "Choose a step")" "${MENU_DEFAULT:-1}" \
-    "1  $(t "Online priprema — preuzmi slike i napravi offline paket" "Online staging — pull images and build the offline bundle")|1" \
-    "2  $(t "Instalacija — podešavanja, tajne, sertifikati, pokretanje" "Install — settings, secrets, certificates, start")|2" \
+    "1  $(t "Instalacija — vođena podešavanja, slike, pokretanje" "Install — guided settings, images, start")|1" \
+    "2  $(t "Offline paket — slike i modeli za rad bez interneta / drugu mašinu" "Offline bundle — images and models for offline use / another machine")|2" \
     "3  $(t "Provera zdravlja — kontejneri, AI, Storage, Zabbix, AD, NetBox" "Health check — containers, AI, Storage, Zabbix, AD, NetBox")|3" \
     "4  $(t "Posle instalacije — NetBox token i Zabbix webhook" "Post-install — NetBox token and Zabbix webhook")|4" \
     "0  $(t "Izlaz" "Exit")|0"
@@ -1448,8 +1955,8 @@ show_menu() {
 
 run_option() {
   case "$1" in
-    1) option_online_staging ;;
-    2) option_install ;;
+    1) option_install ;;
+    2) option_online_staging ;;
     3) option_healthcheck ;;
     4) option_post_install ;;
     0) exit 0 ;;
@@ -1469,8 +1976,7 @@ main() {
   local choice
   while true; do
     # Predlog sledećeg koraka u meniju
-    if [[ ! -f "${BUNDLE_FILE}" ]]; then MENU_DEFAULT=1
-    elif [[ ! -f "${ENV_FILE}" ]]; then MENU_DEFAULT=2
+    if [[ ! -f "${ENV_FILE}" ]]; then MENU_DEFAULT=1
     else MENU_DEFAULT=3; fi
     show_menu choice
     [[ "${choice}" == "0" ]] && exit 0

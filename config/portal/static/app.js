@@ -35,8 +35,8 @@
       role: "AI detektiv. Za svaki ozbiljan alarm samo ČITA Zabbix, NetBox, ClickHouse i Kubernetes i traži najverovatniji uzrok. Nikada ništa ne menja.",
       where: "Hydra server (kontejner, bez rute spolja)", ports: "5050 (samo interno)" },
     { id: "vllm", code: "H/04", name: "vLLM", group: "ai", x: 900, y: 110,
-      role: "Lokalni jezički model na AI serveru. HolmesGPT ga pita šta da proveri i kako da protumači podatke.",
-      where: "AI server (NVIDIA H200)", ports: "8000 (/v1)" },
+      role: "Lokalni jezički model (vLLM ili Ollama). HolmesGPT ga pita šta da proveri i kako da protumači podatke.",
+      where: "AI server", ports: "8000 (/v1)" },
     { id: "email", code: "H/05", name: "Email L2/L3", group: "alert", x: 210, y: 290,
       role: "Keep šalje alarm i gotovu AI analizu dežurnim inženjerima preko internog SMTP servera.",
       where: "Interni SMTP (postoji)", ports: "587 / 25" },
@@ -225,7 +225,7 @@
       el("rect", { class: "box-glow", width: W, height: H, rx: 11 }, g);
       el("rect", { class: "box", width: W, height: H, rx: 11 }, g);
       el("text", { class: "code", x: 14, y: 17 }, g).textContent = n.code;
-      el("text", { class: "name", x: 14, y: 38 }, g).textContent = n.name;
+      el("text", { class: "name", x: 14, y: 38, "data-name": "1" }, g).textContent = n.name;
       el("text", { class: "sub", x: 14, y: 55, "data-sub": "1" }, g).textContent = "…";
       el("circle", { class: "status unknown", cx: W - 14, cy: 14, r: 5 }, g);
       const ext = el("text", { class: "ext", x: W - 26, y: 18, "text-anchor": "end" }, g);
@@ -378,8 +378,16 @@
     }
   }
 
+  // Naziv kocke koji zavisi od podešavanja (vLLM ili Ollama)
+  function nodeName(n) {
+    if (n.id === "vllm") return status?.ai_engine === "ollama" ? "Ollama" : "vLLM";
+    return n.name;
+  }
+
   function applyStatus(s) {
     const m = s.metrics || {};
+    const llmName = s.ai_engine === "ollama" ? "Ollama" : "vLLM";
+    if (nodeEls.vllm) nodeEls.vllm.querySelector("[data-name]").textContent = llmName;
     for (const n of NODES) {
       const g = nodeEls[n.id];
       if (!g) continue;
@@ -389,7 +397,7 @@
       dot.setAttribute("class", `status ${svc.state}`);
       const url = s.urls?.[n.id];
       g.querySelector(".ext").textContent = url ? "↗" : "ⓘ";
-      g.setAttribute("aria-label", `${n.name}: ${STATE_TEXT[svc.state] || svc.state}. ${url ? "Otvara alat u novom tabu." : "Prikazuje detalje."}`);
+      g.setAttribute("aria-label", `${nodeName(n)}: ${STATE_TEXT[svc.state] || svc.state}. ${url ? "Otvara alat u novom tabu." : "Prikazuje detalje."}`);
       const sub = nodeSubtitle(n.id, svc, m) || "";
       g.querySelector("[data-sub]").textContent = sub.length > 25 ? `${sub.slice(0, 24)}…` : sub;
     }
@@ -466,7 +474,7 @@
     const n = NODE[id];
     const svc = status?.services?.[id] || { state: "unknown", detail: "nema podataka" };
     document.getElementById("drawer-code").textContent = `${n.code.replace("/", " / ")} · ${groupName(n.group)}`;
-    document.getElementById("drawer-title").textContent = n.name;
+    document.getElementById("drawer-title").textContent = nodeName(n);
     document.getElementById("drawer-role").textContent = n.role;
     document.getElementById("drawer-dot").className = `dot ${["ok", "warn", "down"].includes(svc.state) ? svc.state : ""}`;
     document.getElementById("drawer-state").textContent = STATE_TEXT[svc.state] || svc.state;
@@ -477,6 +485,19 @@
       const ext = status?.netbox_mode === "external";
       where = ext ? "Postojeći NetBox (van Docker-a)" : "Hydra server (kontejner)";
       ports = ext ? "443 (API)" : "8080 (preko Traefik-a)";
+    }
+    if (id === "vllm") {
+      const ollama = status?.ai_engine === "ollama";
+      const local = status?.ai_mode === "local";
+      where = local
+        ? `Hydra server (kontejner${ollama && status?.ai_gpu === false ? ", samo CPU" : ", GPU"}, bez izlaza na mrežu)`
+        : "AI server (zaseban)";
+      ports = ollama ? "11434 (/v1)" : "8000 (/v1)";
+      if (local) ports += " · samo interno";
+    }
+    if (id === "clickhouse" && status?.clickhouse_mode === "local") {
+      where = "Hydra server (kontejner, izolovana mreža)";
+      ports = "8123 HTTP (samo interno)";
     }
     document.getElementById("drawer-where").textContent = where || "—";
     document.getElementById("drawer-ports").textContent = ports || "—";

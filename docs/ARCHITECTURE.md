@@ -15,6 +15,7 @@
 | 🗄️ **Baza** | Servis koji čuva podatke (PostgreSQL, Redis, ClickHouse) |
 | 🌐 **Spoljni servis** | Već postoji u vašoj mreži, Hydra ga samo koristi (Zabbix, AD, SMTP, K8s) |
 | 🔒 `hydra_internal` | Docker mreža **bez izlaza** van hosta (`internal: true`) — samo baze i aplikacije koje ih koriste |
+| 🔒 `hydra_data` | Docker mreža **bez izlaza** — opcioni lokalni ClickHouse i lokalni LLM |
 | 🔓 `hydra_edge` | Docker mreža za Traefik i odlazni saobraćaj ka AI serveru, Storage serveru, Zabbix-u, AD-u, K8s-u |
 | ➡️ **R/O** | Samo čitanje (read-only) — nijedna AI komponenta ne menja infrastrukturu |
 
@@ -229,7 +230,35 @@ flowchart LR
 | **Preporuka** | Za start i manji tim | Kad sistem postane kritičan |
 
 Redis uvek ostaje lokalno na Hydra serveru: drži samo keš, red čekanja i sesije,
-pa nema potrebe da ide preko mreže. `install.sh` će pitati: *„PostgreSQL lokalno ili spoljni? [L/s]“*.
+pa nema potrebe da ide preko mreže. `install.sh` će pitati: *„Gde radi PostgreSQL?“*.
+
+### 5A. Opcija: ClickHouse i LLM na Hydra serveru
+
+Predviđeno je da ClickHouse (Storage server) i LLM (AI server) rade na zasebnim
+serverima. Za test, manju lokaciju ili server sa GPU karticom, Opcija 1 nudi da se
+podignu kao kontejneri na Hydra serveru:
+
+```mermaid
+flowchart LR
+    subgraph S2["🖥️ HYDRA SERVER"]
+        APPS["🐳 HolmesGPT · Vector · Superset · portal"]
+        subgraph DATA["🔒 mreža hydra_data (bez izlaza, bez objavljenih portova)"]
+            CH[("🗄️ ClickHouse :8123<br/>profil localch")]
+            LLM["🐳 llm<br/>vLLM :8000 (GPU) ili<br/>Ollama :11434 (GPU/CPU)"]
+        end
+    end
+    APPS -- "SQL (hydra_ro / hydra_writer)" --> CH
+    APPS -- "OpenAI API /v1" --> LLM
+    classDef db fill:#fff6e5,stroke:#d08a00,stroke-width:2px
+    class CH db
+```
+
+| | Zaseban server | Kontejner na Hydra serveru |
+|---|---|---|
+| Bezbednost | ✅ odvojeni podaci i GPU; pad jednog ne ruši drugi | ➖ sve na jednom hostu (ali mreža `hydra_data` je izolovana) |
+| Resursi | ✅ ClickHouse i LLM ne otimaju CPU/RAM Hydri | ➖ Hydra server mora imati GPU (vLLM) i veliki disk (ClickHouse) |
+| Jednostavnost | ➖ zasebna instalacija | ✅ sve priprema `install.sh` (šema, nalozi, model) |
+| **Preporuka** | Produkcija | Test, manja lokacija, server sa GPU-om |
 
 ---
 
@@ -237,7 +266,7 @@ pa nema potrebe da ide preko mreže. `install.sh` će pitati: *„PostgreSQL lok
 
 | Komponenta | Tip | Gde radi | Port (interno) | Izložen spolja? | Čuva podatke? |
 |---|---|---|---|---|---|
-| vLLM + Qwen3.6-35B-A3B | 🐳 servis (postoji) | AI server | 8000 (`/v1`) | samo ka Hydra serveru | ne |
+| vLLM ili Ollama + Qwen3.6-35B-A3B | 🐳 servis (postoji) **ili kontejner `llm`** | AI server, ili Hydra server (profil `localvllm` / `localollama` / `localollamacpu`) | 8000 / 11434 (`/v1`) | AI server: samo ka Hydra serveru; lokalno: ❌ nikad | model (`models/` kod lokalnog) |
 | Traefik | 🐳 kontejner | Hydra server | 80, 443 | ✅ **jedini web ulaz** | sertifikati (volume) |
 | Authelia | 🐳 kontejner | Hydra server | 9091 | preko Traefika (`auth.`) | u PostgreSQL |
 | Hydra portal | 🐳 kontejner | Hydra server | 8080 | preko Traefika (`portal.`) | ne (samo čita: provere + ClickHouse `hydra_ro`) |
@@ -251,7 +280,7 @@ pa nema potrebe da ide preko mreže. `install.sh` će pitati: *„PostgreSQL lok
 | Vector | 🐳 kontejner | Hydra server | 514, 8687, 8686 (API) | ✅ 514 i 8687 na hostu (za logove) | disk buffer (volume) |
 | PostgreSQL 16 | 🗄️ baza | Hydra server **ili** DB server | 5432 | ❌ (ili samo ka Hydra serveru) | ✅ |
 | Redis 7 | 🗄️ baza (keš) | Hydra server | 6379 | ❌ | privremeno |
-| ClickHouse | 🗄️ baza | Storage server | 8123, 9000 | samo ka Hydra serveru (+ admin) | ✅ logovi + AI izveštaji |
+| ClickHouse | 🗄️ baza | Storage server, ili Hydra server (profil `localch`) | 8123, 9000 | Storage: samo ka Hydra serveru (+ admin); lokalno: ❌ nikad | ✅ logovi + AI izveštaji |
 | Zabbix 7.0.2 | 🌐 postojeći | zaseban server | 443 (web/API) | — | — |
 | Active Directory | 🌐 postojeći | DC | 636 (LDAPS) | — | — |
 | SMTP | 🌐 postojeći | mail server | 25 / 587 | — | — |
@@ -308,7 +337,7 @@ pa nema potrebe da ide preko mreže. `install.sh` će pitati: *„PostgreSQL lok
 | HolmesGPT | Kubernetes | ServiceAccount `hydra-holmes` | ClusterRole `view` (ne vidi ni Secrets) |
 | HolmesGPT | bash / internet | — | alati `bash` i `internet` **isključeni** |
 | Superset | ClickHouse | korisnik `hydra_ro` | isti read-only profil |
-| Vector | ClickHouse | korisnik `hydra_writer` | samo `INSERT` u `hydra.logs`, `hydra.ai_reports`, `hydra.alert_events`; samo sa IP-a Hydra servera |
+| Vector | ClickHouse | korisnik `hydra_writer` | samo `INSERT` u `hydra.logs`, `hydra.ai_reports`, `hydra.alert_events`; samo sa IP-a Hydra servera (lokalno: samo sa izolovane mreže `hydra_data`) |
 | Keep | ClickHouse | — | Keep **nema** ClickHouse nalog: izveštaje šalje Vector-u (interni port 8688/8689) |
 | Keep | Zabbix | — | Keep samo **prima** webhook; Zabbix provider koji bi menjao Zabbix se ne koristi |
 

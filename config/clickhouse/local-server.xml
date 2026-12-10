@@ -1,0 +1,21 @@
+<!--
+  Hydra AIOps — lokalni ClickHouse (profil "localch")
+  Kontejner je samo na izolovanoj mreži hydra_data; port se NE objavljuje na hostu.
+-->
+<clickhouse>
+    <listen_host>0.0.0.0</listen_host>
+    <!-- Bez slanja grešaka i telemetrije van servera (air-gapped) -->
+    <send_crash_reports>
+        <enabled>false</enabled>
+    </send_crash_reports>
+    <!-- Manje logova servera -->
+    <logger>
+        <level>warning</level>
+        <size>100M</size>
+        <count>5</count>
+    </logger>
+    <!-- Sistemske tabele sa logovima upita: čuvaj samo 7 dana -->
+    <query_log>
+        <ttl>event_date + INTERVAL 7 DAY DELETE</ttl>
+    </query_log>
+</clickhouse>
