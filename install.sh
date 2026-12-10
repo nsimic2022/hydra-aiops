@@ -1871,11 +1871,19 @@ option_healthcheck() {
   HC_FAIL=0
 
   section "$(t "Kontejneri na Hydra serveru" "Containers on the Hydra server")"
-  local line name state health
-  while IFS=$'\t' read -r name state health; do
+  local name state health code
+  # "|" a ne TAB: prazno polje (bez healthcheck-a) bi se inače spojilo sa sledećim
+  while IFS='|' read -r name state health code; do
     [[ -z "${name}" ]] && continue
-    if [[ "${name}" == *superset-init* ]]; then
-      [[ "${state}" == "exited" ]] && hc_ok "${name}: $(t "završen" "completed")" || hc_warn "${name}: ${state}"
+    # Jednokratni init kontejneri: urade posao i namerno se ugase (exit 0)
+    if [[ "${name}" == *superset-init* || "${name}" == *st2makesecrets* ]]; then
+      if [[ "${state}" == "exited" && "${code}" == "0" ]]; then
+        hc_ok "${name}: $(t "završen" "completed")"
+      elif [[ "${state}" == "exited" ]]; then
+        hc_fail "${name}: $(t "završen sa greškom" "finished with error") (exit ${code})"
+      else
+        hc_warn "${name}: ${state}"
+      fi
       continue
     fi
     if [[ "${state}" == "running" && ( -z "${health}" || "${health}" == "healthy" ) ]]; then
@@ -1885,7 +1893,7 @@ option_healthcheck() {
     else
       hc_fail "${name}: ${state}${health:+ (${health})}"
     fi
-  done < <(docker compose --env-file "${ENV_FILE}" ps -a --format '{{.Name}}\t{{.State}}\t{{.Health}}' 2>/dev/null)
+  done < <(docker compose --env-file "${ENV_FILE}" ps -a --format '{{.Name}}|{{.State}}|{{.Health}}|{{.ExitCode}}' 2>/dev/null)
 
   if [[ "${AI_MODE:-external}" == "local" ]]; then
     section "$(t "Lokalni LLM" "Local LLM") (${AI_ENGINE:-vllm})"
