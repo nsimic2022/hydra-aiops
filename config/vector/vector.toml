@@ -198,9 +198,16 @@ source = '''
     "host":              to_string(.host) ?? "",
     "host_ip":           to_string(.host_ip) ?? "",
     "severity":          to_string(.severity) ?? "",
+    "zabbix_severity":   downcase(to_string(.zabbix_severity) ?? ""),
     "status":            to_string(.status) ?? "",
     "environment":       to_string(.environment) ?? "",
     "event_time":        to_string(.event_time) ?? ""
+  }
+  # Samo Zabbix nazivi nivoa; ostalo (prazno, "None", neobrađen šablon) → izvedi iz Keep nivoa
+  zs = string!(.zabbix_severity)
+  if !includes(["not classified", "information", "warning", "average", "high", "disaster"], zs) {
+    sev = downcase(string!(.severity))
+    .zabbix_severity = if sev == "critical" { "disaster" } else if sev == "high" { "high" } else if sev == "warning" { "warning" } else if sev == "info" { "information" } else { "not classified" }
   }
   if .event_time == "" {
     .event_time = format_timestamp!(now(), format: "%Y-%m-%d %H:%M:%S%.3f", timezone: "UTC")

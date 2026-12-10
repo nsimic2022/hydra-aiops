@@ -410,6 +410,8 @@ git pull
 | Superset (`config/superset/`) | `sudo docker compose restart superset` |
 | `docker-compose.yml` | `sudo docker compose up -d` |
 | `install.sh` ili šabloni (Keep workflow, Rundeck ACL…) | `sudo ./install.sh 1` (Enter do kraja) |
+| `config/clickhouse/init_schema.sql` | lokalni ClickHouse: `sudo ./install.sh 1`; Storage server: ponovo pokrenuti `out/clickhouse_init.sql` |
+| `config/zabbix/keep-webhook-mediatype.js` | u Zabbix-u ponovo nalepiti skript u media type „Hydra Keep“ |
 | nisam siguran | `sudo ./install.sh 1`, pa `sudo ./install.sh 3` |
 
 Ako `git pull` javi da su lokalni fajlovi menjani:

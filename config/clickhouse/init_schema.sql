@@ -109,6 +109,7 @@ CREATE TABLE IF NOT EXISTS hydra.alert_events
     `host`               LowCardinality(String),
     `host_ip`            String,
     `severity`           LowCardinality(String),
+    `zabbix_severity`    LowCardinality(String)  DEFAULT '',
     `status`             LowCardinality(String),
     `environment`        LowCardinality(String)
 )
@@ -118,6 +119,10 @@ ORDER BY (zabbix_event_id, event_time)
 TTL toDateTime(event_time) + INTERVAL 730 DAY DELETE
 SETTINGS index_granularity = 8192, ttl_only_drop_parts = 1
 COMMENT 'Promene stanja Zabbix alarma (firing/acknowledged/resolved) iz Keep-a.';
+
+-- Nadogradnja postojeće instalacije: originalni Zabbix nivo (Average ≠ Warning)
+ALTER TABLE hydra.alert_events ADD COLUMN IF NOT EXISTS
+    `zabbix_severity` LowCardinality(String) DEFAULT '' AFTER `severity`;
 
 -- -----------------------------------------------------------------------------
 -- 4) POGLEDI ZA SUPERSET

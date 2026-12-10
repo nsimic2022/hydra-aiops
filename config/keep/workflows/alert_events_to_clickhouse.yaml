@@ -39,6 +39,8 @@ workflow:
             host: "{{ alert.hostname }}"
             host_ip: "{{ alert.ip_address }}"
             severity: "{{ alert.severity }}"
+            # Originalni Zabbix nivo (Not classified … Disaster) — šalje ga Hydra webhook
+            zabbix_severity: "{{ alert.zabbixSeverity }}"
             status: "{{ alert.status }}"
             environment: "{{ alert.environment }}"
             event_time: "{{ alert.lastReceived }}"

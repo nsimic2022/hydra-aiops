@@ -35,27 +35,18 @@
         <h1 id="hero-title" class="hero-title" data-text="HYDRA">HYDRA</h1>
         <div class="divider mono" aria-hidden="true">
           <span class="line"></span><span class="chev">›</span>
-          <span class="code">CONTROL PLANE</span>
+          <span class="code">CONTROL PANEL</span>
           <span class="chev">‹</span><span class="line"></span>
         </div>
       </section>
 
-      <section class="stats-wrap" aria-label="Brojke uživo">
-        <div class="stats" role="list">
-          <div class="stat" role="listitem"><span class="stat-k mono">ALARMI · 15 MIN</span><span class="stat-v" id="m-alerts15">—</span></div>
-          <div class="stat" role="listitem"><span class="stat-k mono">AKTIVNI ALARMI</span><span class="stat-v" id="m-active">—</span></div>
-          <div class="stat" role="listitem"><span class="stat-k mono">AI IZVEŠTAJI DANAS</span><span class="stat-v" id="m-ai">—</span></div>
-          <div class="stat" role="listitem"><span class="stat-k mono">LOGOVI / MIN</span><span class="stat-v" id="m-logs">—</span></div>
-          <div class="stat" role="listitem"><span class="stat-k mono">POSLEDNJA AI ANALIZA</span><span class="stat-v" id="m-lastai">—</span></div>
-          <div class="stat live" role="listitem">
-            <span class="stat-k mono">LIVE</span>
-            <span class="stat-v mono"><span class="dot" id="live-dot"></span><span id="live-text">—</span></span>
-          </div>
-        </div>
+      <!-- Aktivni problemi po Zabbix nivoima (klik = filter liste Incidents) -->
+      <section class="sev-wrap" aria-label="Aktivni problemi po nivou ozbiljnosti">
+        <div class="sevbar" id="sevbar" role="list"></div>
       </section>
 
       <section class="quick" aria-labelledby="quick-title">
-        <h2 class="block-title" id="quick-title">Web interface</h2>
+        <h2 class="block-title" id="quick-title">WEB</h2>
         <div class="cards" id="cards"></div>
       </section>
 
@@ -64,7 +55,7 @@
         <span class="corner bl" aria-hidden="true"></span><span class="corner br" aria-hidden="true"></span>
 
         <div class="panel-head">
-          <h2 id="map-title" class="panel-title">AIOps pipeline</h2>
+          <h2 id="map-title" class="panel-title">PIPELINE</h2>
         </div>
 
         <div class="map-wrap">
@@ -88,7 +79,6 @@
       <section id="side-incidents" aria-labelledby="inc-title">
         <div class="side-head">
           <h3 id="inc-title" class="side-title">Incidents <span class="inc-count mono" id="inc-count">0</span></h3>
-          <div class="sev-legend mono" id="sev-legend" aria-label="Nivoi ozbiljnosti"></div>
         </div>
         <div class="inc-list" id="inc-list" aria-live="polite"></div>
       </section>

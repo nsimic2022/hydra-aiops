@@ -51,6 +51,12 @@ try {
     throw 'parametar "keepApiKey" je prazan (sadržaj secrets/keep_zabbix_api_key)';
   }
 
+  // Keep spaja Zabbix nivoe Warning i Average u jedan (WARNING) i ne čuva original.
+  // Zato originalni naziv nivoa šaljemo i kao posebno polje (Hydra ga arhivira).
+  if (typeof params.severity === "string") {
+    params.zabbixSeverity = params.severity;
+  }
+
   // Ne šaljemo tehničke parametre u Keep
   delete params.keepApiUrl;
   delete params.keepApiKey;

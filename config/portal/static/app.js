@@ -413,11 +413,7 @@
     else { dot.className = "dot"; text.textContent = "NEPOZNATO"; }
 
     // Statusna traka
-    document.getElementById("m-alerts15").textContent = fmt(m.alerts_15m);
-    document.getElementById("m-active").textContent = fmt(m.alerts_active);
-    document.getElementById("m-ai").textContent = fmt(m.ai_reports_today);
-    document.getElementById("m-logs").textContent = fmt(m.logs_per_min);
-    document.getElementById("m-lastai").textContent = ago(m.last_ai_report_ts);
+    renderSevBar(s);
 
     // Kartice
     for (const c of CARDS) {
@@ -527,29 +523,58 @@
   // ---------------------------------------------------------------------------
   // Aktuelni incidenti (desni panel) — Zabbix nivoi i boje + HolmesGPT analiza
   // ---------------------------------------------------------------------------
+  // Zabbix 7 nivoi i boje (Problems by severity)
+  const SEV_ORDER = ["disaster", "high", "average", "warning", "information", "not classified"];
   const SEV = {
-    critical: { label: "DISASTER", cls: "sev-disaster", rank: 0 },
-    high:     { label: "HIGH", cls: "sev-high", rank: 1 },
-    warning:  { label: "WARNING", cls: "sev-warning", rank: 2 },
-    info:     { label: "INFORMATION", cls: "sev-info", rank: 3 },
-    low:      { label: "NOT CLASSIFIED", cls: "sev-low", rank: 4 },
+    "disaster":       { label: "DISASTER", cls: "sev-disaster" },
+    "high":           { label: "HIGH", cls: "sev-high" },
+    "average":        { label: "AVERAGE", cls: "sev-average" },
+    "warning":        { label: "WARNING", cls: "sev-warning" },
+    "information":    { label: "INFORMATION", cls: "sev-info" },
+    "not classified": { label: "NOT CLASSIFIED", cls: "sev-low" },
   };
-  const sevOf = (s) => SEV[s] || SEV.low;
+  const sevOf = (s) => SEV[s] || SEV["not classified"];
   const expanded = new Set();     // incidenti kojima je otvorena cela AI analiza
   let lastIncKey = "";
+  let sevFilter = null;           // klik na nivo u gornjem redu filtrira listu Incidents
 
-  (function renderSevLegend() {
-    const box = document.getElementById("sev-legend");
-    for (const k of ["critical", "high", "warning", "info", "low"]) {
-      const sp = document.createElement("span");
-      sp.className = SEV[k].cls;
-      const i = document.createElement("i");
-      sp.append(i, document.createTextNode(SEV[k].label));
-      box.appendChild(sp);
+  // Gornji red: broj aktivnih problema po Zabbix nivou (klik = filter, ponovni klik = svi)
+  const sevTiles = {};
+  (function buildSevBar() {
+    const bar = document.getElementById("sevbar");
+    for (const k of SEV_ORDER) {
+      const b = document.createElement("button");
+      b.type = "button";
+      b.className = `sev-tile ${SEV[k].cls}`;
+      b.setAttribute("role", "listitem");
+      const lab = Object.assign(document.createElement("span"), { className: "sev-tile-k mono", textContent: SEV[k].label });
+      const val = Object.assign(document.createElement("span"), { className: "sev-tile-v", textContent: "—" });
+      b.append(lab, val);
+      b.addEventListener("click", () => {
+        sevFilter = sevFilter === k ? null : k;
+        lastIncKey = "";
+        if (status) { renderSevBar(status); renderIncidents(status); }
+      });
+      bar.appendChild(b);
+      sevTiles[k] = { el: b, val };
     }
   })();
 
-  function ago(ts) {
+  function renderSevBar(s) {
+    const c = s.severity_counts || {};
+    const have = Object.keys(c).length > 0;
+    for (const k of SEV_ORDER) {
+      const n = have ? (c[k] || 0) : null;
+      sevTiles[k].val.textContent = n === null ? "—" : String(n);
+      sevTiles[k].el.classList.toggle("zero", n === 0);
+      sevTiles[k].el.classList.toggle("active", sevFilter === k);
+      sevTiles[k].el.setAttribute("aria-pressed", sevFilter === k ? "true" : "false");
+      sevTiles[k].el.title = sevFilter === k ? "Prikaži sve incidente" : `Prikaži samo ${SEV[k].label}`;
+    }
+  }
+
+
+  function agoLong(ts) {
     if (!ts) return "";
     const d = Math.max(0, Math.round(Date.now() / 1000 - ts));
     if (d < 60) return `pre ${d} s`;
@@ -560,13 +585,14 @@
 
   function renderIncidents(s) {
     const list = document.getElementById("inc-list");
-    const inc = Array.isArray(s.incidents) ? s.incidents : [];
+    const all = Array.isArray(s.incidents) ? s.incidents : [];
+    const inc = sevFilter ? all.filter((x) => x.severity === sevFilter) : all;
     const count = document.getElementById("inc-count");
     count.textContent = String(inc.length);
-    count.classList.toggle("hot", inc.some((x) => x.severity === "critical" || x.severity === "high"));
+    count.classList.toggle("hot", inc.some((x) => x.severity === "disaster" || x.severity === "high"));
 
     // Ponovo crtamo samo kada se nešto promeni (i na 30 s zbog "pre X min")
-    const key = JSON.stringify([inc.map((x) => [x.id, x.severity, x.ai_ts]), [...expanded],
+    const key = JSON.stringify([sevFilter, inc.map((x) => [x.id, x.severity, x.ai_ts]), [...expanded],
       Math.floor(Date.now() / 30000), s.services?.clickhouse?.state, s.zabbix_configured]);
     if (key === lastIncKey) return;
     lastIncKey = key;
@@ -576,7 +602,7 @@
       const empty = document.createElement("div");
       empty.className = "inc-empty";
       const big = Object.assign(document.createElement("span"), { className: "big", textContent: "✓" });
-      let msg = "Nema aktivnih incidenata.";
+      let msg = sevFilter ? `Nema aktivnih incidenata nivoa ${SEV[sevFilter].label}.` : "Nema aktivnih incidenata.";
       if (s.services?.clickhouse?.state !== "ok" && !DEMO) {
         big.textContent = "…"; big.style.color = "var(--dim)";
         msg = "Incidenti se čitaju iz ClickHouse-a, koji trenutno nije dostupan ili nije podešen.";
@@ -598,7 +624,7 @@
       top.className = "inc-top";
       top.append(
         Object.assign(document.createElement("span"), { className: "sev-badge", textContent: sev.label }),
-        Object.assign(document.createElement("span"), { className: "inc-age", textContent: ago(x.started_ts) }),
+        Object.assign(document.createElement("span"), { className: "inc-age", textContent: agoLong(x.started_ts) }),
       );
       const name = Object.assign(document.createElement("div"), { className: "inc-name", textContent: x.name || "(bez naziva)" });
       const host = Object.assign(document.createElement("div"), { className: "inc-host", textContent: x.host || "—" });
@@ -613,7 +639,7 @@
 
       if (x.ai_analysis) {
         tdot.className = "dot ok";
-        tag.appendChild(Object.assign(document.createElement("span"), { className: "inc-age", textContent: `· ${ago(x.ai_ts)}` }));
+        tag.appendChild(Object.assign(document.createElement("span"), { className: "inc-age", textContent: `· ${agoLong(x.ai_ts)}` }));
         const open = expanded.has(x.id);
         const p = Object.assign(document.createElement("p"), { className: `ai-text${open ? "" : " clamp"}`, textContent: x.ai_analysis });
         ai.appendChild(p);
@@ -628,7 +654,7 @@
           });
           ai.appendChild(more);
         }
-      } else if (x.severity === "critical" || x.severity === "high") {
+      } else if (x.severity === "disaster" || x.severity === "high") {
         tdot.className = "dot warn";
         ai.appendChild(Object.assign(document.createElement("p"), { className: "ai-wait",
           textContent: "Istraga u toku… (analiza obično stiže za 1–5 min)" }));
@@ -674,9 +700,13 @@
   }
 
   function setLive(ok, text) {
-    document.querySelector(".stat.live").classList.toggle("off", !ok);
-    document.getElementById("live-dot").className = `dot ${ok ? "ok" : "down"}`;
-    document.getElementById("live-text").textContent = text;
+    // LIVE stanje: napomena na indikatoru u gornjoj traci
+    const pill = document.getElementById("overall-pill");
+    if (pill) pill.title = text;
+    if (!ok) {
+      document.getElementById("overall-dot").className = "dot down";
+      document.getElementById("overall-text").textContent = text;
+    }
   }
 
   document.getElementById("logout-link").addEventListener("click", (ev) => {
@@ -709,6 +739,7 @@
       },
       zabbix_configured: true,
       incidents: demoIncidents(),
+      severity_counts: { "disaster": 1, "high": 1, "average": 1, "warning": 1, "information": 1, "not classified": 0 },
       metrics: {
         logs_per_min: 300 + Math.floor(Math.random() * 80), alerts_15m: 17, alerts_active: 6,
         alerts_firing_total: demo.firing, alerts_high_total: demo.high, ai_reports_today: demo.reports,
@@ -721,7 +752,7 @@
   function demoIncidents() {
     const now = Date.now() / 1000;
     return [
-      { id: "d1", severity: "critical", name: "Interface Gi1/0/24 down (uplink ka core-sw-02)", host: "access-sw-17",
+      { id: "d1", severity: "disaster", name: "Interface Gi1/0/24 down (uplink ka core-sw-02)", host: "access-sw-17",
         started_ts: now - 420, ai_ts: now - 180,
         ai_analysis: "Najverovatniji uzrok: fizički prekid na uplink portu Gi1/0/24.\n\n" +
           "Dokazi:\n• Syslog 07:41:12 — LINK-3-UPDOWN Gi1/0/24 down, bez prethodnih CRC grešaka.\n" +
@@ -730,9 +761,11 @@
           "Predlog za L2: proveriti SFP i kabl #A-1182 u reku R14; redundantni uplink Gi1/0/23 radi, saobraćaj nije prekinut." },
       { id: "d2", severity: "high", name: "Visoko opterećenje CPU (>90 % 10 min)", host: "fw-edge-01",
         started_ts: now - 95, ai_ts: 0, ai_analysis: "" },
-      { id: "d3", severity: "warning", name: "Disk /var popunjen 85 %", host: "app-srv-04",
+      { id: "d3", severity: "average", name: "Disk /var popunjen 85 %", host: "app-srv-04",
         started_ts: now - 3600 * 3, ai_ts: 0, ai_analysis: "" },
-      { id: "d4", severity: "info", name: "Konfiguracija promenjena (SNMP trap)", host: "dist-sw-03",
+      { id: "d5", severity: "warning", name: "Temperatura u reku R14 povišena (32 °C)", host: "pdu-r14",
+        started_ts: now - 3600 * 5, ai_ts: 0, ai_analysis: "" },
+      { id: "d4", severity: "information", name: "Konfiguracija promenjena (SNMP trap)", host: "dist-sw-03",
         started_ts: now - 3600 * 7, ai_ts: 0, ai_analysis: "" },
     ];
   }

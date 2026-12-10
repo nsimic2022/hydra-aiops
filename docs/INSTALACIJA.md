@@ -683,6 +683,8 @@ Opcija 4 traži token, čuva ga i restartuje HolmesGPT.
 2. **Alerts → Media types → Create media type**
    - Name: `Hydra Keep`, Type: **Webhook**
    - Script: ceo sadržaj fajla `config/zabbix/keep-webhook-mediatype.js`
+     (posle ažuriranja Hydre ponovo nalepite skript ako se fajl promenio — npr. verzija
+     koja šalje i originalni Zabbix nivo, da Average i Warning budu odvojeni)
    - Parameters:
 
      | Name | Value |
@@ -737,7 +739,7 @@ u sistemskom skladištu sertifikata na Zabbix serveru (`update-ca-certificates` 
 | Mapa | svaka kocka je komponenta: šifra (H/01…), lampica stanja, živa brojka |
 | Tačke na vezama | **samo stvarni događaji**: novi Zabbix alarm (Zabbix → Keep), ozbiljan alarm (→ HolmesGPT), istraga u toku (HolmesGPT ⇄ vLLM + read-only čitanja), gotova analiza (→ email i arhiva), logovi (oprema → Vector → ClickHouse, brzinom koja odgovara broju logova u minutu) |
 | Klik na kocku | otvara alat u novom tabu; kocke bez web interfejsa (HolmesGPT, LLM, Vector, ClickHouse, Email, Syslog) prikazuju u desnom panelu stanje, odziv, lokaciju i portove |
-| Statusna traka | alarmi u 15 min, aktivni alarmi, AI izveštaji danas, logovi/min, poslednja AI analiza, LIVE |
+| Gornji red | broj aktivnih problema po Zabbix nivou (Disaster, High, Average, Warning, Information, Not classified); klik na nivo filtrira listu Incidents, ponovni klik vraća sve |
 | Desni panel | **aktuelni incidenti** sa Zabbix nivoima i bojama, a ispod svakog HolmesGPT analiza; posle klika na kocku bez web interfejsa: detalji te komponente |
 | Brzi pristup | kartice za Keep, NetBox, Superset, Zabbix i (ako su uključeni) Rundeck i StackStorm |
 
