@@ -80,6 +80,24 @@ class RemoteUserMiddleware:
 
 ADDITIONAL_MIDDLEWARE = [RemoteUserMiddleware]
 
+# Superset 6 ima sopstvenu (React) stranu za prijavu na /login koja NE čita
+# REMOTE_USER — korisnik iz Authelia-e bi uvek završio na formi za lozinku.
+# Isključujemo je, pa /login obrađuje Flask-AppBuilder AuthRemoteUserView:
+# pročita REMOTE_USER, prijavi (ili napravi) korisnika i vrati ga na stranu.
+from superset.security import SupersetSecurityManager  # noqa: E402
+
+
+class HydraSecurityManager(SupersetSecurityManager):
+    register_superset_auth_view = False
+
+
+CUSTOM_SECURITY_MANAGER = HydraSecurityManager
+
+# Superset 6 očekuje ove ključeve u konfiguraciji (inače KeyError → HTTP 500).
+# reCAPTCHA se ne koristi (air-gapped, prijava preko Authelia-e).
+RECAPTCHA_PUBLIC_KEY = ""
+RECAPTCHA_PRIVATE_KEY = ""
+
 # -----------------------------------------------------------------------------
 # Keš (Redis)
 # -----------------------------------------------------------------------------
