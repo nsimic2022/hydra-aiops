@@ -323,8 +323,17 @@ if [[ "$MODE" != "logs" ]]; then
   step "13. Greške u logovima kontejnera (poslednjih 15 min)"
   any=0
   for svc in $(dc ps --services 2>/dev/null); do
-    n="$(dc logs "$svc" --since 15m 2>&1 | grep -E 'ERROR|Traceback|level=error|level=fatal|FATAL' | grep -cv E620)"
-    if [[ "${n:-0}" -gt 0 ]]; then warn "$svc: $n redova sa greškom → sudo docker compose logs $svc --since 15m"; any=1; fi
+    lines="$(dc logs --no-log-prefix "$svc" --since 15m 2>&1 \
+             | grep -E 'ERROR|Traceback|level=error|level=fatal|FATAL|"levelname": "(ERROR|CRITICAL)"' | grep -v E620)"
+    n="$(grep -c . <<< "$lines")"
+    if [[ -n "$lines" && "${n:-0}" -gt 0 ]]; then
+      warn "$svc: $n redova sa greškom → sudo docker compose logs $svc --since 15m"
+      # Najčešće različite poruke (bez vremena i ID-jeva), najviše 2
+      sed -E 's/"asctime": "[^"]*"//; s/time="[^"]*"//; s/[0-9]{4}-[0-9]{2}-[0-9]{2}[T ][0-9:.,]+Z?//g; s/[0-9a-f]{8,}/…/g' <<< "$lines" \
+        | grep -oE '("message": "[^"]{0,160}|msg="[^"]{0,160}|[A-Za-z]*(Error|Exception): .{0,140}|ERROR[^"}]{10,150})' \
+        | sort | uniq -c | sort -rn | head -n 2 | sed -E 's/^ *([0-9]+) /    ×\1  /'
+      any=1
+    fi
   done
   if [[ "$any" -eq 0 ]]; then ok "nema grešaka"; fi
 fi
