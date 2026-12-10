@@ -111,9 +111,11 @@ if [[ "$MODE" == "proba" ]]; then
   dc exec -T holmes python3 - "$CODE" <<'PY' 2>&1
 import json, sys, urllib.request
 code = sys.argv[1]
-q = ("U ClickHouse tabeli hydra.logs pronađi log čija poruka sadrži tekst '%s' "
-     "(poslat u poslednjih 10 minuta). Odgovori kratko na srpskom: tačno vreme, "
-     "host, app i ceo tekst poruke. Ako ga ne nađeš, napiši da ga nema." % code)
+q = ("Pronađi u ClickHouse tabeli hydra.logs log čija poruka sadrži šifru %s. "
+     "Pokreni upit: SELECT timestamp, host, app, message FROM hydra.logs "
+     "WHERE message LIKE '%%%s%%' AND received_at > now() - INTERVAL 1 HOUR LIMIT 5 . "
+     "Odgovori kratko na srpskom: vreme, host, app i ceo tekst poruke. "
+     "Ako upit ne vrati nijedan red, napiši da ga nema." % (code, code))
 req = urllib.request.Request("http://127.0.0.1:5050/api/chat",
                              data=json.dumps({"ask": q}).encode(),
                              headers={"Content-Type": "application/json"})
@@ -122,15 +124,31 @@ try:
 except Exception as e:
     print("  x HolmesGPT greška: %s" % e); sys.exit(0)
 calls = d.get("tool_calls") or []
+answer = (d.get("analysis") or "").strip()
 print("  alati koje je AI pozvao (%d):" % len(calls))
+db_has = False
 for c in calls:
-    print("    - %s: %s" % (c.get("tool_name"), (c.get("description") or "")[:150]))
+    res = c.get("result")
+    res = res if isinstance(res, str) else json.dumps(res, ensure_ascii=False)
+    # Traži se ceo početak poruke ("<šifra> Interface"), koji NE postoji u
+    # pitanju — samo u stvarnom redu iz baze (rezultat može ponoviti i upit).
+    hit = (code + " Interface") in (res or "")
+    db_has = db_has or hit
+    print("    - %s" % c.get("tool_name"))
+    print("      upit:   %s" % " ".join((c.get("description") or "").split())[:400])
+    print("      baza vratila šifru: %s" % ("DA" if hit else "NE"))
 print("  odgovor AI-ja:")
-for line in (d.get("analysis") or "(prazno)").strip().splitlines():
+for line in (answer or "(prazno)").splitlines():
     print("    " + line)
 print("")
-print("  + AI je pronašao šifru u bazi" if code in (d.get("analysis") or "")
-      else "  ! šifra se ne vidi u odgovoru AI-ja (mali model ponekad promaši — pokušajte ponovo)")
+if not calls:
+    print("  ! AI nije pozvao nijedan alat — nije ni pogledao bazu (pokušajte ponovo)")
+elif db_has and "nema" not in answer.lower():
+    print("  + AI je pročitao log iz baze (šifra je stigla iz upita, ne iz pitanja)")
+elif db_has:
+    print("  ! baza je AI-ju vratila log, ali ga je model pogrešno protumačio (mali model) — pokušajte ponovo")
+else:
+    print("  ! AI-jev upit nije vratio log (pogledajte 'upit' gore) — mali model ponekad napiše pogrešan SQL; pokušajte ponovo")
 PY
   printf '\n%sŠifra %s je napravljena tek sada — ako je vidite gore u bazi i u odgovoru AI-ja,%s\n' "$H" "$CODE" "$N"
   printf '%sto je pravi podatak koji je prošao ceo put, a ne prikaz za demonstraciju.%s\n' "$H" "$N"
