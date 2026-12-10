@@ -420,7 +420,12 @@ HYDRA_NO_GUM=1 sudo ./install.sh   # običan tekstualni režim
   sistem bude spreman, ponovo pokrenite **Opciju 1**: ponuđene su sve već unete
   vrednosti, pa popunjavate samo ono što nedostaje.
 - Boje: samo zelena na crnoj pozadini. Stanje se vidi po znaku: ✔ uspeh, ! upozorenje,
-  ✘ greška, » preskočeno.
+  ✘ greška, » preskočeno. Na Linux konzoli (TTY, `TERM=linux`), čiji font nema ove
+  znakove, koristi se ASCII: `+` uspeh, `!` upozorenje, `x` greška, `>` preskočeno,
+  `####....` progres. ASCII se može uključiti i ručno: `HYDRA_ASCII=1 sudo ./install.sh`.
+- **Komponenta izabrana posle pravljenja offline paketa** (npr. lokalni ClickHouse):
+  instalacija učita paket, a slike koje u njemu nema preuzme sa interneta. Bez
+  interneta napravite novi paket (Opcija 2) sa istim izborom.
 - Izbor strelicama **↑ ↓**, Da/Ne strelicama **← →** ili tasterima **d / n**.
 - **Esc** ili **Ctrl+C** prekida korak i vraća u meni. Već sačuvane tajne i `.env` ostaju.
 - TUI koristi [gum](https://github.com/charmbracelet/gum). Skripta ga sama preuzima

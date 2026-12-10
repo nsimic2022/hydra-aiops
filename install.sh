@@ -91,6 +91,15 @@ else
   C_RED=""; C_GRN=""; C_YLW=""; C_BLU=""; C_BLD=""; C_RST=""
 fi
 
+# Znakovi: Linux konzola (TTY, TERM=linux) nema ✔ ✘ ━ … u fontu → ASCII zamene
+if [[ "${TERM:-}" == "linux" || "${HYDRA_ASCII:-0}" == "1" ]]; then
+  S_OK="+"; S_ERR="x"; S_WARN="!"; S_INFO="*"; S_SKIP=">"; S_DL="v"; S_DOT="-"
+  S_BAR_ON="#"; S_BAR_OFF="."; S_TITLE=">"; S_SPIN="line"
+else
+  S_OK="✔"; S_ERR="✘"; S_WARN="!"; S_INFO="•"; S_SKIP="»"; S_DL="↓"; S_DOT="·"
+  S_BAR_ON="━"; S_BAR_OFF="─"; S_TITLE="▌"; S_SPIN="dot"
+fi
+
 LANG_UI="sr"
 
 # t "srpski tekst" "english text"  → ispisuje tekst na izabranom jeziku
@@ -205,17 +214,17 @@ _line() {  # _line BOJA_GUM BOJA_ANSI OZNAKA TEKST
     printf '%s%s%s %s\n' "$2" "$3" "${C_RST}" "$4"
   fi
 }
-info()  { _line "${GUM_ACCENT}" "${C_BLU}" "•" "$*"; }
-ok()    { _line "${GUM_OKC}"    "${C_GRN}" "✔" "$*"; }
+info()  { _line "${GUM_ACCENT}" "${C_BLU}" "${S_INFO}" "$*"; }
+ok()    { _line "${GUM_OKC}"    "${C_GRN}" "${S_OK}" "$*"; }
 warn()  { _line "${GUM_WARNC}"  "${C_YLW}" "!" "$*" >&2; }
-err()   { _line "${GUM_ERRC}"   "${C_RED}" "✘" "$*" >&2; }
+err()   { _line "${GUM_ERRC}"   "${C_RED}" "${S_ERR}" "$*" >&2; }
 die()   { err "$*"; exit 1; }
 
 # Preskočena podešavanja (prazan unos) — prikazuju se na kraju instalacije
 SKIPPED=()
 skipped() {
   SKIPPED+=("$1")
-  _line "${GUM_MUTED}" "${C_YLW}" "»" "$1: $(t "preskočeno — podesite kasnije (Opcija 1)" "skipped — set it later (Option 1)")"
+  _line "${GUM_MUTED}" "${C_YLW}" "${S_SKIP}" "$1: $(t "preskočeno — podesite kasnije (Opcija 1)" "skipped — set it later (Option 1)")"
 }
 
 # Naslov koraka (okvir)
@@ -233,7 +242,7 @@ title() {
 section() {
   if [[ -n "${GUM}" ]]; then
     printf '\n'
-    "${GUM}" style --foreground "${GUM_ACCENT}" --bold "▌ $*"
+    "${GUM}" style --foreground "${GUM_ACCENT}" --bold "${S_TITLE} $*"
   else
     printf '\n%s— %s —%s\n' "${C_BLD}" "$*" "${C_RST}"
   fi
@@ -258,7 +267,8 @@ box() {  # box BOJA red1 red2 ...
   fi
 }
 
-trap 'err "$(t "Neočekivana greška u liniji" "Unexpected error at line") ${LINENO}: ${BASH_COMMAND}"' ERR
+on_err() { err "$(t "Neočekivana greška u liniji" "Unexpected error at line") $1: $2"; }
+trap 'on_err "${LINENO}" "${BASH_COMMAND}"' ERR
 
 # -----------------------------------------------------------------------------
 # Unos
@@ -424,7 +434,7 @@ run_step() {
       export TOOLS_DIR GUM_VERSION
       cmd=(bash -c '"$@"' _ "$@")
     fi
-    if "${GUM}" spin --spinner dot --title " ${step_title}" --show-error -- "${cmd[@]}"; then
+    if "${GUM}" spin --spinner "${S_SPIN}" --title " ${step_title}" --show-error -- "${cmd[@]}"; then
       ok "${step_title}"
     else
       err "${step_title}"
@@ -500,12 +510,12 @@ draw_pull_line() {
   local label="$1" lw="$2" pct="$3" state="$4" width=30 bar="" i filled mark
   filled=$(( pct * width / 100 ))
   for (( i = 0; i < width; i++ )); do
-    if (( i < filled )); then bar+="━"; else bar+="─"; fi
+    if (( i < filled )); then bar+="${S_BAR_ON}"; else bar+="${S_BAR_OFF}"; fi
   done
   case "${state}" in
-    ok)   mark="${C_GRN}✔${C_RST}" ;;
-    fail) mark="${C_RED}✘${C_RST}" ;;
-    *)    mark="${C_BLU}↓${C_RST}" ;;
+    ok)   mark="${C_GRN}${S_OK}${C_RST}" ;;
+    fail) mark="${C_RED}${S_ERR}${C_RST}" ;;
+    *)    mark="${C_BLU}${S_DL}${C_RST}" ;;
   esac
   local color="${C_BLU}"
   [[ "${state}" == "ok" ]] && color="${C_GRN}"
@@ -873,64 +883,72 @@ option_online_staging() {
 load_offline_bundle_if_needed() {
   # shellcheck disable=SC1090
   source "${VERSIONS_FILE}"
-  local missing=0 img
-  while read -r img; do
-    [[ "${img}" == "${SUPERSET_BASE_IMAGE}" ]] && continue
-    docker image inspect "${img}" >/dev/null 2>&1 || { missing=1; break; }
-  done < <(list_images)
-
-  if [[ "${missing}" -eq 0 ]]; then
+  if [[ -z "$(missing_images)" ]]; then
     ok "$(t "Sve Docker slike su već učitane." "All Docker images are already loaded.")"
     return 0
   fi
 
+  # 1) Offline paket: učitaj ga ako sadrži bar jednu sliku koja nedostaje
   if [[ -f "${BUNDLE_FILE}" ]]; then
-    if [[ -f "${BUNDLE_DIR}/modules.txt" ]]; then
-      local m
-      for m in ${HYDRA_MODULES//,/ }; do
-        grep -qw "${m}" "${BUNDLE_DIR}/modules.txt" \
-          || warn "$(t "Modul" "Module") ${m} $(t "nije u offline paketu — ponovite Opciju 2 dok ste online." "is not in the offline bundle — rerun Option 2 while online.")"
-      done
+    local in_bundle=0 img
+    if [[ -f "${BUNDLE_DIR}/images.txt" ]]; then
+      while read -r img; do
+        grep -qxF "${img}" "${BUNDLE_DIR}/images.txt" && { in_bundle=1; break; }
+      done < <(missing_images)
+    else
+      in_bundle=1
     fi
-    if [[ -f "${BUNDLE_FILE}.sha256" ]]; then
-      run_step "$(t "Proveravam integritet paketa (sha256)" "Verifying bundle integrity (sha256)")" \
-        bash -c 'cd "$1" && sha256sum -c --status "$2.sha256"' _ "${BUNDLE_DIR}" "$(basename "${BUNDLE_FILE}")" \
-        || die "$(t "Paket je oštećen (sha256 se ne slaže)." "Bundle is corrupted (sha256 mismatch).")"
+    if [[ "${in_bundle}" -eq 1 ]]; then
+      if [[ -f "${BUNDLE_FILE}.sha256" ]]; then
+        run_step "$(t "Proveravam integritet paketa (sha256)" "Verifying bundle integrity (sha256)")" \
+          bash -c 'cd "$1" && sha256sum -c --status "$2.sha256"' _ "${BUNDLE_DIR}" "$(basename "${BUNDLE_FILE}")" \
+          || die "$(t "Paket je oštećen (sha256 se ne slaže)." "Bundle is corrupted (sha256 mismatch).")"
+      fi
+      run_step "$(t "Učitavam slike iz offline paketa (nekoliko minuta)" "Loading images from the offline bundle (a few minutes)")" \
+        bash -c 'gunzip -c "$1" | docker load' _ "${BUNDLE_FILE}" \
+        || die "$(t "Učitavanje slika nije uspelo." "Loading images failed.")"
     fi
-    run_step "$(t "Učitavam slike iz offline paketa (nekoliko minuta)" "Loading images from the offline bundle (a few minutes)")" \
-      bash -c 'gunzip -c "$1" | docker load' _ "${BUNDLE_FILE}" \
-      || die "$(t "Učitavanje slika nije uspelo." "Loading images failed.")"
-    # Provera da su posle učitavanja zaista sve potrebne slike tu
-    while read -r img; do
-      [[ "${img}" == "${SUPERSET_BASE_IMAGE}" ]] && continue
-      docker image inspect "${img}" >/dev/null 2>&1 \
-        || die "$(t "U paketu nedostaje slika:" "Image missing from the bundle:") ${img} — $(t "ponovite Opciju 2 (online)." "rerun Option 2 (online).")"
-    done < <(list_images)
+  fi
+
+  # 2) Ono što i dalje nedostaje (npr. komponenta izabrana posle pravljenja paketa) — sa interneta
+  local still=()
+  mapfile -t still < <(missing_images)
+  [[ "${#still[@]}" -eq 0 ]] && { ok "$(t "Sve Docker slike su spremne." "All Docker images are ready.")"; return 0; }
+
+  if [[ -f "${BUNDLE_FILE}" ]]; then
+    info "$(t "Nije u offline paketu (izabrano posle pravljenja paketa) — preuzimam sa interneta:" "Not in the offline bundle (chosen after it was built) — pulling from the internet:") ${#still[@]}"
   else
     info "$(t "Offline paket ne postoji — preuzimam slike koje nedostaju sa interneta." "No offline bundle — pulling the missing images from the internet.")"
-    local missing_list=() build_superset=0
-    while read -r img; do
-      [[ "${img}" == "${SUPERSET_BASE_IMAGE}" ]] && continue
-      docker image inspect "${img}" >/dev/null 2>&1 && continue
-      if [[ "${img}" == "${SUPERSET_IMAGE}" ]]; then build_superset=1; continue; fi
-      missing_list+=("${img}")
-    done < <(list_images)
-    if [[ "${build_superset}" -eq 1 ]] && ! docker image inspect "${SUPERSET_BASE_IMAGE}" >/dev/null 2>&1; then
-      missing_list+=("${SUPERSET_BASE_IMAGE}")
-    fi
-    if [[ "${#missing_list[@]}" -gt 0 ]]; then
-      pull_images "${missing_list[@]}" \
-        || die "$(t "Preuzimanje nije uspelo. Bez interneta: na mašini sa internetom napravite offline paket (Opcija 2) i kopirajte ceo folder." \
-                    "Pull failed. Without internet: build the offline bundle (Option 2) on a connected machine and copy the whole folder.")"
-    fi
-    if [[ "${build_superset}" -eq 1 ]]; then
-      run_step "$(t "Gradim Superset sliku sa ClickHouse drajverom" "Building Superset image with ClickHouse driver")" \
-        docker build --quiet --build-arg "SUPERSET_BASE_IMAGE=${SUPERSET_BASE_IMAGE}" \
-          -t "${SUPERSET_IMAGE}" "${SCRIPT_DIR}/config/superset" \
-        || die "$(t "Izgradnja Superset slike nije uspela." "Superset image build failed.")"
-    fi
-    hint "$(t "Savet: pre izolacije servera napravite offline paket (Opcija 2)." "Tip: build the offline bundle (Option 2) before isolating the server.")"
   fi
+  local pull_list=() build_superset=0
+  for img in "${still[@]}"; do
+    if [[ "${img}" == "${SUPERSET_IMAGE}" ]]; then build_superset=1; else pull_list+=("${img}"); fi
+  done
+  if [[ "${build_superset}" -eq 1 ]] && ! docker image inspect "${SUPERSET_BASE_IMAGE}" >/dev/null 2>&1; then
+    pull_list+=("${SUPERSET_BASE_IMAGE}")
+  fi
+  if [[ "${#pull_list[@]}" -gt 0 ]]; then
+    pull_images "${pull_list[@]}" \
+      || die "$(t "Preuzimanje nije uspelo (nema interneta?). Na mašini sa internetom napravite novi offline paket (Opcija 2) sa istim izborom komponenti i kopirajte ceo folder." \
+                  "Pull failed (no internet?). On a connected machine build a new offline bundle (Option 2) with the same components and copy the whole folder.")"
+  fi
+  if [[ "${build_superset}" -eq 1 ]]; then
+    run_step "$(t "Gradim Superset sliku sa ClickHouse drajverom" "Building Superset image with ClickHouse driver")" \
+      docker build --quiet --build-arg "SUPERSET_BASE_IMAGE=${SUPERSET_BASE_IMAGE}" \
+        -t "${SUPERSET_IMAGE}" "${SCRIPT_DIR}/config/superset" \
+      || die "$(t "Izgradnja Superset slike nije uspela." "Superset image build failed.")"
+  fi
+  hint "$(t "Savet: pre izolacije servera napravite novi offline paket (Opcija 2), da sadrži i ove slike." \
+            "Tip: before isolating the server build a new offline bundle (Option 2) so it includes these images.")"
+}
+
+# Slike koje su potrebne za trenutni izbor, a nisu u Docker-u (bez bazne Superset slike)
+missing_images() {
+  local img
+  while read -r img; do
+    [[ -z "${img}" || "${img}" == "${SUPERSET_BASE_IMAGE}" ]] && continue
+    docker image inspect "${img}" >/dev/null 2>&1 || printf '%s\n' "${img}"
+  done < <(list_images)
 }
 
 # =============================================================================
@@ -1800,7 +1818,7 @@ show_pending_summary() {
   local lines=() item
   if [[ "${#SKIPPED[@]}" -gt 0 ]]; then
     lines+=("$(t "Preskočeno — sistem radi, ali ovo treba uneti kasnije:" "Skipped — the system runs, but enter these later:")" "")
-    for item in "${SKIPPED[@]}"; do lines+=("  » ${item}"); done
+    for item in "${SKIPPED[@]}"; do lines+=("  ${S_SKIP} ${item}"); done
     lines+=("" "$(t "Kada budete spremni: sudo ./install.sh 1 (ponuđene su sve već unete vrednosti," "When ready: sudo ./install.sh 1 (all entered values are offered again,")")
     lines+=("$(t "dovoljno je popuniti samo ono što nedostaje)." "you only fill in what is missing).")")
   fi
@@ -1818,9 +1836,9 @@ show_pending_summary() {
 #  OPCIJA 3 — Provera zdravlja
 # =============================================================================
 HC_FAIL=0
-hc_ok()   { printf '  %s✔%s %s\n' "${C_GRN}" "${C_RST}" "$*"; }
-hc_fail() { printf '  %s✘%s %s\n' "${C_RED}" "${C_RST}" "$*"; HC_FAIL=$((HC_FAIL + 1)); }
-hc_warn() { printf '  %s!%s %s\n' "${C_YLW}" "${C_RST}" "$*"; }
+hc_ok()   { printf '  %s%s%s %s\n' "${C_GRN}" "${S_OK}" "${C_RST}" "$*"; }
+hc_fail() { printf '  %s%s%s %s\n' "${C_RED}" "${S_ERR}" "${C_RST}" "$*"; HC_FAIL=$((HC_FAIL + 1)); }
+hc_warn() { printf '  %s%s%s %s\n' "${C_YLW}" "${S_WARN}" "${C_RST}" "$*"; }
 
 tcp_check() { timeout 5 bash -c "exec 3<>/dev/tcp/$1/$2" >/dev/null 2>&1; }
 
@@ -1999,10 +2017,10 @@ option_healthcheck() {
   fi
 
   if [[ "${HC_FAIL}" -eq 0 ]]; then
-    box "${GUM_OKC}" "$(t "✔ Sve provere su prošle." "✔ All checks passed.")"
+    box "${GUM_OKC}" "${S_OK} $(t "Sve provere su prošle." "All checks passed.")"
   else
     box "${GUM_ERRC}" \
-      "$(t "✘ Neuspešnih provera:" "✘ Failed checks:") ${HC_FAIL}" \
+      "${S_ERR} $(t "Neuspešnih provera:" "Failed checks:") ${HC_FAIL}" \
       "" \
       "$(t "Logovi servisa:" "Service logs:") docker compose logs --tail 100 <$(t "servis" "service")>" \
       "$(t "Rešavanje problema: README.md, odeljak 10" "Troubleshooting: README.md, section 10")"
@@ -2124,10 +2142,10 @@ BANNER
 # Status u zaglavlju menija (šta je već urađeno)
 menu_status() {
   local s_bundle s_env s_run
-  [[ -f "${BUNDLE_FILE}" ]] && s_bundle="✔" || s_bundle="·"
-  [[ -f "${ENV_FILE}" ]] && s_env="✔" || s_env="·"
+  [[ -f "${BUNDLE_FILE}" ]] && s_bundle="${S_OK}" || s_bundle="${S_DOT}"
+  [[ -f "${ENV_FILE}" ]] && s_env="${S_OK}" || s_env="${S_DOT}"
   if [[ -f "${ENV_FILE}" ]] && docker compose --env-file "${ENV_FILE}" ps -q 2>/dev/null | grep -q .; then
-    s_run="✔"; else s_run="·"; fi
+    s_run="${S_OK}"; else s_run="${S_DOT}"; fi
   hint "${s_env} $(t "podešeno (.env)" "configured (.env)")   ${s_run} $(t "kontejneri rade" "containers running")   ${s_bundle} $(t "offline paket" "offline bundle")"
 }
 
@@ -2171,11 +2189,15 @@ main() {
     show_menu choice
     [[ "${choice}" == "0" ]] && exit 0
     # Korak se izvršava u podljusci: greška (die/Esc) vraća u meni umesto izlaza.
-    # set +e/-e oko podljuske je potreban da bi "set -e" UNUTAR koraka i dalje važio.
+    # set +e/-e oko podljuske je potreban da bi "set -e" UNUTAR koraka i dalje važio
+    # ("|| rc=$?" bi isključio set -e u koraku). ERR zamka važi samo unutar koraka,
+    # da prekid koraka (die) ne bi bio prijavljen kao "neočekivana greška".
     local rc
     set +e
-    ( set -e; run_option "${choice}" )
+    trap - ERR
+    ( trap 'on_err "${LINENO}" "${BASH_COMMAND}"' ERR; set -e; run_option "${choice}" )
     rc=$?
+    trap 'on_err "${LINENO}" "${BASH_COMMAND}"' ERR
     set -e
     if [[ "${rc}" -ne 0 ]]; then
       warn "$(t "Korak nije završen (vidi poruke iznad)." "Step did not finish (see messages above).")"
