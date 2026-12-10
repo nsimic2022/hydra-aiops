@@ -206,7 +206,8 @@ def probe_ldap() -> dict[str, Any]:
 # -----------------------------------------------------------------------------
 METRICS_SQL = """
 SELECT
-  (SELECT count() FROM hydra.logs WHERE timestamp > now() - INTERVAL 1 MINUTE)                 AS logs_per_min,
+  -- received_at (vreme prijema), ne timestamp uređaja: sat na opremi ume da kasni/žuri
+  (SELECT count() FROM hydra.logs WHERE received_at > now() - INTERVAL 1 MINUTE)               AS logs_per_min,
   (SELECT count() FROM hydra.logs)                                                            AS logs_total,
   (SELECT count() FROM hydra.alert_events WHERE status = 'firing'
           AND received_at > now() - INTERVAL 15 MINUTE)                                       AS alerts_15m,
