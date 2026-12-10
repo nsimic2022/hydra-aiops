@@ -11,7 +11,10 @@ Zabbix alarm ─► Keep (spaja duplikate, grupiše) ─► HolmesGPT (AI istrag
 **AI nikada ništa ne menja na infrastrukturi.** Svi nalozi koje koristi su
 read-only. Inženjer čita izveštaj i sam odlučuje šta dalje.
 
-> Detaljni dijagrami, tokovi i sve tabele portova su u **[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)**.
+> **Dokumentacija:**
+> - **[docs/INSTALACIJA.md](docs/INSTALACIJA.md)**: instalacija korak po korak (priprema servera, AD, Zabbix, vLLM, ClickHouse, sva pitanja TUI-ja, Zabbix webhook, test, izolacija, backup)
+> - **[docs/KONFIGURACIJA.md](docs/KONFIGURACIJA.md)**: referenca svih podešavanja (`.env`, tajne, profili, svaka komponenta, portal, Rundeck, StackStorm, šta zahteva restart)
+> - **[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)**: dijagrami, tokovi i sve tabele portova
 
 ![Hydra portal — interaktivna mapa sistema](docs/img/06-portal.png)
 
@@ -199,6 +202,10 @@ Napravite kubeconfig sa tim tokenom. `install.sh` ga kopira u `secrets/kubeconfi
 
 ## 6. Instalacija (online → offline)
 
+> Ovo je kratak pregled. Kompletno uputstvo sa svim pitanjima i podešavanjima drugih
+> sistema je u **[docs/INSTALACIJA.md](docs/INSTALACIJA.md)**, a značenje svakog
+> podešavanja u **[docs/KONFIGURACIJA.md](docs/KONFIGURACIJA.md)**.
+
 Hydra server je **online samo dok se sve ne podigne**, zatim se izoluje.
 
 Instalacija je **vođena kroz TUI** ([gum](https://github.com/charmbracelet/gum)): meni sa
@@ -353,6 +360,8 @@ hydra-aiops/
 ├── versions.env                  ← fiksne verzije Docker slika
 ├── .env.example                  ← primer podešavanja (pravi .env pravi install.sh)
 ├── docs/
+│   ├── INSTALACIJA.md            ← instalacija korak po korak
+│   ├── KONFIGURACIJA.md          ← referenca svih podešavanja
 │   ├── ARCHITECTURE.md           ← dijagrami, tokovi, portovi, read-only garancije
 │   └── img/                      ← dijagrami kao slike
 ├── config/
