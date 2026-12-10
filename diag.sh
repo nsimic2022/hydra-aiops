@@ -6,6 +6,8 @@
 #    sudo ./diag.sh          sve provere + test toka logova (pošalje 60 test logova)
 #    sudo ./diag.sh quick    sve provere, bez slanja test logova
 #    sudo ./diag.sh logs     samo test toka logova (syslog → Vector → ClickHouse → portal)
+#    sudo ./diag.sh proba    dokaz "na oko": pošalje JEDAN log sa nasumičnom šifrom,
+#                            prikaže ga iz ClickHouse baze i pita HolmesGPT da ga nađe
 #
 #  Ništa ne menja: samo čita stanje i (osim u "quick") pošalje test logove na port 514.
 #  Lozinke i tokeni se NIKAD ne ispisuju.
@@ -16,7 +18,7 @@ cd "$(dirname "$(readlink -f "$0")")" || exit 1
 
 MODE="${1:-all}"
 [[ "$MODE" == "nolog" ]] && MODE="quick"
-case "$MODE" in all|quick|logs) ;; *) echo "Upotreba: sudo ./diag.sh [quick|logs]"; exit 2 ;; esac
+case "$MODE" in all|quick|logs|proba) ;; *) echo "Upotreba: sudo ./diag.sh [quick|logs|proba]"; exit 2 ;; esac
 
 if [[ "$(id -u)" -ne 0 ]]; then echo "Pokrenite sa sudo: sudo ./diag.sh"; exit 1; fi
 [[ -f .env ]] || { echo ".env ne postoji — prvo: sudo ./install.sh 1"; exit 1; }
@@ -68,6 +70,72 @@ web_code() {
 }
 
 printf '%sHydra AIOps — dijagnostika%s  (%s, režim: %s)\n' "$H" "$N" "$(date '+%Y-%m-%d %H:%M:%S')" "$MODE"
+
+# =============================================================================
+#  PROBA: jedan log sa nasumičnom šifrom → baza → HolmesGPT
+#  Šifra se pravi tek sada, pa je niko (ni AI) ne može unapred znati:
+#  ako se pojavi u bazi i u odgovoru AI-ja, log je zaista prošao ceo put.
+# =============================================================================
+if [[ "$MODE" == "proba" ]]; then
+  CODE="PROBA-$(tr -dc 'A-Z0-9' < /dev/urandom | head -c 6)"
+  step "1/3  Šaljem log sa šifrom ${CODE}"
+  command -v logger >/dev/null 2>&1 || { bad "nema komande logger (sudo apt install bsdutils)"; exit 1; }
+  logger -n 127.0.0.1 -P 514 -d -p local0.err -t hydra-proba \
+    "${CODE} Interface GigabitEthernet0/12 changed state to down (Hydra proba)"
+  info "poslato: $(date '+%H:%M:%S') na 127.0.0.1:514 (syslog, UDP)"
+
+  step "2/3  Tražim ga u ClickHouse bazi (hydra.logs)"
+  TZV="$(env_get TZ)"; TZV="${TZV:-UTC}"
+  row=""
+  for _ in $(seq 1 20); do
+    sleep 3
+    row="$(ch_sql hydra_ro "$RO_PW" "SELECT toTimeZone(timestamp, '${TZV}') AS vreme, host, source_ip, app, severity_name AS nivo, message AS poruka FROM hydra.logs WHERE message LIKE '%${CODE}%' ORDER BY received_at DESC LIMIT 1 FORMAT Vertical")"
+    grep -q "$CODE" <<< "$row" && break
+    row=""
+    printf '.'
+  done
+  printf '\n'
+  if [[ -n "$row" ]]; then
+    ok "log je u bazi:"
+    grep -vE '^Row |^$' <<< "$row" | sed 's/^/    /'
+  else
+    bad "log NIJE stigao u bazu za 60 s → sudo ./diag.sh logs"
+    exit 1
+  fi
+
+  step "3/3  Pitam HolmesGPT (AI) da ga nađe"
+  if ! running holmes || [[ -z "$AI_URL" ]]; then
+    warn "HolmesGPT ili LLM nije podešen — preskačem"; exit 0
+  fi
+  info "pitanje: nađi log sa šifrom ${CODE} (lokalni model na CPU: 1–10 min)…"
+  dc exec -T holmes python3 - "$CODE" <<'PY' 2>&1
+import json, sys, urllib.request
+code = sys.argv[1]
+q = ("U ClickHouse tabeli hydra.logs pronađi log čija poruka sadrži tekst '%s' "
+     "(poslat u poslednjih 10 minuta). Odgovori kratko na srpskom: tačno vreme, "
+     "host, app i ceo tekst poruke. Ako ga ne nađeš, napiši da ga nema." % code)
+req = urllib.request.Request("http://127.0.0.1:5050/api/chat",
+                             data=json.dumps({"ask": q}).encode(),
+                             headers={"Content-Type": "application/json"})
+try:
+    d = json.load(urllib.request.urlopen(req, timeout=900))
+except Exception as e:
+    print("  x HolmesGPT greška: %s" % e); sys.exit(0)
+calls = d.get("tool_calls") or []
+print("  alati koje je AI pozvao (%d):" % len(calls))
+for c in calls:
+    print("    - %s: %s" % (c.get("tool_name"), (c.get("description") or "")[:150]))
+print("  odgovor AI-ja:")
+for line in (d.get("analysis") or "(prazno)").strip().splitlines():
+    print("    " + line)
+print("")
+print("  + AI je pronašao šifru u bazi" if code in (d.get("analysis") or "")
+      else "  ! šifra se ne vidi u odgovoru AI-ja (mali model ponekad promaši — pokušajte ponovo)")
+PY
+  printf '\n%sŠifra %s je napravljena tek sada — ako je vidite gore u bazi i u odgovoru AI-ja,%s\n' "$H" "$CODE" "$N"
+  printf '%sto je pravi podatak koji je prošao ceo put, a ne prikaz za demonstraciju.%s\n' "$H" "$N"
+  exit 0
+fi
 
 # =============================================================================
 if [[ "$MODE" != "logs" ]]; then

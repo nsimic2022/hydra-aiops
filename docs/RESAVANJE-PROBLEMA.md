@@ -18,6 +18,7 @@ Uvek prvo: **`sudo ./diag.sh`**, potpuna dijagnostika u jednoj komandi:
 | `sudo ./diag.sh` | sve provere + test toka logova (pošalje 60 test logova na port 514) |
 | `sudo ./diag.sh quick` | sve provere, bez slanja test logova |
 | `sudo ./diag.sh logs` | samo tok logova: syslog → Vector → ClickHouse → portal |
+| `sudo ./diag.sh proba` | jedan log sa nasumičnom šifrom: prikaže ga iz baze i pita HolmesGPT da ga nađe (dokaz da je sve stvarno) |
 
 Proverava redom: sistem (disk, memorija, verzija, prava na `secrets/`), sve kontejnere
 (i broj restarta), web alate kroz Traefik (bez DNS-a), prijavu (AD ili lokalni admin),
