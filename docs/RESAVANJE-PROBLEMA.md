@@ -11,7 +11,14 @@ zamenjene oznakama:
 | `<korisnik>` | vaš Linux korisnik na Hydra serveru |
 | `/opt/hydra-aiops` | folder u koji je kloniran repozitorijum |
 
-Uvek prvo: **Opcija 3** (`sudo ./install.sh 3`) i stanje kontejnera:
+Uvek prvo: **Opcija 3** (`sudo ./install.sh 3`). Za tok logova i portal postoji i
+kratka provera koja sve uradi sama (pošalje test logove, proveri ClickHouse, portal i
+Vector): **`sudo ./diag.sh`** (bez slanja logova: `sudo ./diag.sh nolog`).
+
+Ako na konzoli servera nemate kopiranje, povežite se preko SSH-a sa mašine na
+kojoj radi kopiranje (`ssh <korisnik>@<IP-HYDRA-SERVERA>`), pa komande lepite tamo.
+
+Stanje kontejnera:
 
 ```bash
 cd /opt/hydra-aiops

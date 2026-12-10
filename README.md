@@ -384,6 +384,7 @@ docker compose restart keep-api            # restart servisa
 hydra-aiops/
 ├── README.md                     ← ovaj fajl
 ├── install.sh                    ← instalacija: gum TUI (SR/EN), opcije 1–4
+├── diag.sh                       ← brza dijagnostika: syslog → ClickHouse → portal
 ├── docker-compose.yml            ← svi servisi Hydra servera
 ├── versions.env                  ← fiksne verzije Docker slika
 ├── .env.example                  ← primer podešavanja (pravi .env pravi install.sh)
