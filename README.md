@@ -14,6 +14,7 @@ read-only. Inženjer čita izveštaj i sam odlučuje šta dalje.
 > **Dokumentacija:**
 > - **[docs/INSTALACIJA.md](docs/INSTALACIJA.md)**: instalacija korak po korak (priprema servera, AD, Zabbix, vLLM, ClickHouse, sva pitanja TUI-ja, Zabbix webhook, test, izolacija, backup)
 > - **[docs/KONFIGURACIJA.md](docs/KONFIGURACIJA.md)**: referenca svih podešavanja (`.env`, tajne, profili, svaka komponenta, portal, Rundeck, StackStorm, šta zahteva restart)
+> - **[docs/RESAVANJE-PROBLEMA.md](docs/RESAVANJE-PROBLEMA.md)**: najčešći problemi pri instalaciji, pristupu i prijavi, sa tačnim koracima za rešavanje
 > - **[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)**: dijagrami, tokovi i sve tabele portova
 
 ![Hydra portal — interaktivna mapa sistema](docs/img/06-portal.png)
@@ -363,6 +364,8 @@ docker compose restart keep-api            # restart servisa
 
 ## 10. Rešavanje problema
 
+> Kompletan vodič sa koracima za najčešće greške: **[docs/RESAVANJE-PROBLEMA.md](docs/RESAVANJE-PROBLEMA.md)**.
+
 | Simptom | Uzrok / rešenje |
 |---|---|
 | Email stiže sa „AI analiza NIJE uspela“ | AI server nedostupan ili vLLM bez `--enable-auto-tool-choice`. Proveriti Opciju 3 i `docker compose logs holmes`. |
@@ -387,6 +390,7 @@ hydra-aiops/
 ├── docs/
 │   ├── INSTALACIJA.md            ← instalacija korak po korak
 │   ├── KONFIGURACIJA.md          ← referenca svih podešavanja
+│   ├── RESAVANJE-PROBLEMA.md     ← najčešće greške i kako ih rešiti
 │   ├── ARCHITECTURE.md           ← dijagrami, tokovi, portovi, read-only garancije
 │   └── img/                      ← dijagrami kao slike
 ├── config/

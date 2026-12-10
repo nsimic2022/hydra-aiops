@@ -3,7 +3,7 @@
 Ovo uputstvo vodi kroz celu instalaciju, korak po korak: od pripreme servera do
 prvog AI izveštaja u inboxu. Za značenje svakog podešavanja posle instalacije
 pogledajte **[KONFIGURACIJA.md](KONFIGURACIJA.md)**, a za dijagrame i tokove
-**[ARCHITECTURE.md](ARCHITECTURE.md)**.
+**[ARCHITECTURE.md](ARCHITECTURE.md)**. Ako nešto ne radi: **[RESAVANJE-PROBLEMA.md](RESAVANJE-PROBLEMA.md)**.
 
 > **Konvencija u primerima:** domen `hydra.firma.lan`, Hydra server `10.10.20.12`,
 > AI server `10.10.20.11`, Storage server `10.10.20.13`, Zabbix `10.10.20.5`.

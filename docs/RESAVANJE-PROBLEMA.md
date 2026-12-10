@@ -1,0 +1,420 @@
+# Hydra AIOps — rešavanje najčešćih problema
+
+Ovaj dokument skuplja probleme koji se najčešće javljaju pri prvoj instalaciji i
+prvom otvaranju, sa tačnim koracima za rešavanje. U primerima su vrednosti
+zamenjene oznakama:
+
+| Oznaka | Šta je |
+|---|---|
+| `<IP-HYDRA-SERVERA>` | IP adresa Hydra servera (npr. iz `ip -4 addr show`) |
+| `hydra.example.lan` | bazni domen izabran u instalaciji (`HYDRA_DOMAIN` u `.env`) |
+| `<korisnik>` | vaš Linux korisnik na Hydra serveru |
+| `/opt/hydra-aiops` | folder u koji je kloniran repozitorijum |
+
+Uvek prvo: **Opcija 3** (`sudo ./install.sh 3`) i stanje kontejnera:
+
+```bash
+cd /opt/hydra-aiops
+sudo docker compose ps
+```
+
+---
+
+## Sadržaj
+
+**Instalacija**
+1. [„Image missing from the bundle“](#1-image-missing-from-the-bundle)
+2. [Ne mogu da nastavim jer nemam Zabbix / AI server / AD još](#2-ne-mogu-da-nastavim-jer-nemam-zabbix--ai-server--ad-još)
+3. [Na ekranu se vide ♦ ili čudni znakovi](#3-na-ekranu-se-vide--ili-čudni-znakovi)
+4. [„Start failed“ — neki kontejner ne radi](#4-start-failed--neki-kontejner-ne-radi)
+5. [Authelia se stalno restartuje](#5-authelia-se-stalno-restartuje)
+6. [NetBox „unhealthy“ / netbox-worker se ne pokreće](#6-netbox-unhealthy--netbox-worker-se-ne-pokreće)
+7. [Opcija 3 prijavljuje grešku za `st2makesecrets` ili `superset-init`](#7-opcija-3-prijavljuje-grešku-za-st2makesecrets-ili-superset-init)
+
+**Pristup i prijava**
+
+8. [Kako da otvorim Hydru kada server nema grafički interfejs](#8-kako-da-otvorim-hydru-kada-server-nema-grafički-interfejs)
+9. [Nemam domen / DNS](#9-nemam-domen--dns)
+10. [Pregledač upozorava na sertifikat](#10-pregledač-upozorava-na-sertifikat)
+11. [Šta da upišem na ekranu za prijavu](#11-šta-da-upišem-na-ekranu-za-prijavu)
+12. [`sudo: a terminal is required to read the password`](#12-sudo-a-terminal-is-required-to-read-the-password)
+13. [Lozinka je tačna, a prijava ne prolazi](#13-lozinka-je-tačna-a-prijava-ne-prolazi)
+14. [Kako da stavim kraću lozinku](#14-kako-da-stavim-kraću-lozinku)
+
+**Alati**
+
+15. [StackStorm: 401 iako je lozinka tačna](#15-stackstorm-401-iako-je-lozinka-tačna)
+16. [Superset: greška 500](#16-superset-greška-500)
+17. [Keep: „API server not available“](#17-keep-api-server-not-available)
+18. [HolmesGPT, LLM, Vector, ClickHouse ne otvaraju web stranu](#18-holmesgpt-llm-vector-clickhouse-ne-otvaraju-web-stranu)
+19. [Izmene na portalu se ne vide](#19-izmene-na-portalu-se-ne-vide)
+
+**Opšte**
+
+20. [Kako da pročitam log i nađem pravu grešku](#20-kako-da-pročitam-log-i-nađem-pravu-grešku)
+21. [Preuzimanje ispravki (git pull) i primena](#21-preuzimanje-ispravki-git-pull-i-primena)
+
+---
+
+## Instalacija
+
+### 1. „Image missing from the bundle“
+
+**Simptom:** Opcija 1 stane uz poruku da u offline paketu nedostaje slika (npr.
+`clickhouse-server`), a ispod piše „Unexpected error at line …“.
+
+**Uzrok:** offline paket (Opcija 2) je napravljen pre nego što je izabrana neka
+komponenta (lokalni ClickHouse, lokalni LLM, Rundeck, StackStorm), pa njenih slika
+nema u paketu.
+
+**Rešenje:**
+- Ažurna verzija instalacije sama preuzme slike kojih nema u paketu, ako server ima
+  internet (progres linija po slici). Uradite [git pull](#21-preuzimanje-ispravki-git-pull-i-primena)
+  i ponovite Opciju 1.
+- Bez interneta: na mašini sa internetom napravite novi paket (**Opcija 2**) sa istim
+  izborom komponenti i kopirajte **ceo** folder.
+- Pre izolacije servera uvek napravite paket ponovo, da sadrži sve izabrano.
+
+### 2. Ne mogu da nastavim jer nemam Zabbix / AI server / AD još
+
+**Simptom:** pitanje za adresu se ponavlja kada ostavite prazno.
+
+**Rešenje:** u ažurnoj verziji prazno polje + **Enter** znači „preskoči“ (u
+tekstualnom režimu i `-`). Instalacija se završava, a na kraju je spisak
+preskočenog. Kada sistem postoji, pokrenite **Opciju 1** ponovo: sve uneto je
+ponuđeno, popunjavate samo ono što nedostaje.
+
+Dok je nešto preskočeno:
+
+| Preskočeno | Ponašanje |
+|---|---|
+| AI server | sve radi osim AI analize |
+| Storage server (ClickHouse) | logovi čekaju u baferu na disku (do 1 GB) |
+| Zabbix | webhook zatvoren, nema alarma |
+| SMTP | email se ne šalje |
+| Active Directory | prijava lokalnim admin nalogom ([11](#11-šta-da-upišem-na-ekranu-za-prijavu)) |
+
+### 3. Na ekranu se vide ♦ ili čudni znakovi
+
+**Uzrok:** konzola servera (TTY) nema u fontu znakove ✔ ✘ ━.
+
+**Rešenje:** ažurna verzija na konzoli (`TERM=linux`) sama prelazi na ASCII (`+` `x`
+`!` `#`). Ručno: `HYDRA_ASCII=1 sudo ./install.sh`. Preko SSH-a iz modernog
+terminala sve se vidi normalno.
+
+### 4. „Start failed“ — neki kontejner ne radi
+
+**Simptom:** Opcija 1 javi „Start failed“ ili `docker compose up` prijavi
+`dependency failed to start`.
+
+**Rešenje:** ažurna verzija ispod greške sama ispiše koji kontejneri ne rade i
+poslednjih 25 linija njihovog loga. Ručno:
+
+```bash
+sudo docker compose ps -a
+sudo docker compose logs <servis> --tail 60
+```
+
+Najčešći slučajevi su opisani u [5](#5-authelia-se-stalno-restartuje) i
+[6](#6-netbox-unhealthy--netbox-worker-se-ne-pokreće).
+
+### 5. Authelia se stalno restartuje
+
+**Simptom:** `authelia` je u stanju `restarting`, prijava ne radi ni za jedan alat.
+
+**Kako naći uzrok:**
+```bash
+sudo docker compose logs authelia --tail 30
+```
+Tražite red sa `level=error` i `Configuration:`. On kaže tačno koja vrednost u
+`config/authelia/configuration.yml` nije ispravna.
+
+**Primer:** `'session.remember_me' could not decode '-1' to a time.Duration` znači
+da je `-1` napisano sa navodnicima. Ispravno je `remember_me: -1` (bez navodnika).
+Ovo je ispravljeno u repozitorijumu, pa je dovoljan
+[git pull](#21-preuzimanje-ispravki-git-pull-i-primena), a zatim:
+
+```bash
+sudo docker compose restart authelia
+```
+
+### 6. NetBox „unhealthy“ / netbox-worker se ne pokreće
+
+**Simptom:** `netbox` je `unhealthy`, a `netbox-worker` piše
+`condition "service_healthy" of service "netbox" not met`.
+
+**Uzrok:** pri prvom pokretanju NetBox pravi bazu, statičke fajlove i indeks
+pretrage, što na manjem serveru traje 5–10 minuta.
+
+**Rešenje:** sačekajte, pa:
+```bash
+sudo docker compose up -d
+sudo docker compose ps netbox
+```
+Ažurna verzija daje NetBox-u do 15 minuta za prvi start. Ako ni tada ne postane
+`healthy`, pogledajte `sudo docker compose logs netbox --tail 60`. Najčešći uzrok je
+baza (lozinka ili spoljni DB server nedostupan).
+
+### 7. Opcija 3 prijavljuje grešku za `st2makesecrets` ili `superset-init`
+
+Ovo **nije greška**. Ta dva kontejnera jednom urade posao (ključ za StackStorm,
+priprema Superset-a) i ugase se sa kodom 0. Ažurna Opcija 3 ih prikazuje kao
+„završen“. Prava greška je samo ako je kod različit od 0:
+
+```bash
+sudo docker compose ps -a --format '{{.Service}} {{.State}} {{.ExitCode}}' | grep -E 'st2makesecrets|superset-init'
+```
+
+---
+
+## Pristup i prijava
+
+### 8. Kako da otvorim Hydru kada server nema grafički interfejs
+
+Hydra se otvara **sa druge mašine** u istoj mreži (laptop, radna stanica, jump host
+sa pregledačem), ne na samom serveru.
+
+1. Na Hydra serveru saznajte IP adresu:
+   ```bash
+   ip -4 addr show | grep inet
+   ```
+   Uzmite adresu mrežne kartice (npr. `ens192`, `eth0`). Adrese `127.0.0.1` i
+   `172.17–172.31.x.x` su interne (Docker) i nisu za pristup.
+2. Na mašini sa pregledačem proverite da se vide:
+   ```bash
+   ping -c 2 <IP-HYDRA-SERVERA>
+   ```
+3. Ako je server virtuelna mašina sa mrežom tipa **NAT**, druga mašina do nje ne
+   može. Prebacite mrežu VM-a na **Bridged** (ili ono što vaša platforma koristi
+   za direktan pristup).
+4. Firewall između mašina mora propustiti **443** i **80** ka Hydra serveru.
+
+### 9. Nemam domen / DNS
+
+Domen ne mora da postoji nigde. Dovoljno je da mašina sa pregledačem zna da ime vodi
+na IP Hydra servera, a za to služi **hosts** fajl.
+
+Proverite domen na serveru:
+```bash
+grep -E "^(HYDRA_DOMAIN|HYDRA_SERVER_IP)=" /opt/hydra-aiops/.env
+```
+
+Na mašini sa pregledačem dodajte jedan red (sa vašim IP-om i domenom):
+
+- Linux / Mac:
+  ```bash
+  echo "<IP-HYDRA-SERVERA>  portal.hydra.example.lan auth.hydra.example.lan keep.hydra.example.lan keep-api.hydra.example.lan superset.hydra.example.lan netbox.hydra.example.lan rundeck.hydra.example.lan st2.hydra.example.lan" | sudo tee -a /etc/hosts
+  ```
+- Windows: Notepad **kao administrator** → `C:\Windows\System32\drivers\etc\hosts` →
+  isti red na kraj → sačuvati.
+
+Provera:
+```bash
+curl -kI https://portal.hydra.example.lan
+```
+Odgovor `HTTP/2 302` sa `location: https://auth.hydra.example.lan/...` znači da je sve
+povezano.
+
+> Zašto ne može samo preko IP adrese? Prijava važi za ceo domen (jedna prijava za
+> sve alate), a pregledači to ne dozvoljavaju za golu IP adresu.
+
+Za ceo tim kasnije: jedan zapis u internom DNS-u, `*.hydra.example.lan → <IP-HYDRA-SERVERA>`.
+
+### 10. Pregledač upozorava na sertifikat
+
+Sertifikat izdaje Hydra-ina sopstvena CA, pa ga pregledač ne poznaje.
+
+- Za test: **Advanced → Accept the Risk and Continue** (Firefox) /
+  **Advanced → Proceed** (Chrome/Edge).
+- Trajno: CA uvezite kao pouzdanu.
+  ```bash
+  # na Hydra serveru
+  sudo cp /opt/hydra-aiops/certs/ca/hydra-ca.crt ~ && sudo chown $USER ~/hydra-ca.crt
+  # na mašini sa pregledačem
+  scp <korisnik>@<IP-HYDRA-SERVERA>:hydra-ca.crt .
+  ```
+  - Firefox: Settings → Privacy & Security → Certificates → View Certificates →
+    Authorities → Import → „Trust this CA to identify websites“.
+  - Windows (Chrome/Edge): dupli klik na `.crt` → Install Certificate → Local Machine
+    → „Trusted Root Certification Authorities“.
+
+### 11. Šta da upišem na ekranu za prijavu
+
+| Situacija | Korisnik | Lozinka |
+|---|---|---|
+| AD nije povezan (preskočen) | `admin` (ili `HYDRA_ADMIN_USER` iz `.env`) | `sudo cat /opt/hydra-aiops/secrets/authelia_local_admin_password; echo` |
+| AD povezan | vaš AD nalog (sAMAccountName) | vaša AD lozinka |
+| StackStorm (druga prijava) | `st2admin` | `sudo cat /opt/hydra-aiops/secrets/st2_admin_password; echo` |
+
+Isto prikazuje i **Opcija 4**.
+
+### 12. `sudo: a terminal is required to read the password`
+
+Javlja se kada lozinku čitate sa druge mašine preko SSH-a. Dodajte `-t`:
+
+```bash
+ssh -t <korisnik>@<IP-HYDRA-SERVERA> "sudo cat /opt/hydra-aiops/secrets/authelia_local_admin_password; echo"
+```
+
+Proverite i ime fajla: `authelia_local_`**`admin_`**`password`.
+
+### 13. Lozinka je tačna, a prijava ne prolazi
+
+Generisane lozinke imaju **64 znaka** (samo `0–9` i `a–f`). Najčešće greške:
+- kopiran je i razmak ili deo sledećeg reda (npr. prompt `root@...`);
+- kopiran je samo deo niza.
+
+Saveti:
+- uvek čitajte sa `; echo` na kraju, da lozinka bude sama u redu;
+- u terminalu kopirajte sa Ctrl+Shift+C, u pregledač nalepite sa Ctrl+V;
+- ako niste sigurni, nalepite prvo u tekst editor i proverite dužinu.
+
+Za trajno lakši rad: [14](#14-kako-da-stavim-kraću-lozinku).
+
+### 14. Kako da stavim kraću lozinku
+
+**Lokalni admin (Hydra prijava):**
+```bash
+cd /opt/hydra-aiops
+printf '%s' 'NovaLozinka123' | sudo tee secrets/authelia_local_admin_password >/dev/null
+sudo ./install.sh 1          # Enter do kraja — skripta ponovo napravi nalog
+sudo docker compose restart authelia
+```
+
+**StackStorm (`st2admin`):**
+```bash
+cd /opt/hydra-aiops
+printf '%s' 'NovaLozinka123' | sudo tee secrets/st2_admin_password >/dev/null
+sudo sh -c 'printf "st2admin:%s\n" "$(openssl passwd -apr1 -stdin < secrets/st2_admin_password)" > runtime/stackstorm/htpasswd'
+sudo docker compose restart st2auth
+```
+
+Lozinku pišite između **jednostrukih navodnika**. Pre produkcije vratite duge
+lozinke: obrišite fajl i pokrenite Opciju 1, koja napravi novu, nasumičnu.
+
+---
+
+## Alati
+
+### 15. StackStorm: 401 iako je lozinka tačna
+
+**Provera da li je lozinka zaista dobra** (zaobilazi pregledač i Hydra prijavu):
+```bash
+cd /opt/hydra-aiops
+sudo docker compose exec -T st2api sh -c \
+  'curl -s -o /dev/null -w "%{http_code}\n" -u "st2admin:$(cat)" -X POST http://st2auth:9100/tokens' \
+  < secrets/st2_admin_password
+```
+- `201` → lozinka je dobra, problem je na putu kroz pregledač (vidi ispod ili [13](#13-lozinka-je-tačna-a-prijava-ne-prolazi)).
+- `401` → lozinka ili `htpasswd` fajl nisu usklađeni: ponovite drugi blok iz [14](#14-kako-da-stavim-kraću-lozinku) sa postojećom lozinkom.
+
+**Uzrok (rešen u repozitorijumu):** StackStorm prijavu šalje kao zaglavlje
+`Authorization: Basic`, a Authelia ga je tumačila kao svoju prijavu i vraćala 401.
+Ažurna verzija proverava samo Hydra sesiju (endpoint `forward-auth-session`).
+
+```bash
+cd /opt/hydra-aiops && git pull
+sudo docker compose restart authelia traefik
+```
+Pa se odjavite i ponovo prijavite na portal.
+
+### 16. Superset: greška 500
+
+**Kako naći uzrok** (filter izbacuje provere zdravlja koje zatrpaju log):
+```bash
+sudo docker compose logs superset | grep -v "/health" | tail -60
+```
+
+**Primer:** `KeyError: 'RECAPTCHA_PUBLIC_KEY'` na `/login/`. Superset 6 je
+prikazivao svoju formu za prijavu umesto da prepozna korisnika iz Hydra prijave.
+Rešeno u repozitorijumu (`config/superset/superset_config.py`):
+```bash
+cd /opt/hydra-aiops && git pull
+sudo docker compose restart superset
+```
+Sačekajte da `sudo docker compose ps superset` pokaže `healthy`.
+
+### 17. Keep: „API server not available“
+
+Keep web strana ne uspeva da dođe do svog API-ja.
+
+1. Proverite da `keep-api` radi i da je završio migracije baze (prvi start traje):
+   ```bash
+   sudo docker compose ps keep-api keep-ui
+   sudo docker compose logs keep-api --tail 40
+   ```
+   Kada se pojavi `Application startup complete`, API je spreman.
+2. Osvežite stranu sa **Ctrl+F5**.
+3. Ako i dalje ne radi, pogledajte `sudo docker compose logs keep-ui --tail 40`.
+
+Prazna lista incidenata je normalna dok Zabbix ne pošalje prvi alarm.
+
+### 18. HolmesGPT, LLM, Vector, ClickHouse ne otvaraju web stranu
+
+Tako treba. Ti delovi **nemaju svoju web stranu**, rade u pozadini. Na portalu
+klik na njih prikazuje detalje u desnom panelu (stanje, odziv, portovi), a opis
+je iza znaka ⓘ pored naslova.
+
+| Komponenta | Gde se vidi rezultat |
+|---|---|
+| HolmesGPT | panel **Incidents** na portalu, email, Superset |
+| LLM (vLLM / Ollama) | posredno, kroz HolmesGPT analize |
+| Vector | brojka „logovi/min“ na portalu |
+| ClickHouse | Superset (SQL Lab, dashboard-i) |
+
+Kocka **Syslog** predstavlja uređaje koji šalju logove (port 514). To nije NetBox:
+NetBox je spisak i opis opreme.
+
+### 19. Izmene na portalu se ne vide
+
+Pregledač drži staru verziju u kešu:
+```bash
+cd /opt/hydra-aiops && git pull
+sudo docker compose restart portal
+```
+Pa u pregledaču **Ctrl+F5** (Mac: Cmd+Shift+R).
+
+---
+
+## Opšte
+
+### 20. Kako da pročitam log i nađem pravu grešku
+
+```bash
+cd /opt/hydra-aiops
+sudo docker compose ps -a                                # ko ne radi
+sudo docker compose logs <servis> --tail 60              # poslednjih 60 linija
+sudo docker compose logs <servis> | grep -v "/health" | tail -60   # bez provera zdravlja
+sudo docker compose logs <servis> | grep -iE "error|traceback|fatal" | tail -20
+sudo docker compose logs -f <servis>                     # uživo (Ctrl+C za izlaz)
+```
+
+Saveti:
+- Pravi uzrok je obično **prvi** `ERROR` ili poslednji red `Traceback`-a
+  (npr. `KeyError: ...`, `could not decode ...`).
+- Ponovite radnju koja pravi grešku (otvorite stranu, prijavite se), pa **odmah**
+  pogledajte log.
+- `docker compose logs` radi samo iz foldera `/opt/hydra-aiops`.
+
+### 21. Preuzimanje ispravki (git pull) i primena
+
+```bash
+cd /opt/hydra-aiops
+git pull
+```
+
+| Šta se promenilo | Šta pokrenuti |
+|---|---|
+| portal (`config/portal/`) | `sudo docker compose restart portal` + Ctrl+F5 |
+| Authelia / Traefik (`config/authelia/`, `config/traefik/`) | `sudo docker compose restart authelia traefik` |
+| Superset (`config/superset/`) | `sudo docker compose restart superset` |
+| `docker-compose.yml` | `sudo docker compose up -d` |
+| `install.sh` ili šabloni (Keep workflow, Rundeck ACL…) | `sudo ./install.sh 1` (Enter do kraja) |
+| nisam siguran | `sudo ./install.sh 1`, pa `sudo ./install.sh 3` |
+
+Ako `git pull` javi da su lokalni fajlovi menjani:
+```bash
+git stash && git pull && git stash pop
+```
+Tajne (`secrets/`), `.env`, `certs/`, `runtime/` i `models/` nisu u git-u, pa ih
+`git pull` nikad ne dira.

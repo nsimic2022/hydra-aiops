@@ -733,6 +733,8 @@ sudo docker compose exec postgres psql -U postgres -c '\l'
 
 ## 20. Rešavanje problema
 
+> Detaljnije, korak po korak: **[RESAVANJE-PROBLEMA.md](RESAVANJE-PROBLEMA.md)**.
+
 | Simptom | Uzrok / rešenje |
 |---|---|
 | Ne mogu da se prijavim, a AD nije podešen | prijava lokalnim admin nalogom: korisnik `HYDRA_ADMIN_USER` (podrazumevano `admin`), lozinka iz Opcije 4 |
