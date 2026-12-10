@@ -80,8 +80,8 @@ svi oni gotovi, ali Opcija 3 će prijaviti sve što nedostaje.
 - Dok je server online: pristup Docker Hub-u, GitHub-u i us-central1-docker.pkg.dev
   (Keep slike); za lokalni LLM i Hugging Face (vLLM) ili registry.ollama.ai (Ollama).
 - Offline paket je 6–10 GB bez opcionih modula, uz StackStorm oko 4 GB više, uz
-  vLLM sliku oko 10 GB više. Modeli su posebno, u `models/` (Qwen3.6-35B-A3B: ~70 GB
-  za vLLM, ~24 GB za Ollama).
+  vLLM sliku oko 10 GB više. Modeli su posebno, u `models/` (Qwen3.6-35B-A3B za vLLM:
+  ~70 GB; qwen3.5:4b za lokalni Ollama: ~3,4 GB).
 
 **Dodatno, ako ClickHouse ili LLM rade lokalno na Hydra serveru:**
 
@@ -89,12 +89,16 @@ svi oni gotovi, ali Opcija 3 će prijaviti sve što nedostaje.
 |---|---|
 | ClickHouse | +4 vCPU, +16 GB RAM, disk za arhivu (logovi 90 dana; HDD je u redu, vidi `CLICKHOUSE_DATA_DIR`) |
 | vLLM | NVIDIA GPU sa ≥ 80 GB memorije (H100/H200) za Qwen3.6-35B-A3B u punoj preciznosti, NVIDIA drajver + **nvidia-container-toolkit**, +32 GB RAM, ~100 GB diska za model |
-| Ollama (GPU) | NVIDIA GPU sa ≥ 24 GB memorije (model 4-bit), nvidia-container-toolkit, ~30 GB diska |
-| Ollama (CPU) | +32 GB RAM, ~30 GB diska; radi bez GPU-a, ali jedna istraga traje mnogo minuta |
+| Ollama (GPU) | NVIDIA GPU sa ≥ 8 GB memorije, nvidia-container-toolkit, ~5 GB diska (model `qwen3.5:4b`) |
+| Ollama (CPU) | +8 GB RAM, ~5 GB diska; radi bez GPU-a, ali je istraga sporija |
+
+> Lokalni Ollama koristi mali model (`qwen3.5:4b`, ~3,4 GB) da bi radio i na običnom
+> serveru. Analize su jednostavnije nego sa 35B modelom na AI serveru. Za ozbiljniju
+> produkciju preporuka je zaseban AI server.
 
 ### AI server (ako LLM nije lokalni)
 - **vLLM:** NVIDIA GPU (npr. H200), model **Qwen/Qwen3.6-35B-A3B**, port 8000 dostupan sa Hydra servera.
-- **Ollama:** model **qwen3.6:35b-a3b**, port 11434 dostupan sa Hydra servera.
+- **Ollama:** model po vašem izboru (sa oznakom „tools“), port 11434 dostupan sa Hydra servera.
 
 ### Storage server (ako ClickHouse nije lokalni)
 ClickHouse 24.x ili noviji (preporučeno 26.8 LTS), dosta RAM-a (16 GB+), veliki disk
@@ -154,10 +158,10 @@ Environment="OLLAMA_NUM_PARALLEL=4"
 
 ```bash
 sudo systemctl daemon-reload && sudo systemctl restart ollama
-ollama pull qwen3.6:35b-a3b      # model sa oznakom "tools"
+ollama pull <model>              # model po izboru, sa oznakom "tools"
 ```
 
-Provera je ista kao gore, sa portom `11434` i modelom `qwen3.6:35b-a3b`.
+Provera je ista kao gore, sa portom `11434` i imenom vašeg modela.
 Ollama nema prijavu: na firewall-u dozvolite port 11434 **samo sa Hydra servera**.
 
 Opcija 3 u `install.sh` radi istu proveru automatski (za oba servera).
@@ -447,11 +451,11 @@ Zatim, zavisno od izbora:
 | Pitanje | Primer | Napomena |
 |---|---|---|
 | IP adresa AI servera / port | `10.10.20.11` / `8000` ili `11434` | samo zaseban server |
-| Ime modela | `Qwen/Qwen3.6-35B-A3B` (vLLM), `qwen3.6:35b-a3b` (Ollama) | zaseban server: skripta ga pročita sa `/v1/models` |
+| Ime modela | izbor sa liste | samo zaseban server: skripta pročita sve modele sa `/v1/models` i vi birate jedan (ili „Drugi model“ i ručni unos); ako server ne odgovara, unosite ime ručno |
 | Hugging Face ime modela | `Qwen/Qwen3.6-35B-A3B` | samo lokalni vLLM; model u `models/hf/Qwen3.6-35B-A3B/` |
-| Ollama model | `qwen3.6:35b-a3b` | samo lokalni Ollama; model u `models/ollama/` |
+| Ollama model | `qwen3.5:4b` | samo lokalni Ollama; mali model (~3,4 GB) sa pozivanjem alata, u `models/ollama/` |
 | Ollama na GPU-u? | Da / Ne | samo lokalni Ollama; skripta predlaže „Da“ ako Docker vidi NVIDIA GPU |
-| Maks. kontekst | `131072` | vLLM: ne veće od `--max-model-len`; Ollama: postaje `OLLAMA_CONTEXT_LENGTH` |
+| Maks. kontekst | `131072` (lokalni Ollama: `32768`) | vLLM: ne veće od `--max-model-len`; lokalni Ollama: postaje `OLLAMA_CONTEXT_LENGTH` (manji kontekst = manje RAM-a) |
 
 Ako model za lokalni LLM ne postoji u `models/`, skripta ga preuzima pre pokretanja
 (dok je server online) ili javlja da ga treba doneti sa offline paketom.
@@ -556,7 +560,7 @@ ono što postoji. Koraci:
 4. **Superset slika:** gradi se lokalno sa ClickHouse i PostgreSQL drajverima.
 5. **Model za lokalni LLM** (samo ako je izabran):
    - vLLM: Hugging Face ime (podrazumevano `Qwen/Qwen3.6-35B-A3B`) → `models/hf/Qwen3.6-35B-A3B/`;
-   - Ollama: oznaka modela (podrazumevano `qwen3.6:35b-a3b`) → `models/ollama/`.
+   - Ollama: oznaka modela (podrazumevano `qwen3.5:4b`, ~3,4 GB) → `models/ollama/`.
    Oba alata prikazuju svoju progres liniju. Modeli ne ulaze u `.tar.gz`: ostaju u
    `models/` i prenose se zajedno sa folderom.
 6. **gum TUI** za x86_64 i arm64 → `tools/`.

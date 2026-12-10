@@ -88,14 +88,14 @@ Piše ga Opcija 1, a pri ponovnom pokretanju nudi postojeće vrednosti. U `.env`
 | `AI_MODE` | `external` / `local` | zaseban AI server ili kontejner na Hydra serveru |
 | `AI_ENGINE` | `vllm` / `ollama` | koji server modela |
 | `AI_LLM_BASE_URL` | `http://10.10.20.11:8000/v1` | OpenAI-kompatibilni API. Lokalno: `http://llm:8000/v1` (vLLM) ili `http://llm:11434/v1` (Ollama) |
-| `AI_LLM_MODEL` | `Qwen/Qwen3.6-35B-A3B` / `qwen3.6:35b-a3b` | tačan `id` iz `/v1/models` |
+| `AI_LLM_MODEL` | `Qwen/Qwen3.6-35B-A3B` | tačan `id` iz `/v1/models`; kod zasebnog servera bira se sa liste koju server vrati |
 | `AI_MAX_CONTEXT` | `131072` | max tokena konteksta (vLLM: ≤ `--max-model-len`; lokalni Ollama: `OLLAMA_CONTEXT_LENGTH`) |
 | `AI_MAX_OUTPUT` | `16384` | max tokena odgovora |
 | `VLLM_HF_REPO` | `Qwen/Qwen3.6-35B-A3B` | lokalni vLLM: Hugging Face ime modela |
 | `VLLM_MODEL_DIR` | `Qwen3.6-35B-A3B` | lokalni vLLM: folder u `models/hf/` |
 | `VLLM_TOOL_PARSER` / `VLLM_REASONING_PARSER` | `qwen3_coder` / `qwen3` | lokalni vLLM: menjati samo uz drugu porodicu modela |
 | `VLLM_EXTRA_ARGS` | `--gpu-memory-utilization 0.90` | lokalni vLLM: dodatni parametri (npr. `--tensor-parallel-size 2`) |
-| `OLLAMA_MODEL` | `qwen3.6:35b-a3b` | lokalni Ollama: model u `models/ollama/` |
+| `OLLAMA_MODEL` | `qwen3.5:4b` | lokalni Ollama: mali model (~3,4 GB, sa pozivanjem alata) u `models/ollama/` |
 | `OLLAMA_GPU` | `true` / `false` | lokalni Ollama: GPU ili samo CPU |
 
 ### ClickHouse (Storage server ili lokalni kontejner)
@@ -407,7 +407,7 @@ njega vLLM ili Ollama, na AI serveru ili lokalno.
 | AI server, vLLM | na AI serveru | vLLM mora imati `--enable-auto-tool-choice --tool-call-parser qwen3_coder --reasoning-parser qwen3` |
 | AI server, Ollama | na AI serveru | `OLLAMA_CONTEXT_LENGTH` ≥ `AI_MAX_CONTEXT`, `OLLAMA_HOST=0.0.0.0`; model sa oznakom „tools“ |
 | Lokalni vLLM | `models/hf/<VLLM_MODEL_DIR>/` (samo čitanje) | `config/llm/vllm-entrypoint.sh` slaže parametre; `HF_HUB_OFFLINE=1`; API ključ iz `secrets/llm_api_key` ako postoji |
-| Lokalni Ollama | `models/ollama/` | `OLLAMA_CONTEXT_LENGTH=${AI_MAX_CONTEXT}`, `OLLAMA_KEEP_ALIVE=-1`, `OLLAMA_NUM_PARALLEL=4` |
+| Lokalni Ollama | `models/ollama/` | podrazumevano `qwen3.5:4b` (~3,4 GB) i kontekst 32768; `OLLAMA_CONTEXT_LENGTH=${AI_MAX_CONTEXT}`, `OLLAMA_KEEP_ALIVE=-1`, `OLLAMA_NUM_PARALLEL=4` |
 
 **Promena modela lokalnog LLM-a:** dok ste online pokrenite Opciju 1 i unesite novo
 ime (model se preuzme pre pokretanja), ili ga preuzmite Opcijom 2. Za model druge

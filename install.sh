@@ -43,6 +43,8 @@ OUT_DIR="${SCRIPT_DIR}/out"
 BUNDLE_DIR="${SCRIPT_DIR}/offline-bundle"
 BUNDLE_FILE="${BUNDLE_DIR}/hydra-aiops-images.tar.gz"
 MODELS_DIR="${SCRIPT_DIR}/models"
+# Podrazumevani model za LOKALNI Ollama: mali (~3,4 GB), sa pozivanjem alata (tools)
+OLLAMA_LOCAL_DEFAULT="qwen3.5:4b"
 
 # Tajne koje skripta generiše automatski (openssl rand -hex 32 = 32 bajta entropije)
 GENERATED_SECRETS=(
@@ -790,7 +792,7 @@ option_online_staging() {
   if has_local ollama; then
     section "$(t "Model za lokalni Ollama" "Model for local Ollama")"
     local oref
-    ask oref "$(t "Ollama model (npr. qwen3.6:35b-a3b)" "Ollama model (e.g. qwen3.6:35b-a3b)")" "$(env_get OLLAMA_MODEL qwen3.6:35b-a3b)" '^[A-Za-z0-9._/:-]+$'
+    ask oref "$(t "Ollama model (preporuka ${OLLAMA_LOCAL_DEFAULT}, ~3,4 GB)" "Ollama model (recommended ${OLLAMA_LOCAL_DEFAULT}, ~3.4 GB)")" "$(env_get OLLAMA_MODEL "${OLLAMA_LOCAL_DEFAULT}")" '^[A-Za-z0-9._/:-]+$'
     if ollama_model_present "${oref}"; then
       ok "$(t "Model već postoji:" "Model already present:") ${oref}"
     else
@@ -954,7 +956,7 @@ collect_configuration() {
   AI_MODE="${ai_choice%%-*}"; AI_ENGINE="${ai_choice#*-}"
   VLLM_HF_REPO="$(env_get VLLM_HF_REPO Qwen/Qwen3.6-35B-A3B)"
   VLLM_MODEL_DIR="$(hf_dir_name "${VLLM_HF_REPO}")"
-  OLLAMA_MODEL="$(env_get OLLAMA_MODEL qwen3.6:35b-a3b)"
+  OLLAMA_MODEL="$(env_get OLLAMA_MODEL "${OLLAMA_LOCAL_DEFAULT}")"
   OLLAMA_GPU="$(env_get OLLAMA_GPU true)"
   VLLM_TOOL_PARSER="$(env_get VLLM_TOOL_PARSER qwen3_coder)"
   VLLM_REASONING_PARSER="$(env_get VLLM_REASONING_PARSER qwen3)"
@@ -970,22 +972,31 @@ collect_configuration() {
     ask AI_IP "$(t "IP adresa AI servera" "AI server IP address")" "${ai_ip}" "${re_ip}"
     ask AI_PORT "$(t "Port (vLLM 8000, Ollama 11434)" "Port (vLLM 8000, Ollama 11434)")" "${ai_port:-${ai_port_default}}" "${re_port}"
     AI_LLM_BASE_URL="http://${AI_IP}:${AI_PORT}/v1"
-    # Pokušaj automatskog otkrivanja imena modela
-    local detected_model=""
-    detected_model="$(curl -fsS --max-time 5 "${AI_LLM_BASE_URL}/models" 2>/dev/null \
-      | grep -oE '"id"[[:space:]]*:[[:space:]]*"[^"]+"' | head -n 1 | sed -E 's/.*"([^"]+)"$/\1/' || true)"
-    if [[ -n "${detected_model}" ]]; then
-      ok "$(t "AI server odgovara, model:" "AI server responds, model:") ${detected_model}"
-    else
-      warn "$(t "AI server trenutno ne odgovara na" "AI server does not respond at") ${AI_LLM_BASE_URL}/models — $(t "unesite ime modela ručno" "enter the model name manually")"
-    fi
-    local model_default="Qwen/Qwen3.6-35B-A3B"
-    [[ "${AI_ENGINE}" == "ollama" ]] && model_default="qwen3.6:35b-a3b"
-    local prev_model
+    # Model bira korisnik: lista modela koje AI server stvarno nudi (/v1/models)
+    local prev_model models_json found=() m
     prev_model="$(env_get AI_LLM_MODEL "")"
     [[ "$(env_get AI_ENGINE vllm)" != "${AI_ENGINE}" || "$(env_get AI_MODE external)" != "external" ]] && prev_model=""
-    ask AI_LLM_MODEL "$(t "Ime modela (kako ga vraća /v1/models)" "Model name (as returned by /v1/models)")" \
-      "${detected_model:-${prev_model:-${model_default}}}"
+    models_json="$(curl -fsS --max-time 5 "${AI_LLM_BASE_URL}/models" 2>/dev/null || true)"
+    while IFS= read -r m; do
+      [[ -n "${m}" ]] && found+=("${m}")
+    done < <(grep -oE '"id"[[:space:]]*:[[:space:]]*"[^"]+"' <<< "${models_json}" | sed -E 's/.*"([^"]+)"$/\1/')
+    if [[ "${#found[@]}" -gt 0 ]]; then
+      ok "$(t "AI server odgovara, modela:" "AI server responds, models:") ${#found[@]}"
+      local opts=() pick sel="${prev_model}"
+      [[ " ${found[*]} " == *" ${sel} "* ]] || sel="${found[0]}"
+      for m in "${found[@]}"; do opts+=("${m}|${m}"); done
+      opts+=("$(t "Drugi model — unesi ime ručno" "Another model — type the name")|__other__")
+      choose pick "$(t "Koji model koristi HolmesGPT?" "Which model should HolmesGPT use?")" "${sel}" "${opts[@]}"
+      if [[ "${pick}" == "__other__" ]]; then
+        ask AI_LLM_MODEL "$(t "Ime modela" "Model name")" "${prev_model}" '^[^[:space:]]+$'
+      else
+        AI_LLM_MODEL="${pick}"
+      fi
+    else
+      warn "$(t "AI server trenutno ne odgovara na" "AI server does not respond at") ${AI_LLM_BASE_URL}/models — $(t "unesite ime modela ručno" "enter the model name manually")"
+      ask AI_LLM_MODEL "$(t "Ime modela (kako ga vraća /v1/models)" "Model name (as returned by /v1/models)")" \
+        "${prev_model}" '^[^[:space:]]+$'
+    fi
     if [[ "${AI_ENGINE}" == "ollama" ]]; then
       hint "$(t "Ollama server: postavite OLLAMA_CONTEXT_LENGTH (npr. 131072) i OLLAMA_HOST=0.0.0.0, inače je kontekst premali za istragu." \
                 "Ollama server: set OLLAMA_CONTEXT_LENGTH (e.g. 131072) and OLLAMA_HOST=0.0.0.0, otherwise the context is too small.")"
@@ -1004,7 +1015,9 @@ collect_configuration() {
     AI_LLM_MODEL="${VLLM_HF_REPO}"
     AI_LLM_BASE_URL="http://llm:8000/v1"
   else
-    ask OLLAMA_MODEL "$(t "Ollama model (npr. qwen3.6:35b-a3b)" "Ollama model (e.g. qwen3.6:35b-a3b)")" "${OLLAMA_MODEL}" '^[A-Za-z0-9._/:-]+$'
+    hint "$(t "Lokalni Ollama: preporučen mali model do ~4 GB sa pozivanjem alata (${OLLAMA_LOCAL_DEFAULT}, ~3,4 GB)." \
+              "Local Ollama: a small model up to ~4 GB with tool calling is recommended (${OLLAMA_LOCAL_DEFAULT}, ~3.4 GB).")"
+    ask OLLAMA_MODEL "$(t "Ollama model" "Ollama model")" "${OLLAMA_MODEL}" '^[A-Za-z0-9._/:-]+$'
     local gpu_default="false"
     has_nvidia_gpu && gpu_default="true"
     [[ -n "$(env_get OLLAMA_GPU "")" ]] && gpu_default="$(env_get OLLAMA_GPU)"
@@ -1023,7 +1036,11 @@ collect_configuration() {
     AI_LLM_MODEL="${OLLAMA_MODEL}"
     AI_LLM_BASE_URL="http://llm:11434/v1"
   fi
-  ask AI_MAX_CONTEXT "$(t "Maks. kontekst u tokenima" "Max context tokens")" "$(env_get AI_MAX_CONTEXT 131072)" '^[0-9]+$'
+  local ctx_default=131072
+  # Mali lokalni model: manji kontekst = mnogo manje RAM-a (KV keš)
+  [[ "${AI_MODE}" == "local" && "${AI_ENGINE}" == "ollama" ]] && ctx_default=32768
+  [[ "$(env_get AI_MODE external)-$(env_get AI_ENGINE vllm)" == "${AI_MODE}-${AI_ENGINE}" ]] && ctx_default="$(env_get AI_MAX_CONTEXT "${ctx_default}")"
+  ask AI_MAX_CONTEXT "$(t "Maks. kontekst u tokenima" "Max context tokens")" "${ctx_default}" '^[0-9]+$'
 
   # ---------------------------------------------------------------- ClickHouse
   section "$(t "Arhiva (ClickHouse)" "Archive (ClickHouse)")"
@@ -1707,8 +1724,8 @@ option_healthcheck() {
     if grep -q '"tool_calls"' <<< "${tool_test}" && grep -q 'get_time' <<< "${tool_test}"; then
       hc_ok "$(t "Pozivanje alata (tool calling) radi" "Tool calling works")"
     elif [[ "${AI_ENGINE:-vllm}" == "ollama" ]]; then
-      hc_fail "$(t "Pozivanje alata NE radi — izaberite model sa oznakom \"tools\" (npr. qwen3.6:35b-a3b) i noviju verziju Ollama-e" \
-                    "Tool calling does NOT work — choose a model tagged \"tools\" (e.g. qwen3.6:35b-a3b) and a newer Ollama")"
+      hc_fail "$(t "Pozivanje alata NE radi — izaberite model sa oznakom \"tools\" (npr. ${OLLAMA_LOCAL_DEFAULT}) i noviju verziju Ollama-e" \
+                    "Tool calling does NOT work — choose a model tagged \"tools\" (e.g. ${OLLAMA_LOCAL_DEFAULT}) and a newer Ollama")"
     else
       hc_fail "$(t "Pozivanje alata NE radi — vLLM mora da radi sa: --enable-auto-tool-choice --tool-call-parser qwen3_coder --reasoning-parser qwen3" \
                     "Tool calling does NOT work — vLLM must run with: --enable-auto-tool-choice --tool-call-parser qwen3_coder --reasoning-parser qwen3")"
