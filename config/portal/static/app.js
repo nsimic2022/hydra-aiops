@@ -32,13 +32,13 @@
       role: "Centrala za alarme: spaja duplikate, grupiše povezane alarme u incident i pokreće workflow — AI istragu, email i arhivu.",
       where: "Hydra server (kontejner)", ports: "8080 API, 3000 UI" },
     { id: "holmes", code: "H/03", name: "HolmesGPT", group: "ai", x: 640, y: 110,
-      role: "AI detektiv. Za svaki ozbiljan alarm samo ČITA Zabbix, NetBox, ClickHouse i Kubernetes i traži najverovatniji uzrok. Nikada ništa ne menja.",
+      role: "AI detektiv. Za svaki High/Disaster alarm samo ČITA Zabbix, NetBox, ClickHouse i Kubernetes i traži najverovatniji uzrok. Nikada ništa ne menja. Nema svoj web interfejs: radi u pozadini, a njegove analize su u panelu „Aktuelni incidenti“ desno, u emailu i u Superset-u.",
       where: "Hydra server (kontejner, bez rute spolja)", ports: "5050 (samo interno)" },
     { id: "vllm", code: "H/04", name: "vLLM", group: "ai", x: 900, y: 110,
-      role: "Lokalni jezički model (vLLM ili Ollama). HolmesGPT ga pita šta da proveri i kako da protumači podatke.",
+      role: "Jezički model (vLLM ili Ollama). HolmesGPT ga pita šta da proveri i kako da protumači podatke. Nema web interfejs (samo API za HolmesGPT).",
       where: "AI server", ports: "8000 (/v1)" },
     { id: "email", code: "H/05", name: "Email L2/L3", group: "alert", x: 210, y: 290,
-      role: "Keep šalje alarm i gotovu AI analizu dežurnim inženjerima preko internog SMTP servera.",
+      role: "Keep šalje alarm i gotovu AI analizu dežurnim inženjerima preko internog SMTP servera. Nema web interfejs — to je samo izlaz ka vašem mail serveru.",
       where: "Interni SMTP (postoji)", ports: "587 / 25" },
     { id: "netbox", code: "H/06", name: "NetBox", group: "data", x: 800, y: 290,
       role: "Mapa mreže (Source of Truth): uređaji, portovi, kablovi, VLAN-ovi, IP adrese i rekovi. HolmesGPT ga čita samo GET zahtevima.",
@@ -46,14 +46,14 @@
     { id: "k8s", code: "H/07", name: "Kubernetes", group: "src", x: 1060, y: 290,
       role: "Klaster koji HolmesGPT može da pregleda kroz ServiceAccount sa ClusterRole „view“ (bez pristupa tajnama).",
       where: "Kubernetes API (postoji)", ports: "6443" },
-    { id: "devices", code: "H/08", name: "Mrežna oprema", group: "src", x: 120, y: 470,
-      role: "Switch-evi, ruteri, firewall-i i serveri šalju syslog Vector-u na Hydra serveru.",
+    { id: "devices", code: "H/08", name: "Syslog izvori", group: "src", x: 120, y: 470,
+      role: "Uređaji koji ŠALJU logove (syslog): switch-evi, ruteri, firewall-i, serveri. Nije isto što i NetBox: NetBox je spisak i opis opreme, a ovo su sami uređaji i njihovi logovi koji stižu u Vector na portu 514.",
       where: "Data centar", ports: "514 udp/tcp → Hydra" },
     { id: "vector", code: "H/09", name: "Vector", group: "data", x: 380, y: 470,
-      role: "Prima logove, odbacuje šum (INFO/DEBUG), čuva ih u disk baferu i u paketima upisuje u ClickHouse. Prima i AI izveštaje iz Keep-a.",
+      role: "Prima logove, odbacuje šum (INFO/DEBUG), čuva ih u disk baferu i u paketima upisuje u ClickHouse. Prima i AI izveštaje iz Keep-a. Nema web interfejs (radi u pozadini).",
       where: "Hydra server (kontejner)", ports: "514, 8687 (spolja) · 8688/8689 (interno)" },
     { id: "clickhouse", code: "H/10", name: "ClickHouse", group: "data", x: 640, y: 470,
-      role: "Arhiva: logovi (90 dana), AI izveštaji i istorija alarma (2 godine). Stari podaci se brišu automatski.",
+      role: "Arhiva: logovi (90 dana), AI izveštaji i istorija alarma (2 godine). Stari podaci se brišu automatski. Nema svoj web interfejs: podaci se pregledaju u Superset-u (SQL Lab, dashboard-i).",
       where: "Storage server", ports: "8123 HTTP, 9000 native" },
     { id: "superset", code: "H/11", name: "Superset", group: "data", x: 900, y: 470,
       role: "Izveštaji i grafikoni: trendovi kvarova, MTTR, „bučni“ uređaji i arhiva AI analiza.",
@@ -461,8 +461,8 @@
   // ---------------------------------------------------------------------------
   // Klik: otvori alat ili prikaži detalje
   // ---------------------------------------------------------------------------
-  const drawer = document.getElementById("drawer");
-  const scrim = document.getElementById("scrim");
+  const sideInc = document.getElementById("side-incidents");
+  const sideDetail = document.getElementById("side-detail");
 
   function activate(id) {
     const url = status?.urls?.[id];
@@ -470,7 +470,7 @@
     openDrawer(id);
   }
 
-  function openDrawer(id) {
+  function openDrawer(id, refresh = false) {
     const n = NODE[id];
     const svc = status?.services?.[id] || { state: "unknown", detail: "nema podataka" };
     document.getElementById("drawer-code").textContent = `${n.code.replace("/", " / ")} · ${groupName(n.group)}`;
@@ -505,20 +505,142 @@
     const url = status?.urls?.[id];
     open.hidden = !url;
     if (url) open.href = url;
-    drawer.classList.add("open");
-    drawer.setAttribute("aria-hidden", "false");
-    scrim.hidden = false;
-    document.getElementById("drawer-close").focus();
+    openDetailId = id;
+    sideInc.hidden = true;
+    sideDetail.hidden = false;
+    if (!refresh) {
+      document.getElementById("side").scrollTop = 0;
+      document.getElementById("side-back").focus();
+    }
   }
 
+  // Povratak na listu incidenata (dugme, Esc)
   function closeDrawer() {
-    drawer.classList.remove("open");
-    drawer.setAttribute("aria-hidden", "true");
-    scrim.hidden = true;
+    openDetailId = null;
+    sideDetail.hidden = true;
+    sideInc.hidden = false;
   }
-  document.getElementById("drawer-close").addEventListener("click", closeDrawer);
-  scrim.addEventListener("click", closeDrawer);
+  let openDetailId = null;
+  document.getElementById("side-back").addEventListener("click", closeDrawer);
   document.addEventListener("keydown", (ev) => { if (ev.key === "Escape") closeDrawer(); });
+
+  // ---------------------------------------------------------------------------
+  // Aktuelni incidenti (desni panel) — Zabbix nivoi i boje + HolmesGPT analiza
+  // ---------------------------------------------------------------------------
+  const SEV = {
+    critical: { label: "DISASTER", cls: "sev-disaster", rank: 0 },
+    high:     { label: "HIGH", cls: "sev-high", rank: 1 },
+    warning:  { label: "WARNING", cls: "sev-warning", rank: 2 },
+    info:     { label: "INFORMATION", cls: "sev-info", rank: 3 },
+    low:      { label: "NOT CLASSIFIED", cls: "sev-low", rank: 4 },
+  };
+  const sevOf = (s) => SEV[s] || SEV.low;
+  const expanded = new Set();     // incidenti kojima je otvorena cela AI analiza
+  let lastIncKey = "";
+
+  (function renderSevLegend() {
+    const box = document.getElementById("sev-legend");
+    for (const k of ["critical", "high", "warning", "info", "low"]) {
+      const sp = document.createElement("span");
+      sp.className = SEV[k].cls;
+      const i = document.createElement("i");
+      sp.append(i, document.createTextNode(SEV[k].label));
+      box.appendChild(sp);
+    }
+  })();
+
+  function ago(ts) {
+    if (!ts) return "";
+    const d = Math.max(0, Math.round(Date.now() / 1000 - ts));
+    if (d < 60) return `pre ${d} s`;
+    if (d < 3600) return `pre ${Math.round(d / 60)} min`;
+    if (d < 86400) return `pre ${Math.floor(d / 3600)} h ${Math.round((d % 3600) / 60)} min`;
+    return `pre ${Math.floor(d / 86400)} d`;
+  }
+
+  function renderIncidents(s) {
+    const list = document.getElementById("inc-list");
+    const inc = Array.isArray(s.incidents) ? s.incidents : [];
+    const count = document.getElementById("inc-count");
+    count.textContent = String(inc.length);
+    count.classList.toggle("hot", inc.some((x) => x.severity === "critical" || x.severity === "high"));
+
+    // Ponovo crtamo samo kada se nešto promeni (i na 30 s zbog "pre X min")
+    const key = JSON.stringify([inc.map((x) => [x.id, x.severity, x.ai_ts]), [...expanded],
+      Math.floor(Date.now() / 30000), s.services?.clickhouse?.state, s.zabbix_configured]);
+    if (key === lastIncKey) return;
+    lastIncKey = key;
+    list.replaceChildren();
+
+    if (inc.length === 0) {
+      const empty = document.createElement("div");
+      empty.className = "inc-empty";
+      const big = Object.assign(document.createElement("span"), { className: "big", textContent: "✓" });
+      let msg = "Nema aktivnih incidenata.";
+      if (s.services?.clickhouse?.state !== "ok" && !DEMO) {
+        big.textContent = "…"; big.style.color = "var(--dim)";
+        msg = "Incidenti se čitaju iz ClickHouse-a, koji trenutno nije dostupan ili nije podešen.";
+      } else if (s.zabbix_configured === false) {
+        big.textContent = "…"; big.style.color = "var(--dim)";
+        msg = "Zabbix još nije povezan. Incidenti se pojavljuju ovde čim stigne prvi alarm (Zabbix → Keep).";
+      }
+      empty.append(big, document.createTextNode(msg));
+      list.appendChild(empty);
+      return;
+    }
+
+    for (const x of inc) {
+      const sev = sevOf(x.severity);
+      const card = document.createElement("article");
+      card.className = `inc ${sev.cls}`;
+
+      const top = document.createElement("div");
+      top.className = "inc-top";
+      top.append(
+        Object.assign(document.createElement("span"), { className: "sev-badge", textContent: sev.label }),
+        Object.assign(document.createElement("span"), { className: "inc-age", textContent: ago(x.started_ts) }),
+      );
+      const name = Object.assign(document.createElement("div"), { className: "inc-name", textContent: x.name || "(bez naziva)" });
+      const host = Object.assign(document.createElement("div"), { className: "inc-host", textContent: x.host || "—" });
+
+      const ai = document.createElement("div");
+      ai.className = "inc-ai";
+      const tag = document.createElement("div");
+      tag.className = "ai-tag";
+      const tdot = document.createElement("span");
+      tag.append(tdot, document.createTextNode("HOLMESGPT"));
+      ai.appendChild(tag);
+
+      if (x.ai_analysis) {
+        tdot.className = "dot ok";
+        tag.appendChild(Object.assign(document.createElement("span"), { className: "inc-age", textContent: `· ${ago(x.ai_ts)}` }));
+        const open = expanded.has(x.id);
+        const p = Object.assign(document.createElement("p"), { className: `ai-text${open ? "" : " clamp"}`, textContent: x.ai_analysis });
+        ai.appendChild(p);
+        if (x.ai_analysis.length > 280) {
+          const more = Object.assign(document.createElement("button"), {
+            type: "button", className: "ai-more", textContent: open ? "▲ skrati" : "▼ cela analiza",
+          });
+          more.addEventListener("click", () => {
+            if (expanded.has(x.id)) expanded.delete(x.id); else expanded.add(x.id);
+            lastIncKey = "";
+            renderIncidents(status);
+          });
+          ai.appendChild(more);
+        }
+      } else if (x.severity === "critical" || x.severity === "high") {
+        tdot.className = "dot warn";
+        ai.appendChild(Object.assign(document.createElement("p"), { className: "ai-wait",
+          textContent: "Istraga u toku… (analiza obično stiže za 1–5 min)" }));
+      } else {
+        tdot.className = "dot";
+        ai.appendChild(Object.assign(document.createElement("p"), { className: "ai-wait",
+          textContent: "AI analiza se pokreće samo za High i Disaster." }));
+      }
+      card.append(top, name, host, ai);
+      list.appendChild(card);
+    }
+  }
 
   const groupName = (g) => ({ src: "IZVOR", alert: "ALARMI", ai: "AI", data: "PODACI", auto: "AUTOMATIZACIJA" }[g] || g);
 
@@ -543,6 +665,8 @@
     const m = s.metrics || {};
     updateHolmesBusy(m);
     applyStatus(s);
+    renderIncidents(s);
+    if (openDetailId) openDrawer(openDetailId, true);   // osveži detalje ako su otvoreni
     onNewData(m);
     updateLogStream(m.logs_per_min);
     const stale = (s.age_s || 0) > 60;
@@ -583,6 +707,8 @@
         clickhouse: svc("ok", "22 ms upit", 6), superset: svc("ok", "radi", 15), authelia: svc("ok", "SSO radi", 3),
         rundeck: svc("warn", "pokreće se", 0), stackstorm: svc("ok", "radi", 11),
       },
+      zabbix_configured: true,
+      incidents: demoIncidents(),
       metrics: {
         logs_per_min: 300 + Math.floor(Math.random() * 80), alerts_15m: 17, alerts_active: 6,
         alerts_firing_total: demo.firing, alerts_high_total: demo.high, ai_reports_today: demo.reports,
@@ -590,6 +716,25 @@
         last_high_alert_ts: demo.lastHigh || Date.now() / 1000 - 900,
       },
     };
+  }
+
+  function demoIncidents() {
+    const now = Date.now() / 1000;
+    return [
+      { id: "d1", severity: "critical", name: "Interface Gi1/0/24 down (uplink ka core-sw-02)", host: "access-sw-17",
+        started_ts: now - 420, ai_ts: now - 180,
+        ai_analysis: "Najverovatniji uzrok: fizički prekid na uplink portu Gi1/0/24.\n\n" +
+          "Dokazi:\n• Syslog 07:41:12 — LINK-3-UPDOWN Gi1/0/24 down, bez prethodnih CRC grešaka.\n" +
+          "• NetBox: Gi1/0/24 je povezan kablom #A-1182 na core-sw-02 Te1/1/7 (rek R14).\n" +
+          "• Zabbix: core-sw-02 Te1/1/7 je takođe down u istom trenutku → problem je na kablu ili optici, ne na konfiguraciji.\n\n" +
+          "Predlog za L2: proveriti SFP i kabl #A-1182 u reku R14; redundantni uplink Gi1/0/23 radi, saobraćaj nije prekinut." },
+      { id: "d2", severity: "high", name: "Visoko opterećenje CPU (>90 % 10 min)", host: "fw-edge-01",
+        started_ts: now - 95, ai_ts: 0, ai_analysis: "" },
+      { id: "d3", severity: "warning", name: "Disk /var popunjen 85 %", host: "app-srv-04",
+        started_ts: now - 3600 * 3, ai_ts: 0, ai_analysis: "" },
+      { id: "d4", severity: "info", name: "Konfiguracija promenjena (SNMP trap)", host: "dist-sw-03",
+        started_ts: now - 3600 * 7, ai_ts: 0, ai_analysis: "" },
+    ];
   }
 
   // ---------------------------------------------------------------------------

@@ -228,27 +228,92 @@ FORMAT JSON
 """
 
 
-def probe_clickhouse() -> tuple[dict[str, Any], dict[str, Any]]:
+# Aktuelni incidenti: Zabbix događaji čije je poslednje stanje "firing" (poslednjih 7 dana),
+# uz najnoviju HolmesGPT analizu za isti Zabbix event. Najozbiljniji i najnoviji prvi.
+INCIDENTS_SQL = """
+SELECT
+  e.zabbix_event_id                         AS id,
+  e.alert_name                              AS name,
+  e.host                                    AS host,
+  e.severity                                AS severity,
+  toUnixTimestamp(e.started_at)             AS started_ts,
+  substring(r.ai_analysis, 1, 6000)         AS ai_analysis,
+  toUnixTimestamp(r.ai_created_at)          AS ai_ts
+FROM
+(
+  SELECT zabbix_event_id,
+         argMax(alert_name, event_time)        AS alert_name,
+         argMax(host, event_time)              AS host,
+         argMax(severity, event_time)          AS severity,
+         argMax(status, event_time)            AS last_status,
+         minIf(event_time, status = 'firing')  AS started_at
+  FROM hydra.alert_events
+  WHERE event_time > now() - INTERVAL 7 DAY AND zabbix_event_id != ''
+  GROUP BY zabbix_event_id
+  HAVING last_status = 'firing'
+) AS e
+LEFT JOIN
+(
+  SELECT zabbix_event_id,
+         argMax(ai_analysis, created_at) AS ai_analysis,
+         max(created_at)                 AS ai_created_at
+  FROM hydra.ai_reports
+  WHERE created_at > now() - INTERVAL 7 DAY AND zabbix_event_id != ''
+  GROUP BY zabbix_event_id
+) AS r ON r.zabbix_event_id = e.zabbix_event_id
+ORDER BY multiIf(e.severity = 'critical', 0, e.severity = 'high', 1, e.severity = 'warning', 2,
+                 e.severity = 'info', 3, 4), e.started_at DESC
+LIMIT 50
+FORMAT JSON
+"""
+
+
+def fetch_incidents(base: str, auth: str) -> list[dict[str, Any]]:
+    query = urllib.parse.urlencode({"query": INCIDENTS_SQL})
+    ok, _code, _ms, body = http_probe(f"{base}/?{query}", headers={"Authorization": f"Basic {auth}"})
+    if not ok:
+        return []
+    try:
+        rows = json.loads(body)["data"]
+    except (ValueError, KeyError):
+        return []
+    out = []
+    for r in rows:
+        ai_ts = int(r.get("ai_ts") or 0)
+        out.append({
+            "id": str(r.get("id", "")),
+            "name": str(r.get("name", "")),
+            "host": str(r.get("host", "")),
+            "severity": str(r.get("severity", "")).lower(),
+            "started_ts": int(r.get("started_ts") or 0),
+            # Bez analize LEFT JOIN vraća prazan string i 1970 → tretiramo kao "nema"
+            "ai_analysis": str(r.get("ai_analysis") or "") if ai_ts > 0 else "",
+            "ai_ts": ai_ts if ai_ts > 0 else 0,
+        })
+    return out
+
+
+def probe_clickhouse() -> tuple[dict[str, Any], dict[str, Any], list[dict[str, Any]]]:
     host = ENV("CLICKHOUSE_HOST", "")
     port = ENV("CLICKHOUSE_HTTP_PORT", "8123")
     if not host:
-        return result("disabled", "nije podešen"), {}
+        return result("disabled", "nije podešen"), {}, []
     base = f"http://{host}:{port}"
     ok, code, ms, _ = http_probe(f"{base}/ping")
     if not ok:
         where = "lokalni ClickHouse" if CLICKHOUSE_MODE == "local" else "Storage server"
-        return result("down", f"{where} ne odgovara (HTTP {code or '—'})", ms), {}
+        return result("down", f"{where} ne odgovara (HTTP {code or '—'})", ms), {}, []
     auth = base64.b64encode(f"hydra_ro:{read_secret('ch_ro_password')}".encode()).decode()
     query = urllib.parse.urlencode({"query": METRICS_SQL})
     ok, code, ms_q, body = http_probe(f"{base}/?{query}", headers={"Authorization": f"Basic {auth}"})
     if not ok:
-        return result("warn", f"radi, ali hydra_ro ne može da čita (HTTP {code})", ms), {}
+        return result("warn", f"radi, ali hydra_ro ne može da čita (HTTP {code})", ms), {}, []
     try:
         row = json.loads(body)["data"][0]
         metrics = {k: int(v) if str(v).lstrip("-").isdigit() else v for k, v in row.items()}
     except (ValueError, KeyError, IndexError):
-        return result("warn", "neočekivan odgovor", ms), {}
-    return result("ok", f"{ms_q:.0f} ms upit", ms), metrics
+        return result("warn", "neočekivan odgovor", ms), {}, []
+    return result("ok", f"{ms_q:.0f} ms upit", ms), metrics, fetch_incidents(base, auth)
 
 
 # -----------------------------------------------------------------------------
@@ -291,6 +356,7 @@ def collect() -> dict[str, Any]:
 
     services: dict[str, Any] = {}
     metrics: dict[str, Any] = {}
+    incidents: list[dict[str, Any]] = []
     with concurrent.futures.ThreadPoolExecutor(max_workers=12) as pool:
         futures = {pool.submit(fn): name for name, fn in probes.items()}
         ch_future = pool.submit(probe_clickhouse)
@@ -301,7 +367,7 @@ def collect() -> dict[str, Any]:
             except Exception as exc:  # noqa: BLE001 — provera nikad ne sme da obori portal
                 services[name] = result("down", f"greška provere: {type(exc).__name__}")
         try:
-            services["clickhouse"], metrics = ch_future.result()
+            services["clickhouse"], metrics, incidents = ch_future.result()
         except Exception as exc:  # noqa: BLE001
             services["clickhouse"] = result("down", f"greška provere: {type(exc).__name__}")
 
@@ -334,6 +400,8 @@ def collect() -> dict[str, Any]:
         "urls": tool_urls(),
         "services": services,
         "metrics": metrics,
+        "incidents": incidents,
+        "zabbix_configured": bool(ENV("ZABBIX_API_URL", "")),
     }
 
 

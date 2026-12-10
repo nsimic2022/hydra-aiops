@@ -4,118 +4,120 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="color-scheme" content="dark">
-  <title>Hydra AIOps — mapa sistema</title>
+  <title>HYDRA AIOps</title>
   <link rel="icon" href="/favicon.svg" type="image/svg+xml">
   <link rel="stylesheet" href="/app.css">
 </head>
 <body>
-  <div class="page">
 
-    <!-- ================= Gornja traka ================= -->
-    <header class="topbar">
-      <div class="meta mono">
-        <span class="accent">01 / 01</span>
-        <span class="sep">·</span> HYDRA
-        <span class="sep">·</span> AIOPS CONTROL PLANE
-        <span id="demo-flag" class="demo-flag" hidden>DEMO PODACI</span>
-      </div>
+  <!-- ================= Gornja traka (cela širina) ================= -->
+  <header class="topbar">
+    <!-- Mesto za buduće prečice (najčešće korišćeni alati) -->
+    <nav class="shortcuts" id="shortcuts" aria-label="Prečice"></nav>
+    <div class="topbar-right">
+      <span id="demo-flag" class="demo-flag mono" hidden>DEMO PODACI</span>
       <div class="pill mono" id="overall-pill" aria-live="polite">
         <span class="dot" id="overall-dot"></span>
         <span id="overall-text">PROVERAVAM…</span>
       </div>
-    </header>
+    </div>
+  </header>
 
-    <!-- ================= Naslov ================= -->
-    <section class="hero" aria-labelledby="hero-title">
-      <div class="halo" aria-hidden="true"></div>
-      <h1 id="hero-title" class="hero-title" data-text="HYDRA AIOPS">HYDRA AIOPS</h1>
-      <div class="divider mono" aria-hidden="true">
-        <span class="line"></span><span class="chev">›</span>
-        <span class="code">H / 01</span>
-        <span class="chev">‹</span><span class="line"></span>
-      </div>
-      <p class="subtitle mono">ALARM &#183; AI ISTRAGA &#183; INŽENJER</p>
-      <p class="tagline">
-        Lokalna AIOps platforma za L2/L3 tim —
-        <span class="t-src">Zabbix</span> <span class="t-sep">·</span>
-        <span class="t-alert">Keep</span> <span class="t-sep">·</span>
-        <span class="t-ai">HolmesGPT</span> <span class="t-sep">·</span>
-        <span class="t-data">NetBox</span> <span class="t-sep">·</span>
-        <span class="t-data">ClickHouse</span>
-      </p>
-      <p class="tagline-sub mono">AI SAMO ČITA · INŽENJER ODLUČUJE</p>
-    </section>
+  <div class="layout">
 
-    <!-- ================= Mapa sistema ================= -->
-    <section class="panel" aria-labelledby="map-title">
-      <span class="corner tl" aria-hidden="true"></span><span class="corner tr" aria-hidden="true"></span>
-      <span class="corner bl" aria-hidden="true"></span><span class="corner br" aria-hidden="true"></span>
-
-      <div class="panel-head">
-        <div>
-          <p class="eyebrow mono"><span class="accent">MAPA</span> · KAKO RADI · UŽIVO</p>
-          <h2 id="map-title" class="panel-title">Tok od alarma do izveštaja</h2>
+    <!-- ================= Levo: naslov, mapa, alati ================= -->
+    <main class="main">
+      <section class="hero" aria-labelledby="hero-title">
+        <div class="halo" aria-hidden="true"></div>
+        <h1 id="hero-title" class="hero-title" data-text="HYDRA AIOps">HYDRA AIOps</h1>
+        <div class="divider mono" aria-hidden="true">
+          <span class="line"></span><span class="chev">›</span>
+          <span class="code">CONTROL PLANE</span>
+          <span class="chev">‹</span><span class="line"></span>
         </div>
-        <ul class="legend mono" aria-label="Legenda">
-          <li><span class="lg lg-flow"></span>tok podataka</li>
-          <li><span class="lg lg-ro"></span>AI samo čita</li>
-          <li><span class="lg lg-pkt"></span>stvarni događaj</li>
-        </ul>
-      </div>
+      </section>
 
-      <div class="map-wrap">
-        <svg id="map" viewBox="0 0 1200 630" role="group" aria-label="Interaktivna mapa komponenti Hydra AIOps"></svg>
-      </div>
+      <section class="panel" aria-labelledby="map-title">
+        <span class="corner tl" aria-hidden="true"></span><span class="corner tr" aria-hidden="true"></span>
+        <span class="corner bl" aria-hidden="true"></span><span class="corner br" aria-hidden="true"></span>
 
-      <p class="map-hint mono">Klik na kocku otvara alat u novom tabu · kocke bez web interfejsa prikazuju detalje · tačke se kreću samo kada se nešto stvarno desi</p>
-
-      <!-- Statusna traka -->
-      <div class="stats" role="list">
-        <div class="stat" role="listitem"><span class="stat-k mono">ALARMI · 15 MIN</span><span class="stat-v" id="m-alerts15">—</span></div>
-        <div class="stat" role="listitem"><span class="stat-k mono">AKTIVNI ALARMI</span><span class="stat-v" id="m-active">—</span></div>
-        <div class="stat" role="listitem"><span class="stat-k mono">AI IZVEŠTAJI DANAS</span><span class="stat-v" id="m-ai">—</span></div>
-        <div class="stat" role="listitem"><span class="stat-k mono">LOGOVI / MIN</span><span class="stat-v" id="m-logs">—</span></div>
-        <div class="stat" role="listitem"><span class="stat-k mono">POSLEDNJA AI ANALIZA</span><span class="stat-v" id="m-lastai">—</span></div>
-        <div class="stat live" role="listitem">
-          <span class="stat-k mono">LIVE</span>
-          <span class="stat-v mono"><span class="dot" id="live-dot"></span><span id="live-text">—</span></span>
+        <div class="panel-head">
+          <div>
+            <p class="eyebrow mono"><span class="accent">MAPA</span> · KAKO RADI · UŽIVO</p>
+            <h2 id="map-title" class="panel-title">Tok od alarma do izveštaja</h2>
+          </div>
+          <ul class="legend mono" aria-label="Legenda">
+            <li><span class="lg lg-flow"></span>tok podataka</li>
+            <li><span class="lg lg-ro"></span>AI samo čita</li>
+            <li><span class="lg lg-pkt"></span>stvarni događaj</li>
+          </ul>
         </div>
-      </div>
-    </section>
 
-    <!-- ================= Brzi pristup ================= -->
-    <section aria-labelledby="quick-title">
-      <p class="eyebrow mono section-eyebrow" id="quick-title"><span class="accent">BRZI PRISTUP</span> · ALATI SA WEB INTERFEJSOM</p>
-      <div class="cards" id="cards"></div>
-    </section>
+        <div class="map-wrap">
+          <svg id="map" viewBox="0 0 1200 630" role="group" aria-label="Interaktivna mapa komponenti Hydra AIOps"></svg>
+        </div>
 
-    <footer class="footer mono">
-      <span><span class="dot ok"></span> SSO · AUTHELIA</span>
-      <span class="sep">·</span>
-      <span>READ-ONLY AI</span>
-      <span class="sep">·</span>
-      <span>AIR-GAPPED</span>
-      <span class="sep">·</span>
-      <a href="#" id="logout-link">ODJAVA</a>
-    </footer>
+        <p class="map-hint mono">Klik na kocku otvara alat u novom tabu · kocke bez web interfejsa prikazuju detalje desno · tačke se kreću samo kada se nešto stvarno desi</p>
+
+        <div class="stats" role="list">
+          <div class="stat" role="listitem"><span class="stat-k mono">ALARMI · 15 MIN</span><span class="stat-v" id="m-alerts15">—</span></div>
+          <div class="stat" role="listitem"><span class="stat-k mono">AKTIVNI ALARMI</span><span class="stat-v" id="m-active">—</span></div>
+          <div class="stat" role="listitem"><span class="stat-k mono">AI IZVEŠTAJI DANAS</span><span class="stat-v" id="m-ai">—</span></div>
+          <div class="stat" role="listitem"><span class="stat-k mono">LOGOVI / MIN</span><span class="stat-v" id="m-logs">—</span></div>
+          <div class="stat" role="listitem"><span class="stat-k mono">POSLEDNJA AI ANALIZA</span><span class="stat-v" id="m-lastai">—</span></div>
+          <div class="stat live" role="listitem">
+            <span class="stat-k mono">LIVE</span>
+            <span class="stat-v mono"><span class="dot" id="live-dot"></span><span id="live-text">—</span></span>
+          </div>
+        </div>
+      </section>
+
+      <section aria-labelledby="quick-title">
+        <p class="eyebrow mono section-eyebrow" id="quick-title"><span class="accent">BRZI PRISTUP</span> · ALATI SA WEB INTERFEJSOM</p>
+        <div class="cards" id="cards"></div>
+      </section>
+
+      <footer class="footer mono">
+        <span><span class="dot ok"></span> SSO · AUTHELIA</span>
+        <span class="sep">·</span>
+        <span>READ-ONLY AI</span>
+        <span class="sep">·</span>
+        <span>AIR-GAPPED</span>
+        <span class="sep">·</span>
+        <a href="#" id="logout-link">ODJAVA</a>
+      </footer>
+    </main>
+
+    <!-- ================= Desno: uvek otvoren panel ================= -->
+    <aside class="side" id="side" aria-label="Incidenti i detalji">
+
+      <!-- Aktuelni incidenti (podrazumevani prikaz) -->
+      <section id="side-incidents" aria-labelledby="inc-title">
+        <div class="side-head">
+          <p class="eyebrow mono"><span class="accent">UŽIVO</span> · ZABBIX + HOLMESGPT</p>
+          <h3 id="inc-title" class="side-title">Aktuelni incidenti <span class="inc-count mono" id="inc-count">0</span></h3>
+          <div class="sev-legend mono" id="sev-legend" aria-label="Nivoi ozbiljnosti"></div>
+        </div>
+        <div class="inc-list" id="inc-list" aria-live="polite"></div>
+      </section>
+
+      <!-- Detalji komponente (posle klika na kocku bez web interfejsa) -->
+      <section id="side-detail" hidden aria-labelledby="drawer-title">
+        <button class="back mono" id="side-back" type="button">← AKTUELNI INCIDENTI</button>
+        <p class="eyebrow mono" id="drawer-code">H / 00</p>
+        <h3 id="drawer-title" class="side-title">—</h3>
+        <p class="drawer-role" id="drawer-role"></p>
+        <dl class="drawer-dl mono">
+          <dt>STANJE</dt><dd><span class="dot" id="drawer-dot"></span><span id="drawer-state">—</span></dd>
+          <dt>DETALJ</dt><dd id="drawer-detail">—</dd>
+          <dt>ODZIV</dt><dd id="drawer-latency">—</dd>
+          <dt>GDE RADI</dt><dd id="drawer-where">—</dd>
+          <dt>PORTOVI</dt><dd id="drawer-ports">—</dd>
+        </dl>
+        <a class="btn" id="drawer-open" href="#" target="_blank" rel="noopener noreferrer" hidden>Otvori alat ↗</a>
+      </section>
+    </aside>
   </div>
-
-  <!-- ================= Detalji komponente ================= -->
-  <aside class="drawer" id="drawer" aria-hidden="true" aria-labelledby="drawer-title">
-    <button class="drawer-close" id="drawer-close" type="button" aria-label="Zatvori">×</button>
-    <p class="eyebrow mono" id="drawer-code">H / 00</p>
-    <h3 id="drawer-title">—</h3>
-    <p class="drawer-role" id="drawer-role"></p>
-    <dl class="drawer-dl mono">
-      <dt>STANJE</dt><dd><span class="dot" id="drawer-dot"></span><span id="drawer-state">—</span></dd>
-      <dt>DETALJ</dt><dd id="drawer-detail">—</dd>
-      <dt>ODZIV</dt><dd id="drawer-latency">—</dd>
-      <dt>GDE RADI</dt><dd id="drawer-where">—</dd>
-      <dt>PORTOVI</dt><dd id="drawer-ports">—</dd>
-    </dl>
-    <a class="btn" id="drawer-open" href="#" target="_blank" rel="noopener noreferrer" hidden>Otvori alat ↗</a>
-  </aside>
-  <div class="scrim" id="scrim" hidden></div>
 
   <script src="/app.js"></script>
 </body>
