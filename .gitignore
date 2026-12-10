@@ -37,3 +37,6 @@ tools/
 
 # Modeli za lokalni LLM (desetine GB; prenose se zajedno sa folderom)
 models/
+
+# Izveštaji dijagnostike (diag.sh)
+diag/

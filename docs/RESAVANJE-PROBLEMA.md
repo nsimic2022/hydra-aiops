@@ -11,9 +11,23 @@ zamenjene oznakama:
 | `<korisnik>` | vaš Linux korisnik na Hydra serveru |
 | `/opt/hydra-aiops` | folder u koji je kloniran repozitorijum |
 
-Uvek prvo: **Opcija 3** (`sudo ./install.sh 3`). Za tok logova i portal postoji i
-kratka provera koja sve uradi sama (pošalje test logove, proveri ClickHouse, portal i
-Vector): **`sudo ./diag.sh`** (bez slanja logova: `sudo ./diag.sh nolog`).
+Uvek prvo: **`sudo ./diag.sh`**, potpuna dijagnostika u jednoj komandi:
+
+| Komanda | Šta radi |
+|---|---|
+| `sudo ./diag.sh` | sve provere + test toka logova (pošalje 60 test logova na port 514) |
+| `sudo ./diag.sh quick` | sve provere, bez slanja test logova |
+| `sudo ./diag.sh logs` | samo tok logova: syslog → Vector → ClickHouse → portal |
+
+Proverava redom: sistem (disk, memorija, verzija, prava na `secrets/`), sve kontejnere
+(i broj restarta), web alate kroz Traefik (bez DNS-a), prijavu (AD ili lokalni admin),
+StackStorm prijavu, Superset (greške 500), Keep i Zabbix, NetBox, HolmesGPT i LLM,
+ClickHouse (nalozi, tabele, šema), tok logova, šta vidi portal i greške u logovima svih
+kontejnera u poslednjih 15 minuta. Svaki problem ima i predlog šta pokrenuti. Ništa ne
+menja i ne ispisuje lozinke. Izveštaj se čuva u `diag/diag-<datum>-<vreme>.txt`.
+
+Za proveru veza sa spoljnim sistemima (pozivanje alata na LLM-u, Zabbix token, AD, SMTP)
+postoji i **Opcija 3** (`sudo ./install.sh 3`).
 
 Ako na konzoli servera nemate kopiranje, povežite se preko SSH-a sa mašine na
 kojoj radi kopiranje (`ssh <korisnik>@<IP-HYDRA-SERVERA>`), pa komande lepite tamo.

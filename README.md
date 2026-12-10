@@ -364,6 +364,7 @@ docker compose restart keep-api            # restart servisa
 
 ## 10. Rešavanje problema
 
+> Prvo pokrenite **`sudo ./diag.sh`** (dijagnostika celog sistema, izveštaj u `diag/`).
 > Kompletan vodič sa koracima za najčešće greške: **[docs/RESAVANJE-PROBLEMA.md](docs/RESAVANJE-PROBLEMA.md)**.
 
 | Simptom | Uzrok / rešenje |
@@ -384,7 +385,7 @@ docker compose restart keep-api            # restart servisa
 hydra-aiops/
 ├── README.md                     ← ovaj fajl
 ├── install.sh                    ← instalacija: gum TUI (SR/EN), opcije 1–4
-├── diag.sh                       ← brza dijagnostika: syslog → ClickHouse → portal
+├── diag.sh                       ← dijagnostika celog sistema (sudo ./diag.sh [quick|logs])
 ├── docker-compose.yml            ← svi servisi Hydra servera
 ├── versions.env                  ← fiksne verzije Docker slika
 ├── .env.example                  ← primer podešavanja (pravi .env pravi install.sh)
