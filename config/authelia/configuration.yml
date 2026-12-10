@@ -98,7 +98,8 @@ session:
   same_site: 'lax'
   inactivity: '1 hour'
   expiration: '12 hours'
-  remember_me: '-1'                     # isključeno "zapamti me"
+  # -1 (broj, BEZ navodnika) = isključeno "zapamti me"; '-1' sa navodnicima se čita kao trajanje i ne radi
+  remember_me: -1
   # secret: učitava se iz AUTHELIA_SESSION_SECRET_FILE
   cookies:
     - domain: '{{ env "HYDRA_DOMAIN" }}'

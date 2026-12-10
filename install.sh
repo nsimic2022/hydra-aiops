@@ -1797,7 +1797,9 @@ option_install() {
     || die "$(t "docker-compose.yml nije ispravan sa ovim .env." "docker-compose.yml invalid with this .env.")"
   run_step "$(t "Pokrećem kontejnere (bez interneta)" "Starting containers (offline)")" \
     docker compose --env-file "${ENV_FILE}" up -d --pull never --no-build --quiet-pull \
-    || die "$(t "Pokretanje nije uspelo — pogledajte: docker compose logs" "Start failed — see: docker compose logs")"
+    || { show_failed_containers
+         die "$(t "Pokretanje nije uspelo (vidi logove iznad). Posle ispravke pokrenite Opciju 1 ponovo." \
+                  "Start failed (see logs above). After fixing, run Option 1 again.")"; }
   ensure_module_databases
 
   box "${GUM_OKC}" \
@@ -1811,6 +1813,27 @@ option_install() {
     "4. $(t "Opcija 4: NetBox token + Zabbix webhook." "Option 4: NetBox token + Zabbix webhook.")" \
     "5. $(t "Pre izolacije servera: Opcija 2 (offline paket za ponovnu instalaciju)." "Before isolating the server: Option 2 (offline bundle for reinstall).")"
   show_pending_summary
+}
+
+# Posle neuspelog pokretanja: koji kontejneri ne rade + poslednje linije njihovog loga
+show_failed_containers() {
+  local svc state health code nfail=0
+  # "|" a ne TAB: prazno polje (npr. bez healthcheck-a) inače bi se "spojilo" sa sledećim
+  while IFS='|' read -r svc state health code; do
+    [[ -z "${svc}" ]] && continue
+    if [[ "${state}" == "exited" && "${code}" == "0" ]]; then continue; fi   # init kontejneri
+    if [[ "${health}" == "unhealthy" || "${state}" == "exited" || "${state}" == "restarting" || "${state}" == "dead" ]]; then
+      nfail=1
+      printf '\n'
+      err "${svc}: ${state}${health:+ (${health})}$([[ "${state}" != "running" ]] && printf ', exit %s' "${code}")"
+      docker compose --env-file "${ENV_FILE}" logs --no-color --tail 25 "${svc}" 2>&1 | sed 's/^/    /'
+    fi
+  done < <(docker compose --env-file "${ENV_FILE}" ps -a --format '{{.Service}}|{{.State}}|{{.Health}}|{{.ExitCode}}' 2>/dev/null)
+  if [[ "${nfail}" -eq 1 ]]; then
+    printf '\n'
+    hint "$(t "Ceo log jednog servisa: sudo docker compose logs <servis>" "Full log of a service: sudo docker compose logs <service>")"
+  fi
+  return 0
 }
 
 # Šta je preskočeno + lokalni admin nalog dok AD nije podešen

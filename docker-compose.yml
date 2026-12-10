@@ -481,9 +481,12 @@ services:
         condition: service_healthy
     healthcheck:
       test: /opt/netbox/health.sh
-      start_period: 180s
-      timeout: 5s
-      interval: 15s
+      # Prvo pokretanje (migracije baze, statika, indeks pretrage) zna da traje
+      # 5–10 minuta na manjem serveru; greške u tom periodu se ne računaju.
+      start_period: 900s
+      start_interval: 10s
+      timeout: 10s
+      interval: 30s
       retries: 5
 
   netbox-worker:
