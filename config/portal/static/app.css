@@ -42,8 +42,8 @@ a { color: inherit; }
 
 /* ---------- raspored: levo glavni deo, desno stalni panel ---------- */
 :root { --side-w: 440px; --top-h: 56px; }
-.layout { display: grid; grid-template-columns: minmax(0, 1fr) var(--side-w); align-items: start; }
-.main { min-width: 0; padding: 8px 28px 40px 28px; }
+.layout { display: grid; grid-template-columns: minmax(0, 1fr) var(--side-w); align-items: stretch; }
+.main { min-width: 0; padding: 8px 28px 0 28px; }
 
 /* ---------- gornja traka (cela širina ekrana) ---------- */
 .topbar {
@@ -101,6 +101,8 @@ a { color: inherit; }
 .divider { display: flex; align-items: center; justify-content: center; gap: 12px; margin: 12px 0 0; color: #a78bfa; font-size: 12px; letter-spacing: .34em; }
 .divider .line { width: 120px; height: 1px; background: #3b2a5e; }
 .divider .chev { font-size: 18px; line-height: 1; }
+.section-divider { margin: 0 0 14px; font-weight: 400; }
+.panel .section-divider { margin: 0 0 4px; }
 
 /* ---------- panel sa mapom (blueprint) ---------- */
 .panel {
@@ -181,7 +183,7 @@ a { color: inherit; }
 
 /* ---------- kartice za brzi pristup ---------- */
 .stats-wrap { margin: 0 0 22px; }
-.quick { margin: 0 0 24px; }
+.quick { margin: 0 0 22px; }
 .block-title { margin: 0 0 12px; font-size: 20px; font-weight: 700; letter-spacing: .01em; }
 .cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); gap: 12px; }
 .card {
@@ -204,11 +206,11 @@ a { color: inherit; }
 .footer a:hover { color: var(--text); }
 
 /* ---------- desni panel (uvek otvoren) ---------- */
-.side {
-  position: sticky; top: var(--top-h); height: calc(100vh - var(--top-h)); overflow-y: auto;
-  padding: 20px 22px 30px; background: #0b0e13; border-left: 1px solid var(--line-2);
-}
+.side { position: relative; min-height: 0; background: #0b0e13; border-left: 1px solid var(--line-2); }
+.side-inner { position: absolute; inset: 0; overflow-y: auto; padding: 20px 22px 24px; }
 .side-head { position: sticky; top: -20px; z-index: 2; margin: -20px -22px 0; padding: 20px 22px 12px; background: #0b0e13; border-bottom: 1px solid var(--line); }
+.side-inner::-webkit-scrollbar { width: 8px; }
+.side-inner::-webkit-scrollbar-thumb { background: #232c38; border-radius: 4px; }
 .side-title { margin: 6px 0 4px; font-size: 22px; display: flex; align-items: center; gap: 10px; }
 #side-incidents .side-head { padding-bottom: 14px; }
 .inc-count { font-size: 12px; padding: 2px 9px; border-radius: 999px; background: #1a212c; color: var(--muted); letter-spacing: .08em; }
@@ -292,7 +294,8 @@ a { color: inherit; }
 /* ---------- prilagođavanje ---------- */
 @media (max-width: 1150px) {
   .layout { grid-template-columns: 1fr; }
-  .side { position: static; height: auto; border-left: 0; border-top: 1px solid var(--line-2); }
+  .side { border-left: 0; border-top: 1px solid var(--line-2); }
+  .side-inner { position: static; max-height: 70vh; }
   .side-head { position: static; }
 }
 @media (max-width: 980px) {
@@ -310,3 +313,52 @@ a { color: inherit; }
   .hero-title::after, .edge.active, .node.busy .ring { animation: none; }
   .card { transition: none; }
 }
+
+/* ---------- HolmesGPT: pitanja (cela širina, ispod mape i incidenata) ---------- */
+.ask { grid-column: 1 / -1; margin-top: 22px; padding: 22px 28px 8px; border-top: 1px solid var(--line); }
+.ask-grid { display: grid; grid-template-columns: minmax(0, 1fr) 320px; gap: 18px; align-items: start; }
+.ask-main { min-width: 0; }
+.ask-log {
+  display: flex; flex-direction: column; gap: 12px; max-height: 520px; overflow-y: auto;
+  padding: 4px 2px 12px;
+}
+.ask-empty { color: var(--dim); font-size: 13px; padding: 10px 2px; }
+.msg { max-width: 100%; border-radius: 12px; padding: 11px 14px; line-height: 1.55; font-size: 13.5px; white-space: pre-wrap; word-break: break-word; }
+.msg.user { align-self: flex-end; max-width: 80%; background: rgba(124, 58, 237, .16); border: 1px solid #3b2a5e; }
+.msg.ai { align-self: stretch; background: #0e131a; border: 1px solid var(--line-2); border-left: 3px solid var(--c-ai); }
+.msg.err { align-self: stretch; background: rgba(228, 89, 89, .08); border: 1px solid #5c2626; color: #ffb4b4; }
+.msg .who { display: block; font-family: var(--mono); font-size: 10px; letter-spacing: .18em; color: var(--c-ai); margin-bottom: 6px; }
+.msg.user .who { color: #c4b5fd; text-align: right; }
+.msg details { margin-top: 10px; font-family: var(--mono); font-size: 11px; color: var(--muted); }
+.msg summary { cursor: pointer; letter-spacing: .08em; }
+.msg details li { margin: 3px 0; }
+.thinking { display: inline-flex; align-items: center; gap: 8px; color: var(--muted); font-family: var(--mono); font-size: 12px; }
+.thinking .dot { animation: pulse 1.2s ease-in-out infinite; background: var(--c-ai); }
+@keyframes pulse { 50% { opacity: .25; } }
+.ask-form { display: flex; gap: 10px; align-items: stretch; margin-top: 6px; }
+.ask-form textarea {
+  flex: 1; min-height: 52px; max-height: 200px; resize: vertical; padding: 12px 14px; border-radius: 12px;
+  border: 1px solid var(--line-2); background: #0b0e13; color: var(--text); font: 13.5px/1.5 var(--sans);
+}
+.ask-form textarea:focus { outline: none; border-color: var(--c-ai); }
+.ask-actions { display: flex; flex-direction: column; gap: 8px; }
+.ask-send, .ask-new {
+  padding: 0 16px; min-height: 22px; flex: 1; border-radius: 10px; cursor: pointer; font-size: 11.5px; letter-spacing: .12em;
+}
+.ask-send { border: 1px solid var(--c-ai); background: rgba(124, 58, 237, .22); color: var(--text); }
+.ask-send:hover { background: rgba(124, 58, 237, .35); }
+.ask-send:disabled { opacity: .45; cursor: wait; }
+.ask-new { border: 1px solid var(--line-2); background: none; color: var(--muted); }
+.ask-new:hover { color: var(--text); border-color: var(--muted); }
+.ask-note { margin: 8px 2px 0; font-size: 10.5px; letter-spacing: .12em; color: var(--dim); }
+.ask-skills { border: 1px solid var(--line-2); border-radius: 12px; padding: 14px; background: #0b0e13; }
+.skill-list { display: flex; flex-direction: column; gap: 8px; margin-top: 10px; }
+.skill {
+  text-align: left; padding: 10px 12px; border-radius: 10px; border: 1px solid #2b2448; background: rgba(124, 58, 237, .07);
+  color: var(--text); cursor: pointer; font: inherit;
+}
+.skill:hover, .skill:focus-visible { border-color: var(--c-ai); outline: none; }
+.skill .sk-name { display: block; font-family: var(--mono); font-size: 11.5px; letter-spacing: .06em; color: #c4b5fd; }
+.skill .sk-desc { display: block; margin-top: 4px; font-size: 12px; color: var(--muted); line-height: 1.45;
+  display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+@media (max-width: 1150px) { .ask-grid { grid-template-columns: 1fr; } }

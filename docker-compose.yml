@@ -315,6 +315,8 @@ services:
     volumes:
       - ./config/portal:/app:ro
       - ./certs/trusted:/hydra/trusted:ro
+      # Spisak HolmesGPT skill-ova za panel na portalu (samo čitanje)
+      - ./config/holmes/skills:/hydra/skills:ro
     tmpfs:
       - /tmp:size=16m
     healthcheck:

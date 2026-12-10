@@ -468,6 +468,71 @@ def refresher() -> None:
 # -----------------------------------------------------------------------------
 # HTTP server
 # -----------------------------------------------------------------------------
+# -----------------------------------------------------------------------------
+# HolmesGPT: pitanja iz portala (jedini deo portala koji prima podatke)
+# -----------------------------------------------------------------------------
+# HolmesGPT je i dalje STRIKTNO read-only (samo čita Zabbix, NetBox, ClickHouse, K8s).
+# Zaštita: samo zahtevi sa sopstvene strane (Origin), ograničena veličina, najviše
+# HOLMES_MAX_PARALLEL istovremenih pitanja; ispred svega je Authelia prijava.
+HOLMES_URL = ENV("HOLMES_URL", "http://holmes:5050").rstrip("/")
+HOLMES_TIMEOUT = 600            # istraga sa više alata ume da traje nekoliko minuta
+HOLMES_MAX_PARALLEL = 2
+ASK_MAX_CHARS = 4000
+ASK_MAX_BODY = 2 * 1024 * 1024  # istorija razgovora (sa rezultatima alata) ume da bude velika
+SKILLS_DIR = "/hydra/skills"
+_HOLMES_SLOTS = threading.BoundedSemaphore(HOLMES_MAX_PARALLEL)
+
+
+def list_skills() -> list[dict[str, str]]:
+    """Skill-ovi iz config/holmes/skills/<ime>/SKILL.md (zaglavlje: name, description)."""
+    out = []
+    for path in sorted(glob.glob(os.path.join(SKILLS_DIR, "*", "SKILL.md"))):
+        name, desc = os.path.basename(os.path.dirname(path)), ""
+        try:
+            with open(path, encoding="utf-8") as handle:
+                text = handle.read(20000)
+        except OSError:
+            continue
+        if text.startswith("---"):
+            head = text.split("---", 2)[1] if text.count("---") >= 2 else ""
+            for line in head.splitlines():
+                key, _, val = line.partition(":")
+                val = val.strip().strip("'\"")
+                if key.strip() == "name" and val:
+                    name = val
+                elif key.strip() == "description" and val:
+                    desc = val
+        out.append({"name": name, "description": desc[:400]})
+    return out
+
+
+def ask_holmes(question: str, history: list[Any] | None) -> tuple[int, dict[str, Any]]:
+    payload: dict[str, Any] = {"ask": question}
+    if history:
+        payload["conversation_history"] = history
+    req = urllib.request.Request(f"{HOLMES_URL}/api/chat", data=json.dumps(payload).encode(),
+                                 headers={"Content-Type": "application/json"}, method="POST")
+    try:
+        with urllib.request.urlopen(req, timeout=HOLMES_TIMEOUT) as resp:
+            data = json.loads(resp.read().decode("utf-8", "replace"))
+    except urllib.error.HTTPError as exc:
+        detail = exc.read().decode("utf-8", "replace")[:600]
+        return 502, {"error": f"HolmesGPT je vratio HTTP {exc.code}", "detail": detail}
+    except (urllib.error.URLError, TimeoutError, OSError) as exc:
+        return 502, {"error": "HolmesGPT nije dostupan", "detail": str(exc)[:300]}
+    except ValueError:
+        return 502, {"error": "HolmesGPT je vratio neočekivan odgovor"}
+    tools = []
+    for t in data.get("tool_calls") or []:
+        if isinstance(t, dict):
+            tools.append({"tool": str(t.get("tool_name", "")), "description": str(t.get("description", ""))[:300]})
+    return 200, {
+        "analysis": str(data.get("analysis") or ""),
+        "conversation_history": data.get("conversation_history") or [],
+        "tool_calls": tools,
+    }
+
+
 STATIC_FILES = {
     "/": ("index.html", "text/html; charset=utf-8"),
     "/index.html": ("index.html", "text/html; charset=utf-8"),
@@ -512,6 +577,9 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/healthz":
             self._send(200, b"ok\n", "text/plain")
             return
+        if path == "/api/skills":
+            self._json(200, {"skills": list_skills()})
+            return
         if path == "/api/status":
             with _LOCK:
                 snap = dict(_SNAPSHOT)
@@ -530,10 +598,61 @@ class Handler(BaseHTTPRequestHandler):
             return
         self._send(404, b"not found\n", "text/plain")
 
-    def do_POST(self) -> None:  # noqa: N802 — portal je samo za čitanje
+    def _json(self, code: int, obj: dict[str, Any]) -> None:
+        self._send(code, json.dumps(obj, ensure_ascii=False).encode(), "application/json; charset=utf-8")
+
+    def _same_origin(self) -> bool:
+        """CSRF zaštita: POST samo sa sopstvene strane portala."""
+        host = (self.headers.get("X-Forwarded-Host") or self.headers.get("Host") or "").split(",")[0].strip()
+        origin = self.headers.get("Origin") or ""
+        if not origin:
+            referer = self.headers.get("Referer") or ""
+            origin = "{0.scheme}://{0.netloc}".format(urllib.parse.urlparse(referer)) if referer else ""
+        return bool(host) and urllib.parse.urlparse(origin).netloc == host
+
+    def do_POST(self) -> None:  # noqa: N802
+        path = urllib.parse.urlparse(self.path).path
+        if path != "/api/ask":
+            self._send(int(HTTPStatus.METHOD_NOT_ALLOWED), b"method not allowed\n", "text/plain")
+            return
+        if not self._same_origin():
+            self._json(403, {"error": "zahtev nije sa Hydra portala"})
+            return
+        if not (self.headers.get("Content-Type") or "").startswith("application/json"):
+            self._json(415, {"error": "očekuje se application/json"})
+            return
+        try:
+            length = int(self.headers.get("Content-Length") or 0)
+        except ValueError:
+            length = 0
+        if length <= 0 or length > ASK_MAX_BODY:
+            self._json(413, {"error": "zahtev je prazan ili prevelik"})
+            return
+        try:
+            body = json.loads(self.rfile.read(length).decode("utf-8"))
+        except (ValueError, UnicodeDecodeError):
+            self._json(400, {"error": "neispravan JSON"})
+            return
+        question = str(body.get("ask") or "").strip()
+        history = body.get("history")
+        if not question or len(question) > ASK_MAX_CHARS:
+            self._json(400, {"error": f"pitanje mora imati 1–{ASK_MAX_CHARS} znakova"})
+            return
+        if history is not None and not isinstance(history, list):
+            history = None
+        if not _HOLMES_SLOTS.acquire(blocking=False):
+            self._json(429, {"error": "HolmesGPT već odgovara na druga pitanja — pokušajte za minut"})
+            return
+        try:
+            code, result = ask_holmes(question, history)
+        finally:
+            _HOLMES_SLOTS.release()
+        self._json(code, result)
+
+    def _method_not_allowed(self) -> None:
         self._send(int(HTTPStatus.METHOD_NOT_ALLOWED), b"method not allowed\n", "text/plain")
 
-    do_PUT = do_DELETE = do_PATCH = do_POST  # noqa: N815
+    do_PUT = do_DELETE = do_PATCH = _method_not_allowed  # noqa: N815
 
 
 def main() -> None:

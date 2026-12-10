@@ -46,7 +46,11 @@
       </section>
 
       <section class="quick" aria-labelledby="quick-title">
-        <h2 class="block-title" id="quick-title">WEB</h2>
+        <h2 class="divider section-divider mono" id="quick-title">
+          <span class="line"></span><span class="chev">›</span>
+          <span class="code">WEB</span>
+          <span class="chev">‹</span><span class="line"></span>
+        </h2>
         <div class="cards" id="cards"></div>
       </section>
 
@@ -54,26 +58,22 @@
         <span class="corner tl" aria-hidden="true"></span><span class="corner tr" aria-hidden="true"></span>
         <span class="corner bl" aria-hidden="true"></span><span class="corner br" aria-hidden="true"></span>
 
-        <div class="panel-head">
-          <h2 id="map-title" class="panel-title">PIPELINE</h2>
-        </div>
+        <h2 class="divider section-divider mono" id="map-title">
+          <span class="line"></span><span class="chev">›</span>
+          <span class="code">PIPELINE</span>
+          <span class="chev">‹</span><span class="line"></span>
+        </h2>
 
         <div class="map-wrap">
-          <svg id="map" viewBox="0 0 1200 630" role="group" aria-label="Interaktivna mapa komponenti Hydra AIOps"></svg>
+          <svg id="map" viewBox="0 0 1200 480" role="group" aria-label="Interaktivna mapa komponenti Hydra AIOps"></svg>
         </div>
       </section>
 
-      <footer class="footer mono">
-        <span><span class="dot ok"></span> SSO · AUTHELIA</span>
-        <span class="sep">·</span>
-        <span>READ-ONLY AI</span>
-        <span class="sep">·</span>
-        <span>AIR-GAPPED</span>
-      </footer>
     </main>
 
     <!-- ================= Desno: uvek otvoren panel ================= -->
-    <aside class="side" id="side" aria-label="Incidenti i detalji">
+    <aside class="side" aria-label="Incidenti i detalji">
+     <div class="side-inner" id="side">
 
       <!-- Aktuelni incidenti (podrazumevani prikaz) -->
       <section id="side-incidents" aria-labelledby="inc-title">
@@ -103,8 +103,44 @@
         </dl>
         <a class="btn" id="drawer-open" href="#" target="_blank" rel="noopener noreferrer" hidden>Otvori alat ↗</a>
       </section>
+     </div>
     </aside>
+
+    <!-- ================= HolmesGPT: pitanja (cela širina) ================= -->
+    <section class="ask" aria-labelledby="ask-title">
+      <h2 class="divider section-divider mono" id="ask-title">
+          <span class="line"></span><span class="chev">›</span>
+          <span class="code">HOLMESGPT</span>
+          <span class="chev">‹</span><span class="line"></span>
+        </h2>
+      <div class="ask-grid">
+        <div class="ask-main">
+          <div class="ask-log" id="ask-log" aria-live="polite"></div>
+          <form class="ask-form" id="ask-form" autocomplete="off">
+            <textarea id="ask-input" rows="2" maxlength="4000"
+              placeholder="Pitajte HolmesGPT, npr. „Zašto je access-sw-17 Gi1/0/24 down?“ ili „Koji uređaji imaju najviše grešaka danas?“ (Enter = pošalji, Shift+Enter = novi red)"></textarea>
+            <div class="ask-actions">
+              <button type="button" class="ask-new mono" id="ask-new">NOVI RAZGOVOR</button>
+              <button type="submit" class="ask-send mono" id="ask-send">POŠALJI ↵</button>
+            </div>
+          </form>
+          <p class="ask-note mono" id="ask-note">AI samo čita (Zabbix, NetBox, ClickHouse, Kubernetes) · ništa ne menja</p>
+        </div>
+        <div class="ask-skills">
+          <p class="eyebrow mono">SKILLS</p>
+          <div class="skill-list" id="skill-list"></div>
+        </div>
+      </div>
+    </section>
   </div>
+
+  <footer class="footer mono">
+        <span><span class="dot ok"></span> SSO · AUTHELIA</span>
+        <span class="sep">·</span>
+        <span>READ-ONLY AI</span>
+        <span class="sep">·</span>
+        <span>AIR-GAPPED</span>
+      </footer>
 
   <script src="/app.js"></script>
 </body>

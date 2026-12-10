@@ -602,9 +602,22 @@ Portal koristi promenljive iz `.env` (domen, adrese, moduli) i tajne `ch_ro_pass
 i `llm_api_key`. Posebnih podešavanja nema. Interval osvežavanja (`REFRESH_SECONDS`)
 i vreme čekanja provere (`PROBE_TIMEOUT`) su na vrhu `server.py`.
 
+### HolmesGPT na portalu (pitanja i skill-ovi)
+- Panel **HOLMESGPT** ispod mape: pitanje → `POST /api/ask` → HolmesGPT `/api/chat`.
+  Dodatna pitanja nastavljaju isti razgovor (istorija se čuva samo u pregledaču),
+  „Novi razgovor“ počinje ispočetka. Ispod odgovora: „Korišćeni alati“.
+- `GET /api/skills` čita `config/holmes/skills/*/SKILL.md` (montirano read-only u
+  `/hydra/skills`). Klik na skill predlaže početak pitanja; HolmesGPT sam bira
+  skill po opisu. Nov skill: novi folder u `config/holmes/skills/`, pa
+  `sudo docker compose restart holmes portal`.
+- Ograničenja: pitanje do 4000 znakova, zahtev do 2 MB, najviše **2 istovremena**
+  pitanja (ostali dobijaju „pokušajte za minut“), odgovor čeka do 10 minuta.
+- HolmesGPT i dalje samo čita (Zabbix, NetBox, ClickHouse, Kubernetes).
+
 ### Bezbednost
 - radi kao `nobody` (65534), `read_only`, bez Linux capabilities, samo na `hydra_edge`;
-- dozvoljen samo `GET` (ostalo vraća 405);
+- dozvoljen `GET`, a `POST` samo na `/api/ask`, i to samo sa same strane portala
+  (provera `Origin`/`Referer` protiv `Host`, zaštita od CSRF-a); ostalo vraća 405;
 - strogi CSP (bez spoljnih skripti i fontova, `frame-ancestors 'self'`);
 - iza Authelia prijave: vide ga samo `Hydra-Users` i `Hydra-Admins`.
 

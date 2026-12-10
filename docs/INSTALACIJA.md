@@ -740,6 +740,7 @@ u sistemskom skladištu sertifikata na Zabbix serveru (`update-ca-certificates` 
 | Tačke na vezama | **samo stvarni događaji**: novi Zabbix alarm (Zabbix → Keep), ozbiljan alarm (→ HolmesGPT), istraga u toku (HolmesGPT ⇄ vLLM + read-only čitanja), gotova analiza (→ email i arhiva), logovi (oprema → Vector → ClickHouse, brzinom koja odgovara broju logova u minutu) |
 | Klik na kocku | otvara alat u novom tabu; kocke bez web interfejsa (HolmesGPT, LLM, Vector, ClickHouse, Email, Syslog) prikazuju u desnom panelu stanje, odziv, lokaciju i portove |
 | Gornji red | broj aktivnih problema po Zabbix nivou (Disaster, High, Average, Warning, Information, Not classified); klik na nivo filtrira listu Incidents, ponovni klik vraća sve |
+| HOLMESGPT (ispod mape) | direktna pitanja HolmesGPT-u (npr. „Zašto je switch X Gi1/0/24 down?“), nastavak razgovora, spisak skill-ova; odgovor stiže za 1–5 min |
 | Desni panel | **aktuelni incidenti** sa Zabbix nivoima i bojama, a ispod svakog HolmesGPT analiza; posle klika na kocku bez web interfejsa: detalji te komponente |
 | Brzi pristup | kartice za Keep, NetBox, Superset, Zabbix i (ako su uključeni) Rundeck i StackStorm |
 

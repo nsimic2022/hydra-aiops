@@ -362,6 +362,11 @@ je iza znaka ⓘ pored naslova.
 | Vector | brojka „logovi/min“ na portalu |
 | ClickHouse | Superset (SQL Lab, dashboard-i) |
 
+Pitanja HolmesGPT-u postavljate u panelu **HOLMESGPT** na dnu portala. Ako odgovor
+ne stiže: proverite Opcijom 3 da LLM radi i da „Tool calling works“, pa
+`sudo docker compose logs holmes --tail 40`. Poruka „HolmesGPT već odgovara na druga
+pitanja“ znači da su zauzeta oba mesta (najviše 2 pitanja odjednom).
+
 Kocka **Syslog** predstavlja uređaje koji šalju logove (port 514). To nije NetBox:
 NetBox je spisak i opis opreme.
 

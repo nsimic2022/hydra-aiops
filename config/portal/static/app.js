@@ -25,43 +25,43 @@
   // ---------------------------------------------------------------------------
   const W = 178, H = 66;
   const NODES = [
-    { id: "zabbix", code: "H/01", name: "Zabbix", group: "src", x: 120, y: 110,
+    { id: "zabbix", code: "H/01", name: "Zabbix", group: "src", x: 120, y: 100,
       role: "Monitoring mreže, servera i Kubernetes-a. Kada otkrije problem, šalje alarm Keep-u preko webhook-a.",
       where: "Zaseban server (postoji)", ports: "443 (web, API)" },
-    { id: "keep", code: "H/02", name: "Keep", group: "alert", x: 380, y: 110,
+    { id: "keep", code: "H/02", name: "Keep", group: "alert", x: 380, y: 100,
       role: "Centrala za alarme: spaja duplikate, grupiše povezane alarme u incident i pokreće workflow — AI istragu, email i arhivu.",
       where: "Hydra server (kontejner)", ports: "8080 API, 3000 UI" },
-    { id: "holmes", code: "H/03", name: "HolmesGPT", group: "ai", x: 640, y: 110,
+    { id: "holmes", code: "H/03", name: "HolmesGPT", group: "ai", x: 640, y: 100,
       role: "AI detektiv. Za svaki High/Disaster alarm samo ČITA Zabbix, NetBox, ClickHouse i Kubernetes i traži najverovatniji uzrok. Nikada ništa ne menja. Nema svoj web interfejs: radi u pozadini, a njegove analize su u panelu „Incidents“ desno, u emailu i u Superset-u.",
       where: "Hydra server (kontejner, bez rute spolja)", ports: "5050 (samo interno)" },
-    { id: "vllm", code: "H/04", name: "vLLM", group: "ai", x: 900, y: 110,
+    { id: "vllm", code: "H/04", name: "vLLM", group: "ai", x: 900, y: 100,
       role: "Jezički model (vLLM ili Ollama). HolmesGPT ga pita šta da proveri i kako da protumači podatke. Nema web interfejs (samo API za HolmesGPT).",
       where: "AI server", ports: "8000 (/v1)" },
-    { id: "email", code: "H/05", name: "Email L2/L3", group: "alert", x: 210, y: 290,
+    { id: "email", code: "H/05", name: "Email L2/L3", group: "alert", x: 210, y: 212,
       role: "Keep šalje alarm i gotovu AI analizu dežurnim inženjerima preko internog SMTP servera. Nema web interfejs — to je samo izlaz ka vašem mail serveru.",
       where: "Interni SMTP (postoji)", ports: "587 / 25" },
-    { id: "netbox", code: "H/06", name: "NetBox", group: "data", x: 800, y: 290,
+    { id: "netbox", code: "H/06", name: "NetBox", group: "data", x: 800, y: 212,
       role: "Mapa mreže (Source of Truth): uređaji, portovi, kablovi, VLAN-ovi, IP adrese i rekovi. HolmesGPT ga čita samo GET zahtevima.",
       where: "", ports: "" },
-    { id: "k8s", code: "H/07", name: "Kubernetes", group: "src", x: 1060, y: 290,
+    { id: "k8s", code: "H/07", name: "Kubernetes", group: "src", x: 1060, y: 212,
       role: "Klaster koji HolmesGPT može da pregleda kroz ServiceAccount sa ClusterRole „view“ (bez pristupa tajnama).",
       where: "Kubernetes API (postoji)", ports: "6443" },
-    { id: "devices", code: "H/08", name: "Syslog", group: "src", x: 120, y: 470,
+    { id: "devices", code: "H/08", name: "Syslog", group: "src", x: 120, y: 324,
       role: "Uređaji koji ŠALJU logove (syslog): switch-evi, ruteri, firewall-i, serveri. Nije isto što i NetBox: NetBox je spisak i opis opreme, a ovo su sami uređaji i njihovi logovi koji stižu u Vector na portu 514.",
       where: "Data centar", ports: "514 udp/tcp → Hydra" },
-    { id: "vector", code: "H/09", name: "Vector", group: "data", x: 380, y: 470,
+    { id: "vector", code: "H/09", name: "Vector", group: "data", x: 380, y: 324,
       role: "Prima logove, odbacuje šum (INFO/DEBUG), čuva ih u disk baferu i u paketima upisuje u ClickHouse. Prima i AI izveštaje iz Keep-a. Nema web interfejs (radi u pozadini).",
       where: "Hydra server (kontejner)", ports: "514, 8687 (spolja) · 8688/8689 (interno)" },
-    { id: "clickhouse", code: "H/10", name: "ClickHouse", group: "data", x: 640, y: 470,
+    { id: "clickhouse", code: "H/10", name: "ClickHouse", group: "data", x: 640, y: 324,
       role: "Arhiva: logovi (90 dana), AI izveštaji i istorija alarma (2 godine). Stari podaci se brišu automatski. Nema svoj web interfejs: podaci se pregledaju u Superset-u (SQL Lab, dashboard-i).",
       where: "Storage server", ports: "8123 HTTP, 9000 native" },
-    { id: "superset", code: "H/11", name: "Superset", group: "data", x: 900, y: 470,
+    { id: "superset", code: "H/11", name: "Superset", group: "data", x: 900, y: 324,
       role: "Izveštaji i grafikoni: trendovi kvarova, MTTR, „bučni“ uređaji i arhiva AI analiza.",
       where: "Hydra server (kontejner)", ports: "8088 (preko Traefik-a)" },
-    { id: "rundeck", code: "H/12", name: "Rundeck", group: "auto", x: 1090, y: 470, module: "rundeck",
+    { id: "rundeck", code: "H/12", name: "Rundeck", group: "auto", x: 1090, y: 324, module: "rundeck",
       role: "Runbook-ovi na dugme: administrator napravi job, L2/L3 ga svesno pokreće, sve se beleži (ko, kada, šta).",
       where: "Hydra server (opcioni modul)", ports: "4440 (preko Traefik-a)" },
-    { id: "stackstorm", code: "H/13", name: "StackStorm", group: "auto", x: 1090, y: 578, module: "stackstorm",
+    { id: "stackstorm", code: "H/13", name: "StackStorm", group: "auto", x: 1090, y: 422, module: "stackstorm",
       role: "Event-driven automatizacija (pravila, workflow-i, pack-ovi). Radnje na infrastrukturi samo uz ljudsko odobrenje.",
       where: "Hydra server (opcioni modul)", ports: "80 st2web (preko Traefik-a)" },
   ];
@@ -143,7 +143,7 @@
     const a = NODE[edge.from], b = NODE[edge.to];
     if (edge.arc) {   // luk preko vrha: HolmesGPT → Zabbix
       const s = { x: a.x - 20, y: a.y - H / 2 }, t = { x: b.x + 20, y: b.y - H / 2 };
-      return `M${s.x},${s.y} C${s.x},${s.y - 62} ${t.x},${t.y - 62} ${t.x},${t.y}`;
+      return `M${s.x},${s.y} C${s.x},${s.y - 48} ${t.x},${t.y - 48} ${t.x},${t.y}`;
     }
     const p = anchor(a, edge.a), q = anchor(b, edge.b);
     if (p.dy === 0 && q.dy === 0 && Math.abs(p.y - q.y) < 1) return `M${p.x},${p.y} L${q.x - 6},${q.y}`;
@@ -177,6 +177,11 @@
         markerWidth: "7", markerHeight: "7", orient: "auto-start-reverse" }, defs);
       el("path", { d: "M0,1 L9,5 L0,9", fill: "none", stroke: c, "stroke-width": "1.6" }, m);
     }
+
+    // Visina mape prema prikazanim kockama (bez praznog prostora ispod)
+    const shown = NODES.filter((n) => visibleNode(n, s));
+    const bottom = Math.max(...shown.map((n) => n.y + H / 2)) + 14;
+    svg.setAttribute("viewBox", `0 0 1200 ${Math.round(bottom)}`);
 
     // Natpisi kolona
     const cols = [[120, "IZVORI"], [380, "PRIJEM"], [640, "AI ISTRAGA"], [900, "MODEL · ANALITIKA"]];
@@ -769,6 +774,145 @@
         started_ts: now - 3600 * 7, ai_ts: 0, ai_analysis: "" },
     ];
   }
+
+  // ---------------------------------------------------------------------------
+  // HolmesGPT: pitanja direktno iz portala (POST /api/ask → HolmesGPT /api/chat)
+  // ---------------------------------------------------------------------------
+  const askLog = document.getElementById("ask-log");
+  const askForm = document.getElementById("ask-form");
+  const askInput = document.getElementById("ask-input");
+  const askSend = document.getElementById("ask-send");
+  let askHistory = null;      // istorija razgovora koju vraća HolmesGPT (za dodatna pitanja)
+  let askBusy = false;
+
+  function askEmpty() {
+    askLog.replaceChildren(Object.assign(document.createElement("div"), {
+      className: "ask-empty",
+      textContent: "Postavite pitanje o mreži, serverima ili alarmu. HolmesGPT sam bira šta da proveri " +
+        "(Zabbix, NetBox, logovi u ClickHouse-u, Kubernetes) i odgovara sa dokazima. Dodatna pitanja " +
+        "nastavljaju isti razgovor; „Novi razgovor“ počinje od početka.",
+    }));
+  }
+
+  function addMsg(kind, text, tools) {
+    if (askLog.querySelector(".ask-empty")) askLog.replaceChildren();
+    const m = document.createElement("div");
+    m.className = `msg ${kind}`;
+    m.appendChild(Object.assign(document.createElement("span"), {
+      className: "who", textContent: kind === "user" ? "VI" : kind === "ai" ? "HOLMESGPT" : "GREŠKA",
+    }));
+    m.appendChild(document.createTextNode(text));
+    if (tools && tools.length) {
+      const d = document.createElement("details");
+      d.appendChild(Object.assign(document.createElement("summary"), { textContent: `Korišćeni alati (${tools.length})` }));
+      const ul = document.createElement("ul");
+      for (const t of tools) {
+        ul.appendChild(Object.assign(document.createElement("li"), { textContent: t.description ? `${t.tool} — ${t.description}` : t.tool }));
+      }
+      d.appendChild(ul);
+      m.appendChild(d);
+    }
+    askLog.appendChild(m);
+    askLog.scrollTop = askLog.scrollHeight;
+    return m;
+  }
+
+  async function ask(question) {
+    if (askBusy || !question.trim()) return;
+    askBusy = true;
+    askSend.disabled = true;
+    addMsg("user", question);
+    const wait = document.createElement("div");
+    wait.className = "msg ai";
+    const th = document.createElement("span");
+    th.className = "thinking";
+    const dot = Object.assign(document.createElement("span"), { className: "dot" });
+    const lbl = document.createElement("span");
+    th.append(dot, lbl);
+    wait.appendChild(th);
+    askLog.appendChild(wait);
+    askLog.scrollTop = askLog.scrollHeight;
+    const t0 = Date.now();
+    const tick = () => { lbl.textContent = `HolmesGPT istražuje… ${Math.round((Date.now() - t0) / 1000)} s`; };
+    tick();
+    const timer = setInterval(tick, 1000);
+    try {
+      let data;
+      if (DEMO) {
+        await new Promise((r) => setTimeout(r, 1800));
+        data = { analysis: "DEMO odgovor. U pravom sistemu HolmesGPT ovde proveri Zabbix, NetBox i logove i odgovori sa dokazima.",
+          tool_calls: [{ tool: "zabbix_problems", description: "aktivni problemi za host" }, { tool: "netbox_interface", description: "povezanost porta" }],
+          conversation_history: [] };
+      } else {
+        const resp = await fetch("/api/ask", {
+          method: "POST", credentials: "same-origin",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ ask: question, history: askHistory }),
+        });
+        data = await resp.json().catch(() => ({ error: `HTTP ${resp.status}` }));
+        if (!resp.ok) throw new Error(data.error ? `${data.error}${data.detail ? ` — ${data.detail}` : ""}` : `HTTP ${resp.status}`);
+      }
+      wait.remove();
+      askHistory = Array.isArray(data.conversation_history) && data.conversation_history.length ? data.conversation_history : askHistory;
+      addMsg("ai", data.analysis || "(prazan odgovor)", data.tool_calls);
+    } catch (err) {
+      wait.remove();
+      addMsg("err", `Pitanje nije obrađeno: ${err.message || err}`);
+    } finally {
+      clearInterval(timer);
+      askBusy = false;
+      askSend.disabled = false;
+      askInput.focus();
+    }
+  }
+
+  askForm.addEventListener("submit", (ev) => {
+    ev.preventDefault();
+    const q = askInput.value.trim();
+    if (!q) return;
+    askInput.value = "";
+    ask(q);
+  });
+  askInput.addEventListener("keydown", (ev) => {
+    if (ev.key === "Enter" && !ev.shiftKey && !ev.isComposing) { ev.preventDefault(); askForm.requestSubmit(); }
+  });
+  document.getElementById("ask-new").addEventListener("click", () => {
+    if (askBusy) return;
+    askHistory = null;
+    askEmpty();
+    askInput.focus();
+  });
+
+  // Skill-ovi: klik predlaže pitanje koje odgovara skill-u (HolmesGPT sam bira skill po opisu)
+  async function loadSkills() {
+    const box = document.getElementById("skill-list");
+    let skills = [];
+    try {
+      skills = DEMO
+        ? [{ name: "l2-network-triage", description: "L2/L3 trijaža mrežnih alarma (link down, flapping, CRC, STP, VLAN, LACP, BGP/OSPF)." }]
+        : (await (await fetch("/api/skills", { cache: "no-store", credentials: "same-origin" })).json()).skills || [];
+    } catch (err) { skills = []; }
+    box.replaceChildren();
+    if (!skills.length) {
+      box.appendChild(Object.assign(document.createElement("div"), { className: "ask-empty", textContent: "Nema skill-ova (config/holmes/skills/)." }));
+      return;
+    }
+    for (const sk of skills) {
+      const b = Object.assign(document.createElement("button"), { type: "button", className: "skill", title: sk.description });
+      b.append(
+        Object.assign(document.createElement("span"), { className: "sk-name", textContent: sk.name }),
+        Object.assign(document.createElement("span"), { className: "sk-desc", textContent: sk.description || "" }),
+      );
+      b.addEventListener("click", () => {
+        askInput.value = `Koristi postupak „${sk.name}“: `;
+        askInput.focus();
+        askInput.setSelectionRange(askInput.value.length, askInput.value.length);
+      });
+      box.appendChild(b);
+    }
+  }
+  askEmpty();
+  loadSkills();
 
   // ---------------------------------------------------------------------------
   poll();
