@@ -736,7 +736,7 @@ u sistemskom skladištu sertifikata na Zabbix serveru (`update-ca-certificates` 
 | Gornji indikator | „SISTEM RADI“ / broj upozorenja / broj problema |
 | Mapa | svaka kocka je komponenta: šifra (H/01…), lampica stanja, živa brojka |
 | Tačke na vezama | **samo stvarni događaji**: novi Zabbix alarm (Zabbix → Keep), ozbiljan alarm (→ HolmesGPT), istraga u toku (HolmesGPT ⇄ vLLM + read-only čitanja), gotova analiza (→ email i arhiva), logovi (oprema → Vector → ClickHouse, brzinom koja odgovara broju logova u minutu) |
-| Klik na kocku | otvara alat u novom tabu; kocke bez web interfejsa (HolmesGPT, LLM, Vector, ClickHouse, Email, Syslog izvori) prikazuju u desnom panelu stanje, odziv, lokaciju i portove |
+| Klik na kocku | otvara alat u novom tabu; kocke bez web interfejsa (HolmesGPT, LLM, Vector, ClickHouse, Email, Syslog) prikazuju u desnom panelu stanje, odziv, lokaciju i portove |
 | Statusna traka | alarmi u 15 min, aktivni alarmi, AI izveštaji danas, logovi/min, poslednja AI analiza, LIVE |
 | Desni panel | **aktuelni incidenti** sa Zabbix nivoima i bojama, a ispod svakog HolmesGPT analiza; posle klika na kocku bez web interfejsa: detalji te komponente |
 | Brzi pristup | kartice za Keep, NetBox, Superset, Zabbix i (ako su uključeni) Rundeck i StackStorm |

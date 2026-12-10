@@ -46,7 +46,7 @@
     { id: "k8s", code: "H/07", name: "Kubernetes", group: "src", x: 1060, y: 290,
       role: "Klaster koji HolmesGPT može da pregleda kroz ServiceAccount sa ClusterRole „view“ (bez pristupa tajnama).",
       where: "Kubernetes API (postoji)", ports: "6443" },
-    { id: "devices", code: "H/08", name: "Syslog izvori", group: "src", x: 120, y: 470,
+    { id: "devices", code: "H/08", name: "Syslog", group: "src", x: 120, y: 470,
       role: "Uređaji koji ŠALJU logove (syslog): switch-evi, ruteri, firewall-i, serveri. Nije isto što i NetBox: NetBox je spisak i opis opreme, a ovo su sami uređaji i njihovi logovi koji stižu u Vector na portu 514.",
       where: "Data centar", ports: "514 udp/tcp → Hydra" },
     { id: "vector", code: "H/09", name: "Vector", group: "data", x: 380, y: 470,
