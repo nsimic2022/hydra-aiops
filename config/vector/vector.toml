@@ -204,9 +204,9 @@ source = '''
     "event_time":        to_string(.event_time) ?? ""
   }
   # Samo Zabbix nazivi nivoa; ostalo (prazno, "None", neobrađen šablon) → izvedi iz Keep nivoa
-  zs = string!(.zabbix_severity)
+  zs = .zabbix_severity
   if !includes(["not classified", "information", "warning", "average", "high", "disaster"], zs) {
-    sev = downcase(string!(.severity))
+    sev = downcase(.severity)
     .zabbix_severity = if sev == "critical" { "disaster" } else if sev == "high" { "high" } else if sev == "warning" { "warning" } else if sev == "info" { "information" } else { "not classified" }
   }
   if .event_time == "" {
