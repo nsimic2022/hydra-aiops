@@ -245,7 +245,21 @@ a { color: inherit; }
 /* detalji komponente u istom panelu */
 .back { background: none; border: 1px solid var(--line-2); color: var(--muted); border-radius: 8px; padding: 6px 10px; font-size: 11px; letter-spacing: .12em; cursor: pointer; margin-bottom: 18px; }
 .back:hover { color: var(--text); border-color: var(--muted); }
-.drawer-role { color: var(--muted); line-height: 1.55; margin: 0 0 18px; }
+/* ⓘ pored naslova: opis alata samo na hover/fokus */
+#side-detail .side-title { margin-bottom: 18px; position: relative; }
+.info {
+  position: static; display: inline-grid; place-items: center; width: 20px; height: 20px;
+  font-size: 15px; line-height: 1; color: var(--dim); cursor: help; outline: none; font-weight: 400;
+}
+.info:hover, .info:focus-visible { color: var(--c-ai); }
+.info-tip {
+  position: absolute; top: calc(100% + 8px); left: 0; right: 0; z-index: 5;
+  padding: 11px 13px; border: 1px solid var(--line-2); border-radius: 10px;
+  background: #121821; box-shadow: 0 10px 30px -10px #000; color: var(--muted);
+  font-family: var(--sans); font-size: 13px; font-weight: 400; line-height: 1.55; letter-spacing: 0;
+  opacity: 0; visibility: hidden; transition: opacity .15s;
+}
+.info:hover .info-tip, .info:focus-visible .info-tip { opacity: 1; visibility: visible; }
 .drawer-dl { display: grid; grid-template-columns: 96px 1fr; gap: 10px 14px; margin: 0 0 22px; font-size: 12px; }
 .drawer-dl dt { color: var(--dim); letter-spacing: .16em; font-size: 10.5px; padding-top: 2px; }
 .drawer-dl dd { margin: 0; color: var(--text); display: flex; align-items: center; gap: 8px; word-break: break-word; }

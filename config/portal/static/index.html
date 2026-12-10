@@ -96,8 +96,13 @@
       <section id="side-detail" hidden aria-labelledby="drawer-title">
         <button class="back mono" id="side-back" type="button">← INCIDENTS</button>
         <p class="eyebrow mono" id="drawer-code">H / 00</p>
-        <h3 id="drawer-title" class="side-title">—</h3>
-        <p class="drawer-role" id="drawer-role"></p>
+        <h3 class="side-title">
+          <span id="drawer-title">—</span>
+          <!-- Opis alata: prikazuje se samo dok je miš preko ⓘ (ili fokus tastaturom) -->
+          <span class="info" tabindex="0" role="button" aria-describedby="drawer-role" aria-label="Opis">ⓘ
+            <span class="info-tip" id="drawer-role" role="tooltip"></span>
+          </span>
+        </h3>
         <dl class="drawer-dl mono">
           <dt>STANJE</dt><dd><span class="dot" id="drawer-dot"></span><span id="drawer-state">—</span></dd>
           <dt>DETALJ</dt><dd id="drawer-detail">—</dd>
