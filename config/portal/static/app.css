@@ -314,51 +314,51 @@ a { color: inherit; }
   .card { transition: none; }
 }
 
-/* ---------- HolmesGPT: pitanja (cela širina, ispod mape i incidenata) ---------- */
-.ask { grid-column: 1 / -1; margin-top: 22px; padding: 22px 28px 8px; border-top: 1px solid var(--line); }
-.ask-grid { display: grid; grid-template-columns: minmax(0, 1fr) 320px; gap: 18px; align-items: start; }
-.ask-main { min-width: 0; }
-.ask-log {
-  display: flex; flex-direction: column; gap: 12px; max-height: 520px; overflow-y: auto;
-  padding: 4px 2px 12px;
+/* ---------- HolmesGPT: pitanja (ispod mape i incidenata, iste kolone kao gore) ---------- */
+.ask {
+  grid-column: 1 / -1; display: grid; grid-template-columns: minmax(0, 1fr) var(--side-w);
+  margin-top: 22px; border-top: 1px solid var(--line); align-items: stretch;
 }
-.ask-empty { color: var(--dim); font-size: 13px; padding: 10px 2px; }
-.msg { max-width: 100%; border-radius: 12px; padding: 11px 14px; line-height: 1.55; font-size: 13.5px; white-space: pre-wrap; word-break: break-word; }
-.msg.user { align-self: flex-end; max-width: 80%; background: rgba(124, 58, 237, .16); border: 1px solid #3b2a5e; }
-.msg.ai { align-self: stretch; background: #0e131a; border: 1px solid var(--line-2); border-left: 3px solid var(--c-ai); }
-.msg.err { align-self: stretch; background: rgba(228, 89, 89, .08); border: 1px solid #5c2626; color: #ffb4b4; }
-.msg .who { display: block; font-family: var(--mono); font-size: 10px; letter-spacing: .18em; color: var(--c-ai); margin-bottom: 6px; }
-.msg.user .who { color: #c4b5fd; text-align: right; }
-.msg details { margin-top: 10px; font-family: var(--mono); font-size: 11px; color: var(--muted); }
-.msg summary { cursor: pointer; letter-spacing: .08em; }
+.ask-main { min-width: 0; padding: 22px 28px 10px; }
+.ask-log { display: flex; flex-direction: column; gap: 12px; max-height: 560px; overflow-y: auto; padding: 0 2px 12px; }
+.ask-log:empty { display: none; }
+.msg { max-width: 100%; border-radius: 12px; padding: 12px 15px; line-height: 1.6; font-size: 14.5px; color: #f3f4f6; white-space: pre-wrap; word-break: break-word; }
+.msg.user { align-self: flex-end; max-width: 80%; background: #261c44; border: 1px solid #5b47a3; }
+.msg.ai { align-self: stretch; background: #121924; border: 1px solid #2c3a4e; border-left: 3px solid var(--c-ai); }
+.msg.err { align-self: stretch; background: #2a1414; border: 1px solid #7a2e2e; color: #ffd0d0; }
+.msg .who { display: block; font-family: var(--mono); font-size: 11px; font-weight: 700; letter-spacing: .16em; color: #c4b5fd; margin-bottom: 6px; }
+.msg.user .who { text-align: right; }
+.msg details { margin-top: 10px; font-family: var(--mono); font-size: 12px; color: #d6dae2; }
+.msg summary { cursor: pointer; letter-spacing: .06em; color: #c4b5fd; }
 .msg details li { margin: 3px 0; }
-.thinking { display: inline-flex; align-items: center; gap: 8px; color: var(--muted); font-family: var(--mono); font-size: 12px; }
+.thinking { display: inline-flex; align-items: center; gap: 8px; color: #e8ebf1; font-family: var(--mono); font-size: 13px; }
 .thinking .dot { animation: pulse 1.2s ease-in-out infinite; background: var(--c-ai); }
 @keyframes pulse { 50% { opacity: .25; } }
-.ask-form { display: flex; gap: 10px; align-items: stretch; margin-top: 6px; }
+.ask-form { display: flex; gap: 10px; align-items: stretch; }
 .ask-form textarea {
-  flex: 1; min-height: 52px; max-height: 200px; resize: vertical; padding: 12px 14px; border-radius: 12px;
-  border: 1px solid var(--line-2); background: #0b0e13; color: var(--text); font: 13.5px/1.5 var(--sans);
+  flex: 1; min-height: 56px; max-height: 220px; resize: vertical; padding: 13px 15px; border-radius: 12px;
+  border: 1px solid #3a4658; background: #0f141c; color: #f3f4f6; font: 14.5px/1.5 var(--sans);
 }
+.ask-form textarea::placeholder { color: #aeb6c4; opacity: 1; }
 .ask-form textarea:focus { outline: none; border-color: var(--c-ai); }
 .ask-actions { display: flex; flex-direction: column; gap: 8px; }
-.ask-send, .ask-new {
-  padding: 0 16px; min-height: 22px; flex: 1; border-radius: 10px; cursor: pointer; font-size: 11.5px; letter-spacing: .12em;
+.ask-send, .ask-new { padding: 0 16px; min-height: 24px; flex: 1; border-radius: 10px; cursor: pointer; font-size: 12px; letter-spacing: .12em; font-weight: 700; }
+.ask-send { border: 1px solid var(--c-ai); background: #3b2a6e; color: #fff; }
+.ask-send:hover { background: #4b378a; }
+.ask-send:disabled { opacity: .5; cursor: wait; }
+.ask-new { border: 1px solid #3a4658; background: #121924; color: #e8ebf1; }
+.ask-new:hover { border-color: #8a94a6; }
+/* Skill-ovi: ista širina kao desni panel Incidents */
+.ask-skills { padding: 22px 22px 10px; background: #0b0e13; border-left: 1px solid var(--line-2); }
+.skills-title { margin: 0 0 12px; font-size: 12px; font-weight: 700; letter-spacing: .26em; color: #c4b5fd; }
+.skill-list { display: flex; flex-direction: column; gap: 8px; }
+.skill { text-align: left; padding: 11px 13px; border-radius: 10px; border: 1px solid #4a3d7a; background: #19142e; color: #f3f4f6; cursor: pointer; font: inherit; }
+.skill:hover, .skill:focus-visible { border-color: #a78bfa; background: #221a40; outline: none; }
+.skill .sk-name { display: block; font-family: var(--mono); font-size: 12.5px; font-weight: 700; letter-spacing: .04em; color: #ddd6fe; }
+.skill .sk-desc { display: -webkit-box; margin-top: 5px; font-size: 13px; color: #e2e5eb; line-height: 1.5;
+  -webkit-line-clamp: 4; -webkit-box-orient: vertical; overflow: hidden; }
+.skill-empty { color: #d6dae2; font-size: 13px; }
+@media (max-width: 1150px) {
+  .ask { grid-template-columns: 1fr; }
+  .ask-skills { border-left: 0; border-top: 1px solid var(--line-2); }
 }
-.ask-send { border: 1px solid var(--c-ai); background: rgba(124, 58, 237, .22); color: var(--text); }
-.ask-send:hover { background: rgba(124, 58, 237, .35); }
-.ask-send:disabled { opacity: .45; cursor: wait; }
-.ask-new { border: 1px solid var(--line-2); background: none; color: var(--muted); }
-.ask-new:hover { color: var(--text); border-color: var(--muted); }
-.ask-note { margin: 8px 2px 0; font-size: 10.5px; letter-spacing: .12em; color: var(--dim); }
-.ask-skills { border: 1px solid var(--line-2); border-radius: 12px; padding: 14px; background: #0b0e13; }
-.skill-list { display: flex; flex-direction: column; gap: 8px; margin-top: 10px; }
-.skill {
-  text-align: left; padding: 10px 12px; border-radius: 10px; border: 1px solid #2b2448; background: rgba(124, 58, 237, .07);
-  color: var(--text); cursor: pointer; font: inherit;
-}
-.skill:hover, .skill:focus-visible { border-color: var(--c-ai); outline: none; }
-.skill .sk-name { display: block; font-family: var(--mono); font-size: 11.5px; letter-spacing: .06em; color: #c4b5fd; }
-.skill .sk-desc { display: block; margin-top: 4px; font-size: 12px; color: var(--muted); line-height: 1.45;
-  display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
-@media (max-width: 1150px) { .ask-grid { grid-template-columns: 1fr; } }

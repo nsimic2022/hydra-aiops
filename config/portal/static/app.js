@@ -785,17 +785,9 @@
   let askHistory = null;      // istorija razgovora koju vraća HolmesGPT (za dodatna pitanja)
   let askBusy = false;
 
-  function askEmpty() {
-    askLog.replaceChildren(Object.assign(document.createElement("div"), {
-      className: "ask-empty",
-      textContent: "Postavite pitanje o mreži, serverima ili alarmu. HolmesGPT sam bira šta da proveri " +
-        "(Zabbix, NetBox, logovi u ClickHouse-u, Kubernetes) i odgovara sa dokazima. Dodatna pitanja " +
-        "nastavljaju isti razgovor; „Novi razgovor“ počinje od početka.",
-    }));
-  }
+  function askEmpty() { askLog.replaceChildren(); }
 
   function addMsg(kind, text, tools) {
-    if (askLog.querySelector(".ask-empty")) askLog.replaceChildren();
     const m = document.createElement("div");
     m.className = `msg ${kind}`;
     m.appendChild(Object.assign(document.createElement("span"), {
@@ -894,7 +886,7 @@
     } catch (err) { skills = []; }
     box.replaceChildren();
     if (!skills.length) {
-      box.appendChild(Object.assign(document.createElement("div"), { className: "ask-empty", textContent: "Nema skill-ova (config/holmes/skills/)." }));
+      box.appendChild(Object.assign(document.createElement("div"), { className: "skill-empty", textContent: "Nema skill-ova (config/holmes/skills/)." }));
       return;
     }
     for (const sk of skills) {
