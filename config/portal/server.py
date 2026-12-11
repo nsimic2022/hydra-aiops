@@ -244,6 +244,75 @@ _ACTIVE_SQL = """
   SELECT zabbix_event_id,
          argMax(alert_name, event_time)        AS alert_name,
          argMax(host, event_time)              AS host,
+         argMax(host_ip, event_time)           AS host_ip,
+         argMax(zabbix_trigger_id, event_time) AS trigger_id,
+         argMax(environment, event_time)       AS environment,
+         argMax(severity, event_time)          AS ks,
+         {zs_col}                              AS zs,
+         argMax(status, event_time)            AS last_status,
+         minIf(event_time, status = 'firing')  AS started_at,
+         max(event_time)                       AS last_seen,
+         -- Ključ ponavljanja: isti Zabbix trigger (ili isti host + naziv alarma)
+         if(trigger_id != '', trigger_id, concat(host, '|', alert_name)) AS rep_key
+  FROM hydra.alert_events
+  WHERE event_time > now() - INTERVAL 7 DAY AND zabbix_event_id != ''
+  GROUP BY zabbix_event_id
+  HAVING last_status = 'firing'
+"""
+
+_INCIDENTS_SQL = """
+SELECT
+  e.zabbix_event_id                         AS id,
+  e.alert_name                              AS name,
+  e.host                                    AS host,
+  e.host_ip                                 AS host_ip,
+  e.trigger_id                              AS trigger_id,
+  e.environment                             AS environment,
+  {sev}                                     AS sev,
+  toUnixTimestamp(e.started_at)             AS started_ts,
+  toUnixTimestamp(e.last_seen)              AS last_ts,
+  p.occurrences                             AS occurrences,
+  p.history                                 AS history,
+  substring(r.ai_analysis, 1, 6000)         AS ai_analysis,
+  toUnixTimestamp(r.ai_created_at)          AS ai_ts
+FROM ({active}) AS e
+LEFT JOIN
+(
+  -- Koliko puta se isti problem pojavio u poslednjih 30 dana (i kada, najviše 8)
+  SELECT rep_key,
+         count()                                            AS occurrences,
+         arraySlice(arrayReverseSort(groupArray(t)), 1, 8)  AS history
+  FROM
+  (
+    SELECT if(zabbix_trigger_id != '', zabbix_trigger_id, concat(host, '|', alert_name)) AS rep_key,
+           zabbix_event_id,
+           toUnixTimestamp(min(event_time)) AS t
+    FROM hydra.alert_events
+    WHERE event_time > now() - INTERVAL 30 DAY AND status = 'firing' AND zabbix_event_id != ''
+    GROUP BY rep_key, zabbix_event_id
+  )
+  GROUP BY rep_key
+) AS p ON p.rep_key = e.rep_key
+LEFT JOIN
+(
+  SELECT zabbix_event_id,
+         argMax(ai_analysis, created_at) AS ai_analysis,
+         max(created_at)                 AS ai_created_at
+  FROM hydra.ai_reports
+  WHERE created_at > now() - INTERVAL 7 DAY AND zabbix_event_id != ''
+  GROUP BY zabbix_event_id
+) AS r ON r.zabbix_event_id = e.zabbix_event_id
+ORDER BY indexOf(['disaster', 'high', 'average', 'warning', 'information', 'not classified'], sev),
+         e.started_at DESC
+LIMIT 50
+FORMAT JSON
+"""
+
+# Rezerva: prethodni (jednostavniji) upit, ako prošireni ne uspe na nekoj verziji ClickHouse-a
+_ACTIVE_SQL_BASIC = """
+  SELECT zabbix_event_id,
+         argMax(alert_name, event_time)        AS alert_name,
+         argMax(host, event_time)              AS host,
          argMax(severity, event_time)          AS ks,
          {zs_col}                              AS zs,
          argMax(status, event_time)            AS last_status,
@@ -254,7 +323,7 @@ _ACTIVE_SQL = """
   HAVING last_status = 'firing'
 """
 
-_INCIDENTS_SQL = """
+_INCIDENTS_SQL_BASIC = """
 SELECT
   e.zabbix_event_id                         AS id,
   e.alert_name                              AS name,
@@ -289,17 +358,17 @@ FORMAT JSON
 SEVERITIES = ["disaster", "high", "average", "warning", "information", "not classified"]
 
 
-def _sql_variants(template: str) -> list[str]:
+def _sql_variants(template: str, active_sql: str = "") -> list[str]:
     """Upit sa kolonom zabbix_severity, i rezervni bez nje (ClickHouse šema pre nadogradnje)."""
     out = []
     for zs_col in ("argMax(zabbix_severity, event_time)", "''"):
-        active = _ACTIVE_SQL.format(zs_col=zs_col)
+        active = (active_sql or _ACTIVE_SQL).format(zs_col=zs_col)
         out.append(template.format(active=active, sev=_SEV_EXPR.replace("zs", "e.zs").replace("ks", "e.ks")))
     return out
 
 
-def _ch_rows(base: str, auth: str, template: str) -> list[dict[str, Any]] | None:
-    for sql in _sql_variants(template):
+def _ch_rows(base: str, auth: str, template: str, active_sql: str = "") -> list[dict[str, Any]] | None:
+    for sql in _sql_variants(template, active_sql):
         query = urllib.parse.urlencode({"query": sql})
         ok, _code, _ms, body = http_probe(f"{base}/?{query}", headers={"Authorization": f"Basic {auth}"})
         if ok:
@@ -311,7 +380,10 @@ def _ch_rows(base: str, auth: str, template: str) -> list[dict[str, Any]] | None
 
 
 def fetch_incidents(base: str, auth: str) -> tuple[list[dict[str, Any]], dict[str, int]]:
-    rows = _ch_rows(base, auth, _INCIDENTS_SQL) or []
+    rows = _ch_rows(base, auth, _INCIDENTS_SQL)
+    if rows is None:   # prošireni upit nije uspeo → osnovni prikaz (bez IP-a i ponavljanja)
+        rows = _ch_rows(base, auth, _INCIDENTS_SQL_BASIC, _ACTIVE_SQL_BASIC)
+    rows = rows or []
     out = []
     for r in rows:
         ai_ts = int(r.get("ai_ts") or 0)
@@ -319,14 +391,20 @@ def fetch_incidents(base: str, auth: str) -> tuple[list[dict[str, Any]], dict[st
             "id": str(r.get("id", "")),
             "name": str(r.get("name", "")),
             "host": str(r.get("host", "")),
+            "host_ip": str(r.get("host_ip") or ""),
+            "trigger_id": str(r.get("trigger_id") or ""),
+            "environment": str(r.get("environment") or ""),
             "severity": str(r.get("sev", "not classified")),
             "started_ts": int(r.get("started_ts") or 0),
+            "last_ts": int(r.get("last_ts") or 0),
+            "occurrences": int(r.get("occurrences") or 1),
+            "history": [int(t) for t in (r.get("history") or []) if str(t).isdigit()][:8],
             # Bez analize LEFT JOIN vraća prazan string i 1970 → tretiramo kao "nema"
             "ai_analysis": str(r.get("ai_analysis") or "") if ai_ts > 0 else "",
             "ai_ts": ai_ts if ai_ts > 0 else 0,
         })
     counts = {k: 0 for k in SEVERITIES}
-    for r in _ch_rows(base, auth, _COUNTS_SQL) or []:
+    for r in _ch_rows(base, auth, _COUNTS_SQL, _ACTIVE_SQL_BASIC) or []:
         if r.get("sev") in counts:
             counts[r["sev"]] = int(r.get("n") or 0)
     return out, counts

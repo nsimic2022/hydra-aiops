@@ -592,7 +592,7 @@ FROM hydra.ai_reports GROUP BY nedelja, severity ORDER BY nedelja;
 | `metrics` | `logs_per_min`, `logs_total`, `alerts_15m`, `alerts_active`, `alerts_firing_total`, `alerts_high_total`, `ai_reports_today`, `ai_reports_total`, `last_ai_report_ts`, `last_high_alert_ts` |
 | `urls` | linkovi za klik na kocke |
 | `modules`, `k8s_enabled`, `netbox_mode` | šta je uključeno (sive kocke za isključeno) |
-| `incidents` | aktuelni incidenti za desni panel (do 50): `id` (Zabbix event), `name`, `host`, `severity` (Zabbix nivo: `disaster`/`high`/`average`/`warning`/`information`/`not classified`), `started_ts`, `ai_analysis` (HolmesGPT, do 6000 znakova), `ai_ts` |
+| `incidents` | aktuelni incidenti za sekciju INCIDENTS (do 50): `id` (Zabbix event), `trigger_id`, `name`, `host`, `host_ip`, `environment`, `severity` (Zabbix nivo: `disaster`/`high`/`average`/`warning`/`information`/`not classified`), `started_ts`, `last_ts`, `occurrences` i `history` (isti trigger u poslednjih 30 dana), `ai_analysis` (HolmesGPT, do 6000 znakova), `ai_ts`. Vrsta opreme (ikonica) i „Cause“ izvode se u pregledaču iz imena hosta i alarma. |
 | `zabbix_configured` | da li je Zabbix unet (poruka u praznom panelu) |
 | `severity_counts` | broj aktivnih problema po Zabbix nivou: `disaster`, `high`, `average`, `warning`, `information`, `not classified` (gornji red portala) |
 | `age_s` | starost podataka u sekundama |

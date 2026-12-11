@@ -54,57 +54,60 @@
         <div class="cards" id="cards"></div>
       </section>
 
-      <section class="panel" aria-labelledby="map-title">
+      <!-- PIPELINE: podrazumevano skupljen; klik na naslov ga raširi -->
+      <section class="panel pipe collapsed" id="pipe" aria-labelledby="map-title">
         <span class="corner tl" aria-hidden="true"></span><span class="corner tr" aria-hidden="true"></span>
         <span class="corner bl" aria-hidden="true"></span><span class="corner br" aria-hidden="true"></span>
 
         <h2 class="divider section-divider mono" id="map-title">
-          <span class="line"></span><span class="chev">›</span>
-          <span class="code">PIPELINE</span>
-          <span class="chev">‹</span><span class="line"></span>
+          <button type="button" class="pipe-toggle" id="pipe-toggle" aria-expanded="false" aria-controls="pipe-body">
+            <span class="line"></span><span class="chev">›</span>
+            <span class="code">PIPELINE</span>
+            <span class="chev">‹</span><span class="line"></span>
+            <span class="pipe-caret" aria-hidden="true">▸</span>
+          </button>
         </h2>
 
-        <div class="map-wrap">
-          <svg id="map" viewBox="0 0 1200 480" role="group" aria-label="Interaktivna mapa komponenti Hydra AIOps"></svg>
+        <div class="pipe-body" id="pipe-body">
+          <div class="map-wrap">
+            <svg id="map" viewBox="0 0 1200 480" role="group" aria-label="Interaktivna mapa komponenti Hydra AIOps"></svg>
+          </div>
+
+          <!-- Detalji komponente (klik na kocku bez web interfejsa) -->
+          <aside class="pipe-detail" id="side-detail" hidden aria-labelledby="drawer-title">
+            <button class="back mono" id="side-back" type="button">× ZATVORI</button>
+            <p class="eyebrow mono" id="drawer-code">H / 00</p>
+            <h3 class="side-title">
+              <span id="drawer-title">—</span>
+              <!-- Opis alata: prikazuje se samo dok je miš preko ⓘ (ili fokus tastaturom) -->
+              <span class="info" tabindex="0" role="button" aria-describedby="drawer-role" aria-label="Opis">ⓘ
+                <span class="info-tip" id="drawer-role" role="tooltip"></span>
+              </span>
+            </h3>
+            <dl class="drawer-dl mono">
+              <dt>STANJE</dt><dd><span class="dot" id="drawer-dot"></span><span id="drawer-state">—</span></dd>
+              <dt>DETALJ</dt><dd id="drawer-detail">—</dd>
+              <dt>ODZIV</dt><dd id="drawer-latency">—</dd>
+              <dt>GDE RADI</dt><dd id="drawer-where">—</dd>
+              <dt>PORTOVI</dt><dd id="drawer-ports">—</dd>
+            </dl>
+            <a class="btn" id="drawer-open" href="#" target="_blank" rel="noopener noreferrer" hidden>Otvori alat ↗</a>
+          </aside>
         </div>
       </section>
 
-    </main>
-
-    <!-- ================= Desno: uvek otvoren panel ================= -->
-    <aside class="side" aria-label="Incidenti i detalji">
-     <div class="side-inner" id="side">
-
-      <!-- Aktuelni incidenti (podrazumevani prikaz) -->
-      <section id="side-incidents" aria-labelledby="inc-title">
-        <div class="side-head">
-          <h3 id="inc-title" class="side-title">Incidents <span class="inc-count mono" id="inc-count">0</span></h3>
-        </div>
+      <!-- INCIDENTS: aktivni Zabbix problemi + HolmesGPT analiza (klik na karticu = više detalja) -->
+      <section class="incidents" id="side-incidents" aria-labelledby="inc-title">
+        <h2 class="divider section-divider mono" id="inc-title">
+          <span class="line"></span><span class="chev">›</span>
+          <span class="code">INCIDENTS</span>
+          <span class="inc-count mono" id="inc-count">0</span>
+          <span class="chev">‹</span><span class="line"></span>
+        </h2>
         <div class="inc-list" id="inc-list" aria-live="polite"></div>
       </section>
 
-      <!-- Detalji komponente (posle klika na kocku bez web interfejsa) -->
-      <section id="side-detail" hidden aria-labelledby="drawer-title">
-        <button class="back mono" id="side-back" type="button">← INCIDENTS</button>
-        <p class="eyebrow mono" id="drawer-code">H / 00</p>
-        <h3 class="side-title">
-          <span id="drawer-title">—</span>
-          <!-- Opis alata: prikazuje se samo dok je miš preko ⓘ (ili fokus tastaturom) -->
-          <span class="info" tabindex="0" role="button" aria-describedby="drawer-role" aria-label="Opis">ⓘ
-            <span class="info-tip" id="drawer-role" role="tooltip"></span>
-          </span>
-        </h3>
-        <dl class="drawer-dl mono">
-          <dt>STANJE</dt><dd><span class="dot" id="drawer-dot"></span><span id="drawer-state">—</span></dd>
-          <dt>DETALJ</dt><dd id="drawer-detail">—</dd>
-          <dt>ODZIV</dt><dd id="drawer-latency">—</dd>
-          <dt>GDE RADI</dt><dd id="drawer-where">—</dd>
-          <dt>PORTOVI</dt><dd id="drawer-ports">—</dd>
-        </dl>
-        <a class="btn" id="drawer-open" href="#" target="_blank" rel="noopener noreferrer" hidden>Otvori alat ↗</a>
-      </section>
-     </div>
-    </aside>
+    </main>
 
     <!-- ================= HolmesGPT: pitanja (cela širina) ================= -->
     <section class="ask" aria-labelledby="ask-title">

@@ -462,8 +462,19 @@
   // ---------------------------------------------------------------------------
   // Klik: otvori alat ili prikaži detalje
   // ---------------------------------------------------------------------------
-  const sideInc = document.getElementById("side-incidents");
   const sideDetail = document.getElementById("side-detail");
+  const pipe = document.getElementById("pipe");
+  const pipeBody = document.getElementById("pipe-body");
+  const pipeToggle = document.getElementById("pipe-toggle");
+
+  // PIPELINE: podrazumevano skupljen; klik na naslov raširi/skupi i pomeri sve ispod
+  function setPipe(open) {
+    pipe.classList.toggle("collapsed", !open);
+    pipeToggle.setAttribute("aria-expanded", open ? "true" : "false");
+    pipeToggle.title = open ? "Skupi mapu" : "Prikaži mapu sistema";
+  }
+  pipeToggle.addEventListener("click", () => setPipe(pipe.classList.contains("collapsed")));
+  setPipe(false);
 
   function activate(id) {
     const url = status?.urls?.[id];
@@ -507,19 +518,16 @@
     open.hidden = !url;
     if (url) open.href = url;
     openDetailId = id;
-    sideInc.hidden = true;
     sideDetail.hidden = false;
-    if (!refresh) {
-      document.getElementById("side").scrollTop = 0;
-      document.getElementById("side-back").focus();
-    }
+    pipeBody.classList.add("has-detail");
+    if (!refresh) document.getElementById("side-back").focus();
   }
 
   // Povratak na listu incidenata (dugme, Esc)
   function closeDrawer() {
     openDetailId = null;
     sideDetail.hidden = true;
-    sideInc.hidden = false;
+    pipeBody.classList.remove("has-detail");
   }
   let openDetailId = null;
   document.getElementById("side-back").addEventListener("click", closeDrawer);
@@ -539,7 +547,6 @@
     "not classified": { label: "NOT CLASSIFIED", cls: "sev-low" },
   };
   const sevOf = (s) => SEV[s] || SEV["not classified"];
-  const expanded = new Set();     // incidenti kojima je otvorena cela AI analiza
   let lastIncKey = "";
   let sevFilter = null;           // klik na nivo u gornjem redu filtrira listu Incidents
 
@@ -579,14 +586,82 @@
   }
 
 
-  function agoLong(ts) {
+  // ---------------------------------------------------------------------------
+  // INCIDENTS: kartica po incidentu (engleski), klik = više detalja ispod linije
+  // ---------------------------------------------------------------------------
+  const SVGI = {
+    network: '<circle cx="12" cy="12" r="9"/><path d="M3 12h18"/><path d="M12 3a14 14 0 0 1 0 18a14 14 0 0 1 0-18"/>',
+    windows: '<rect x="4" y="4" width="16" height="16" rx="1.5"/><path d="M12 4v16M4 12h16"/>',
+    linux: '<rect x="3" y="5" width="18" height="14" rx="2"/><path d="M7 10l3 2-3 2M13 15h4"/>',
+    server: '<rect x="4" y="4" width="16" height="7" rx="1.5"/><rect x="4" y="13" width="16" height="7" rx="1.5"/><path d="M8 7.5h.01M8 16.5h.01"/>',
+    power: '<path d="M13 2L4 14h7l-1 8 9-12h-7z"/>',
+    cause: '<path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5"/>',
+    asset: '<rect x="3" y="4" width="18" height="12" rx="1.5"/><path d="M8 20h8M12 16v4"/>',
+    alert: '<path d="M12 3l9.5 17h-19z"/><path d="M12 10v4M12 17h.01"/>',
+    clock: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',
+    repeat: '<path d="M17 2l3 3-3 3"/><path d="M4 11V9a4 4 0 0 1 4-4h12"/><path d="M7 22l-3-3 3-3"/><path d="M20 13v2a4 4 0 0 1-4 4H4"/>',
+    group: '<circle cx="9" cy="8" r="3.2"/><path d="M3 20a6 6 0 0 1 12 0"/><path d="M16 5.2a3 3 0 0 1 0 5.6M18 14.5a5.5 5.5 0 0 1 3 5.5"/>',
+  };
+  const svgIcon = (k) => `<svg viewBox="0 0 24 24" aria-hidden="true">${SVGI[k]}</svg>`;
+
+  // Vrsta opreme po imenu hosta i alarma (kasnije: Zabbix grupa hosta / šablon)
+  const TYPE_RULES = [
+    ["windows", "Windows Server Alert", /windows|\bwin[-_\d]|\bwin\b|mssql|\biis\b|hyper-v|exchange|active directory|\bdc[-_\d]/],
+    ["network", "Network Alert", /\b(sw|switch|rtr|router|fw|firewall|core|dist|access|edge|asa|nexus|wlc|ap|lb)[-_\d]|interface|\b(gi|te|fa|eth|xe|ge)[\d/]|bgp|ospf|vlan|uplink|lacp|spanning|\bport\b|link down|snmp/],
+    ["linux", "Linux Server Alert", /linux|ubuntu|debian|centos|rhel|rocky|alma|systemd|\/var|\/etc|\/home|kernel|nginx|apache|docker|ssh/],
+    ["power", "Facility Alert", /\b(pdu|ups)[-_\d]|temperatur|humidity|\bfan\b|power supply|\bpsu\b|\brack\b/],
+  ];
+  function incType(x) {
+    const t = `${x.host} ${x.name}`.toLowerCase();
+    for (const [k, label, re] of TYPE_RULES) if (re.test(t)) return { icon: k, label };
+    return { icon: "server", label: "Server Alert" };
+  }
+  // Uzrok (kategorija) po nazivu Zabbix trigera
+  const CAUSE_RULES = [
+    [/interface|link|uplink|\bport\b|lacp|(gi|te|eth|xe)[\d/].*down/, "Interface / link down"],
+    [/bgp|ospf|neighbor|neighbour|route|routing/, "Routing protocol"],
+    [/unreachable|unavailable|icmp|ping|no data|not available|agent/, "Host unreachable"],
+    [/cpu|load average|processor/, "High CPU load"],
+    [/memory|\bram\b|swap/, "Memory pressure"],
+    [/disk|filesystem|free space|inode|\/var|\/home/, "Disk space"],
+    [/temperatur|\bfan\b|power|psu|pdu|\bups\b|humidity/, "Power / environment"],
+    [/certificate|\bssl\b|\btls\b|expir/, "Certificate expiry"],
+    [/service|process|not running|stopped|restart/, "Service / process"],
+    [/config|changed|trap/, "Configuration change"],
+    [/crc|error|discard|drop/, "Interface errors"],
+  ];
+  const incCause = (x) => {
+    const t = (x.name || "").toLowerCase();
+    for (const [re, label] of CAUSE_RULES) if (re.test(t)) return label;
+    return "Other";
+  };
+
+  const fmtTime = (ts) => {
+    if (!ts) return "—";
+    try {
+      return new Intl.DateTimeFormat("en-GB", { day: "2-digit", month: "short", year: "numeric",
+        hour: "2-digit", minute: "2-digit", second: "2-digit", hour12: false, timeZoneName: "shortOffset" })
+        .format(new Date(ts * 1000)).replace(" at ", ", ");
+    } catch (_) { return new Date(ts * 1000).toISOString().replace("T", " ").slice(0, 19); }
+  };
+  function durEn(ts) {
     if (!ts) return "";
     const d = Math.max(0, Math.round(Date.now() / 1000 - ts));
-    if (d < 60) return `pre ${d} s`;
-    if (d < 3600) return `pre ${Math.round(d / 60)} min`;
-    if (d < 86400) return `pre ${Math.floor(d / 3600)} h ${Math.round((d % 3600) / 60)} min`;
-    return `pre ${Math.floor(d / 86400)} d`;
+    if (d < 60) return `${d}s`;
+    if (d < 3600) return `${Math.round(d / 60)}m`;
+    if (d < 86400) return `${Math.floor(d / 3600)}h ${Math.round((d % 3600) / 60)}m`;
+    return `${Math.floor(d / 86400)}d ${Math.floor((d % 86400) / 3600)}h`;
   }
+  const hel = (tag, cls, text) => {
+    const e = document.createElement(tag);
+    if (cls) e.className = cls;
+    if (text !== undefined) e.textContent = text;
+    return e;
+  };
+  const iconEl = (k, cls = "") => { const s0 = hel("span", cls); s0.innerHTML = svgIcon(k); return s0.firstChild; };
+
+  const openInc = new Set();            // rasklopljeni incidenti
+  const rateDraft = new Map();          // ocena + komentar dok se kuca (preživi osvežavanje)
 
   function renderIncidents(s) {
     const list = document.getElementById("inc-list");
@@ -596,81 +671,206 @@
     count.textContent = String(inc.length);
     count.classList.toggle("hot", inc.some((x) => x.severity === "disaster" || x.severity === "high"));
 
-    // Ponovo crtamo samo kada se nešto promeni (i na 30 s zbog "pre X min")
-    const key = JSON.stringify([sevFilter, inc.map((x) => [x.id, x.severity, x.ai_ts]), [...expanded],
-      Math.floor(Date.now() / 30000), s.services?.clickhouse?.state, s.zabbix_configured]);
+    // Dok se kuca komentar ocene, ne crtamo ponovo (ne gubi se fokus)
+    if (list.contains(document.activeElement) && document.activeElement.tagName === "TEXTAREA") return;
+    const key = JSON.stringify([sevFilter, inc.map((x) => [x.id, x.severity, x.ai_ts, x.last_ts, x.occurrences]),
+      [...openInc], Math.floor(Date.now() / 30000), s.services?.clickhouse?.state, s.zabbix_configured]);
     if (key === lastIncKey) return;
     lastIncKey = key;
     list.replaceChildren();
 
     if (inc.length === 0) {
-      const empty = document.createElement("div");
-      empty.className = "inc-empty";
-      const big = Object.assign(document.createElement("span"), { className: "big", textContent: "✓" });
-      let msg = sevFilter ? `Nema aktivnih incidenata nivoa ${SEV[sevFilter].label}.` : "Nema aktivnih incidenata.";
+      const empty = hel("div", "inc-empty");
+      const big = hel("span", "big", "✓");
+      let msg = sevFilter ? `No active ${SEV[sevFilter].label} incidents.` : "No active incidents.";
       if (s.services?.clickhouse?.state !== "ok" && !DEMO) {
         big.textContent = "…"; big.style.color = "var(--dim)";
-        msg = "Incidenti se čitaju iz ClickHouse-a, koji trenutno nije dostupan ili nije podešen.";
+        msg = "Incidents are read from ClickHouse, which is currently unavailable or not configured.";
       } else if (s.zabbix_configured === false) {
         big.textContent = "…"; big.style.color = "var(--dim)";
-        msg = "Zabbix još nije povezan. Incidenti se pojavljuju ovde čim stigne prvi alarm (Zabbix → Keep).";
+        msg = "Zabbix is not connected yet. Incidents appear here as soon as the first alarm arrives (Zabbix → Keep).";
       }
       empty.append(big, document.createTextNode(msg));
       list.appendChild(empty);
       return;
     }
+    for (const x of inc) list.appendChild(incCard(x, s));
+  }
 
-    for (const x of inc) {
-      const sev = sevOf(x.severity);
-      const card = document.createElement("article");
-      card.className = `inc ${sev.cls}`;
+  function metaRow(dl, icon, label, value, cls = "") {
+    const dt = hel("dt");
+    dt.append(iconEl(icon), document.createTextNode(label));
+    const dd = hel("dd", cls, value);
+    dd.title = value;
+    dl.append(dt, dd);
+  }
 
-      const top = document.createElement("div");
-      top.className = "inc-top";
-      top.append(
-        Object.assign(document.createElement("span"), { className: "sev-badge", textContent: sev.label }),
-        Object.assign(document.createElement("span"), { className: "inc-age", textContent: agoLong(x.started_ts) }),
-      );
-      const name = Object.assign(document.createElement("div"), { className: "inc-name", textContent: x.name || "(bez naziva)" });
-      const host = Object.assign(document.createElement("div"), { className: "inc-host", textContent: x.host || "—" });
+  function incCard(x, s) {
+    const sev = sevOf(x.severity);
+    const type = incType(x);
+    const open = openInc.has(x.id);
+    const card = hel("article", `inc ${sev.cls}${open ? " open" : ""}`);
 
-      const ai = document.createElement("div");
-      ai.className = "inc-ai";
-      const tag = document.createElement("div");
-      tag.className = "ai-tag";
-      const tdot = document.createElement("span");
-      tag.append(tdot, document.createTextNode("HOLMESGPT"));
-      ai.appendChild(tag);
+    const head = hel("div", "inc-head");
+    head.tabIndex = 0;
+    head.setAttribute("role", "button");
+    head.setAttribute("aria-expanded", open ? "true" : "false");
+    const toggle = () => {
+      if (window.getSelection && String(window.getSelection()).length > 0) return;  // označavanje teksta ≠ klik
+      if (openInc.has(x.id)) openInc.delete(x.id); else openInc.add(x.id);
+      lastIncKey = "";
+      renderIncidents(status);
+    };
+    head.addEventListener("click", toggle);
+    head.addEventListener("keydown", (ev) => { if (ev.key === "Enter" || ev.key === " ") { ev.preventDefault(); toggle(); } });
 
-      if (x.ai_analysis) {
-        tdot.className = "dot ok";
-        tag.appendChild(Object.assign(document.createElement("span"), { className: "inc-age", textContent: `· ${agoLong(x.ai_ts)}` }));
-        const open = expanded.has(x.id);
-        const p = Object.assign(document.createElement("p"), { className: `ai-text${open ? "" : " clamp"}`, textContent: x.ai_analysis });
-        ai.appendChild(p);
-        if (x.ai_analysis.length > 280) {
-          const more = Object.assign(document.createElement("button"), {
-            type: "button", className: "ai-more", textContent: open ? "▲ skrati" : "▼ cela analiza",
-          });
-          more.addEventListener("click", () => {
-            if (expanded.has(x.id)) expanded.delete(x.id); else expanded.add(x.id);
-            lastIncKey = "";
-            renderIncidents(status);
-          });
-          ai.appendChild(more);
-        }
-      } else if (x.severity === "disaster" || x.severity === "high") {
-        tdot.className = "dot warn";
-        ai.appendChild(Object.assign(document.createElement("p"), { className: "ai-wait",
-          textContent: "Istraga u toku… (analiza obično stiže za 1–5 min)" }));
-      } else {
-        tdot.className = "dot";
-        ai.appendChild(Object.assign(document.createElement("p"), { className: "ai-wait",
-          textContent: "AI analiza se pokreće samo za High i Disaster." }));
-      }
-      card.append(top, name, host, ai);
-      list.appendChild(card);
+    // 1) vrsta, naslov, nivo
+    const c1 = hel("div", "inc-col");
+    const typeRow = hel("div", "inc-type");
+    const ico = hel("span", "inc-ico");
+    ico.innerHTML = svgIcon(type.icon);
+    typeRow.append(ico, hel("span", "", type.label));
+    const badges = hel("div", "inc-badges");
+    badges.append(hel("span", "sev-badge", sev.label));
+    if ((x.occurrences || 1) > 1) {
+      const r = hel("span", "rep-badge", `↻ ${x.occurrences}× / 30d`);
+      r.title = "Same problem (same Zabbix trigger) in the last 30 days";
+      badges.append(r);
     }
+    c1.append(typeRow, hel("div", "inc-title", x.name || "(no name)"), badges);
+
+    // 2) uzrok i pogođeni uređaj
+    const c2 = hel("div", "inc-col");
+    const cause = hel("div", "inc-v link");
+    cause.append(iconEl("cause"), document.createTextNode(incCause(x)));
+    const asset = hel("div", "inc-v link");
+    asset.append(iconEl("asset"), document.createTextNode(x.host || "—"));
+    c2.append(hel("p", "inc-k", "Cause"), cause, hel("p", "inc-k", "Assets Affected"), asset,
+      hel("div", "inc-ip", x.host_ip || "IP —"));
+
+    // 3) ID, vremena, ponavljanje, okruženje
+    const c3 = hel("div", "inc-col");
+    const dl = hel("dl", "inc-meta");
+    metaRow(dl, "alert", "Event ID:", x.id || "—");
+    metaRow(dl, "clock", "Last Seen:", fmtTime(x.last_ts || x.started_ts));
+    metaRow(dl, "clock", "First Seen:", fmtTime(x.started_ts));
+    metaRow(dl, "repeat", "Occurrences:", (x.occurrences || 1) > 1 ? `${x.occurrences}× in 30 days` : "First time (30 days)",
+      (x.occurrences || 1) > 1 ? "warn" : "");
+    metaRow(dl, "group", "Environment:", x.environment || "—");
+    c3.append(dl);
+
+    // 4) HolmesGPT analiza (najviše 10 redova, skrol)
+    const c4 = hel("div", "inc-col ana");
+    const ah = hel("div", "ana-head");
+    ah.append(hel("span", "", "Analysis:"), hel("span", "ana-chip", "HOLMESGPT"));
+    if (x.ai_analysis) {
+      ah.append(hel("span", "", `· ${durEn(x.ai_ts)} ago`));
+      const t = hel("p", "ana-text", x.ai_analysis);
+      t.addEventListener("click", (ev) => ev.stopPropagation());   // skrol/označavanje ne rasklapa karticu
+      c4.append(ah, t);
+    } else if (x.severity === "disaster" || x.severity === "high") {
+      c4.append(ah, hel("p", "ana-wait", "Investigation in progress… (usually 1–5 min)"));
+    } else {
+      c4.append(ah, hel("p", "ana-wait", "AI analysis runs only for High and Disaster."));
+    }
+
+    const caret = hel("div", "inc-caret", "▸");
+    head.append(c1, c2, c3, c4, caret);
+    card.append(head);
+    if (open) card.append(incMore(x, s, sev));
+    return card;
+  }
+
+  // Rašireni deo kartice: vremenska linija, detalji, cela analiza i ocena
+  function incMore(x, s, sev) {
+    const more = hel("div", "inc-more");
+
+    const a = hel("div");
+    a.append(hel("p", "more-h", "TIMELINE"));
+    const dl = hel("dl", "inc-meta");
+    metaRow(dl, "clock", "First Seen:", fmtTime(x.started_ts));
+    metaRow(dl, "clock", "Last Seen:", fmtTime(x.last_ts || x.started_ts));
+    metaRow(dl, "clock", "Duration:", durEn(x.started_ts) || "—");
+    a.append(dl);
+    a.append(hel("p", "more-h", "OCCURRENCES · 30 DAYS"));
+    const hist = hel("ul", "hist");
+    const hs = (x.history && x.history.length) ? x.history : [x.started_ts];
+    for (const t of hs) {
+      const li = hel("li", t === x.started_ts ? "now" : "", fmtTime(t));
+      if (t === x.started_ts) li.append(hel("span", "", " · current"));
+      hist.append(li);
+    }
+    a.append(hist);
+
+    const b = hel("div");
+    b.append(hel("p", "more-h", "DETAILS"));
+    const dl2 = hel("dl", "inc-meta");
+    metaRow(dl2, "alert", "Event ID:", x.id || "—");
+    metaRow(dl2, "alert", "Trigger ID:", x.trigger_id || "—");
+    metaRow(dl2, "asset", "Host:", x.host || "—");
+    metaRow(dl2, "asset", "IP:", x.host_ip || "—");
+    metaRow(dl2, "group", "Environment:", x.environment || "—");
+    metaRow(dl2, "network", "Source:", "Zabbix → Keep");
+    b.append(dl2);
+    const acts = hel("div", "more-actions");
+    const zurl = s.urls?.zabbix;
+    if (zurl && x.trigger_id) {
+      const l = hel("a", "mini-btn", "Open in Zabbix ↗");
+      l.href = `${zurl.replace(/\/+$/, "")}/tr_events.php?triggerid=${encodeURIComponent(x.trigger_id)}&eventid=${encodeURIComponent(x.id)}`;
+      l.target = "_blank"; l.rel = "noopener noreferrer";
+      acts.append(l);
+    }
+    const askBtn = hel("button", "mini-btn", "Ask HolmesGPT");
+    askBtn.type = "button";
+    askBtn.addEventListener("click", () => {
+      askInput.value = `Analyze Zabbix incident "${x.name}" on host ${x.host}${x.host_ip ? ` (${x.host_ip})` : ""}, ` +
+        `event ${x.id}, started ${fmtTime(x.started_ts)}. What is the most likely root cause and what should L2 check first?`;
+      document.getElementById("ask-title").scrollIntoView({ behavior: "smooth", block: "start" });
+      askInput.focus();
+    });
+    acts.append(askBtn);
+    b.append(acts);
+
+    const c = hel("div");
+    c.append(hel("p", "more-h", "HOLMESGPT ANALYSIS"));
+    c.append(x.ai_analysis ? hel("p", "ana-full", x.ai_analysis)
+      : hel("p", "ana-wait", (x.severity === "disaster" || x.severity === "high")
+        ? "Investigation in progress…" : "AI analysis runs only for High and Disaster."));
+
+    if (x.ai_analysis) {
+      // Ocena inženjera (osnova za "memoriju" prošlih incidenata)
+      const d = rateDraft.get(x.id) || { v: 0, text: "", msg: "" };
+      const rate = hel("div", "rate");
+      rate.append(hel("p", "rate-q", "Was this analysis correct?"));
+      const btns = hel("div", "rate-btns");
+      const good = hel("button", `rate-btn good${d.v === 1 ? " on" : ""}`, "👍 Correct");
+      const bad = hel("button", `rate-btn bad${d.v === -1 ? " on" : ""}`, "👎 Wrong");
+      good.type = bad.type = "button";
+      const ta = hel("textarea");
+      ta.placeholder = "Actual root cause and fix (optional) — e.g. “SFP in Gi1/0/24 replaced, link up 10:42”";
+      ta.maxLength = 2000;
+      ta.value = d.text;
+      ta.addEventListener("input", () => { d.text = ta.value; rateDraft.set(x.id, d); });
+      const setV = (v) => { d.v = v; rateDraft.set(x.id, d); good.classList.toggle("on", v === 1); bad.classList.toggle("on", v === -1); };
+      good.addEventListener("click", () => setV(1));
+      bad.addEventListener("click", () => setV(-1));
+      btns.append(good, bad);
+      const foot = hel("div", "rate-foot");
+      const send = hel("button", "mini-btn", "Save rating");
+      send.type = "button";
+      const msg = hel("span", "rate-msg", d.msg);
+      send.addEventListener("click", () => {
+        if (!d.v) { msg.textContent = "Choose Correct or Wrong first."; return; }
+        d.msg = DEMO ? "Saved (demo)." : "Saving ratings will be enabled in the next step.";
+        msg.textContent = d.msg;
+        rateDraft.set(x.id, d);
+      });
+      foot.append(send, msg);
+      rate.append(btns, ta, foot);
+      c.append(rate);
+    }
+    more.append(a, b, c);
+    return more;
   }
 
   const groupName = (g) => ({ src: "IZVOR", alert: "ALARMI", ai: "AI", data: "PODACI", auto: "AUTOMATIZACIJA" }[g] || g);
@@ -755,23 +955,32 @@
   }
 
   function demoIncidents() {
-    const now = Date.now() / 1000;
+    const now = Math.floor(Date.now() / 1000);
+    const D = 86400;
     return [
-      { id: "d1", severity: "disaster", name: "Interface Gi1/0/24 down (uplink ka core-sw-02)", host: "access-sw-17",
-        started_ts: now - 420, ai_ts: now - 180,
-        ai_analysis: "Najverovatniji uzrok: fizički prekid na uplink portu Gi1/0/24.\n\n" +
-          "Dokazi:\n• Syslog 07:41:12 — LINK-3-UPDOWN Gi1/0/24 down, bez prethodnih CRC grešaka.\n" +
-          "• NetBox: Gi1/0/24 je povezan kablom #A-1182 na core-sw-02 Te1/1/7 (rek R14).\n" +
-          "• Zabbix: core-sw-02 Te1/1/7 je takođe down u istom trenutku → problem je na kablu ili optici, ne na konfiguraciji.\n\n" +
-          "Predlog za L2: proveriti SFP i kabl #A-1182 u reku R14; redundantni uplink Gi1/0/23 radi, saobraćaj nije prekinut." },
-      { id: "d2", severity: "high", name: "Visoko opterećenje CPU (>90 % 10 min)", host: "fw-edge-01",
-        started_ts: now - 95, ai_ts: 0, ai_analysis: "" },
-      { id: "d3", severity: "average", name: "Disk /var popunjen 85 %", host: "app-srv-04",
-        started_ts: now - 3600 * 3, ai_ts: 0, ai_analysis: "" },
-      { id: "d5", severity: "warning", name: "Temperatura u reku R14 povišena (32 °C)", host: "pdu-r14",
-        started_ts: now - 3600 * 5, ai_ts: 0, ai_analysis: "" },
-      { id: "d4", severity: "information", name: "Konfiguracija promenjena (SNMP trap)", host: "dist-sw-03",
-        started_ts: now - 3600 * 7, ai_ts: 0, ai_analysis: "" },
+      { id: "48213", trigger_id: "23011", severity: "disaster", name: "Interface Gi1/0/24(Uplink to core-sw-02): Link down",
+        host: "access-sw-17", host_ip: "10.20.14.17", environment: "production",
+        started_ts: now - 420, last_ts: now - 35, occurrences: 3, history: [now - 420, now - 12 * D, now - 41 * D + 600].slice(0, 3),
+        ai_ts: now - 180,
+        ai_analysis: "Most likely cause: physical failure on uplink port Gi1/0/24.\n\n" +
+          "Evidence:\n• Syslog 07:41:12 — LINK-3-UPDOWN Gi1/0/24 down, no CRC errors before.\n" +
+          "• NetBox: Gi1/0/24 is connected by cable #A-1182 to core-sw-02 Te1/1/7 (rack R14).\n" +
+          "• Zabbix: core-sw-02 Te1/1/7 went down at the same moment → cable or optic problem, not configuration.\n" +
+          "• Same trigger fired 12 days ago; it was resolved after SFP replacement (ticket in comment).\n\n" +
+          "Suggestion for L2: check the SFP and cable #A-1182 in rack R14; redundant uplink Gi1/0/23 is up, traffic is not interrupted.\n" +
+          "Rundeck job: network/show-interface-detail (read-only) can confirm optic levels." },
+      { id: "48207", trigger_id: "19876", severity: "high", name: "High CPU utilization (over 90% for 10m)", host: "fw-edge-01",
+        host_ip: "10.0.0.1", environment: "production", started_ts: now - 95, last_ts: now - 20, occurrences: 1, history: [],
+        ai_ts: 0, ai_analysis: "" },
+      { id: "48190", trigger_id: "20441", severity: "average", name: "/var: Disk space is low (used > 85%)", host: "app-srv-04.linux",
+        host_ip: "10.30.2.4", environment: "staging", started_ts: now - 3600 * 3, last_ts: now - 300, occurrences: 5,
+        history: [now - 3600 * 3, now - 2 * D, now - 6 * D, now - 13 * D, now - 27 * D], ai_ts: 0, ai_analysis: "" },
+      { id: "48177", trigger_id: "18002", severity: "warning", name: "MSSQLSERVER service is not running", host: "kg-vb365vprx-01",
+        host_ip: "10.254.251.218", environment: "production", started_ts: now - 3600 * 5, last_ts: now - 3600 * 5, occurrences: 1,
+        history: [], ai_ts: 0, ai_analysis: "" },
+      { id: "48150", trigger_id: "17550", severity: "information", name: "Configuration changed (SNMP trap)", host: "dist-sw-03",
+        host_ip: "10.20.0.3", environment: "production", started_ts: now - 3600 * 7, last_ts: now - 3600 * 7, occurrences: 2,
+        history: [now - 3600 * 7, now - 9 * D], ai_ts: 0, ai_analysis: "" },
     ];
   }
 
