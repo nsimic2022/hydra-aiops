@@ -870,65 +870,78 @@
     return card;
   }
 
-  // Raširen incident: levo cela analiza + ocena, desno HolmesGPT chat (isti kao glavni)
+  // Raširen incident: HolmesGPT chat celom širinom. Prvo automatsko pitanje (Keep → HolmesGPT,
+  // sa skill-om), zatim odgovor = analiza (sa zvezdicama za ocenu), pa dalja pitanja inženjera.
+  function autoQuestion(x) {
+    const skills = incType(x).icon === "network" ? ["l2-network-triage"] : [];
+    const text = `Automatic triage (Zabbix → Keep → HolmesGPT)\n` +
+      `Investigate the Zabbix alarm "${x.name}" on host ${x.host}${x.host_ip ? ` (${x.host_ip})` : ""} ` +
+      `and find the most likely root cause. Check Zabbix (event, related problems), NetBox (device, ports, cables) ` +
+      `and syslog in ClickHouse (30 min before – 10 min after). Read-only.`;
+    return { text, skills };
+  }
+
   function incMore(x) {
     const more = hel("div", "inc-more");
-
-    const left = hel("div", "inc-ana");
-    left.append(hel("p", "more-h", "ANALYSIS"));
-    left.append(x.ai_analysis ? hel("p", "ana-full", x.ai_analysis)
-      : hel("p", "ana-wait", (x.severity === "disaster" || x.severity === "high")
-        ? "Investigation in progress…" : "AI analysis runs only for High and Disaster."));
-    if (x.ai_analysis) left.append(rateBox(x));
-
     let chat = incChats.get(x.id);
     if (!chat) {
-      // Kontekst incidenta ide uz PRVO pitanje (HolmesGPT zatim pamti razgovor)
+      // Kontekst incidenta ide uz PRVO pitanje inženjera (HolmesGPT zatim pamti razgovor)
       const ctx = `Context — active Zabbix incident: "${x.name}" on host ${x.host}${x.host_ip ? ` (${x.host_ip})` : ""}, ` +
         `event ${x.id}${x.trigger_id ? `, trigger ${x.trigger_id}` : ""}, started ${fmtTime(x.started_ts)}, ` +
         `seen ${x.occurrences || 1}× in 30 days.` +
-        (x.ai_analysis ? `\nEarlier HolmesGPT analysis (shortened):\n${x.ai_analysis.slice(0, 1600)}` : "") + "\n\nQuestion: ";
-      chat = createChat({ context: ctx, placeholder: `Ask about this incident (${x.host})… Enter = send, Shift+Enter = new line` });
+        (x.ai_analysis ? `\nYour earlier analysis (shortened):\n${x.ai_analysis.slice(0, 1600)}` : "") + "\n\nQuestion: ";
+      const aq = autoQuestion(x);
+      const seed = [{ kind: "auto", text: aq.text, skills: aq.skills }];
+      if (x.ai_analysis) seed.push({ kind: "ai", text: x.ai_analysis, when: x.ai_ts, rateId: x.id });
+      else seed.push({ kind: "wait", text: (x.severity === "disaster" || x.severity === "high")
+        ? "Investigation in progress… the analysis appears here when HolmesGPT finishes (usually 1–5 min)."
+        : "Automatic analysis runs only for High and Disaster. You can still ask HolmesGPT below." });
+      chat = createChat({ context: ctx, seed, seedKey: x.ai_ts,
+        placeholder: `Ask HolmesGPT about this incident (${x.host})… Enter = send, Shift+Enter = new line` });
       incChats.set(x.id, chat);
+    } else if (x.ai_analysis && chat.seedKey !== x.ai_ts && !chat.started()) {
+      // analiza je stigla (ili je nova) dok je chat bio otvoren: ponovo napravi uvodne poruke
+      incChats.delete(x.id);
+      return incMore(x);
     }
-    const right = hel("div", "inc-chat");
-    right.append(hel("p", "more-h", "HOLMESGPT"), chat.root);
-    more.append(left, right);
+    more.append(chat.root);
     more.addEventListener("click", (ev) => ev.stopPropagation());
     return more;
   }
 
-  function rateBox(x) {
-    // Ocena inženjera (osnova za "memoriju" prošlih incidenata)
-    const d = rateDraft.get(x.id) || { v: 0, text: "", msg: "" };
-    const rate = hel("div", "rate");
-    rate.append(hel("p", "rate-q", "Was this analysis correct?"));
-    const btns = hel("div", "rate-btns");
-    const good = hel("button", `rate-btn good${d.v === 1 ? " on" : ""}`, "👍 Correct");
-    const bad = hel("button", `rate-btn bad${d.v === -1 ? " on" : ""}`, "👎 Wrong");
-    good.type = bad.type = "button";
-    const ta = hel("textarea");
-    ta.placeholder = "Actual root cause and fix (optional) — e.g. “SFP in Gi1/0/24 replaced, link up 10:42”";
-    ta.maxLength = 2000;
-    ta.value = d.text;
-    ta.addEventListener("input", () => { d.text = ta.value; rateDraft.set(x.id, d); });
-    const setV = (v) => { d.v = v; rateDraft.set(x.id, d); good.classList.toggle("on", v === 1); bad.classList.toggle("on", v === -1); };
-    good.addEventListener("click", () => setV(1));
-    bad.addEventListener("click", () => setV(-1));
-    btns.append(good, bad);
-    const foot = hel("div", "rate-foot");
-    const send = hel("button", "mini-btn", "Save rating");
-    send.type = "button";
-    const msg = hel("span", "rate-msg", d.msg);
-    send.addEventListener("click", () => {
-      if (!d.v) { msg.textContent = "Choose Correct or Wrong first."; return; }
-      d.msg = DEMO ? "Saved (demo)." : "Saving ratings will be enabled in the next step.";
-      msg.textContent = d.msg;
-      rateDraft.set(x.id, d);
-    });
-    foot.append(send, msg);
-    rate.append(btns, ta, foot);
-    return rate;
+  // Zvezdice za ocenu tačnosti analize (1–5): hover osvetli, klik dodeli ocenu
+  function starRow(id) {
+    const d = rateDraft.get(id) || { v: 0, msg: "" };
+    const box = hel("div", "stars");
+    box.append(hel("span", "stars-k", "Rate accuracy:"));
+    const row = hel("div", "stars-row");
+    row.setAttribute("role", "radiogroup");
+    row.setAttribute("aria-label", "Rate the accuracy of this analysis");
+    const msg = hel("span", "stars-msg", d.msg);
+    const btns = [];
+    const paint = (n) => btns.forEach((b, i) => b.classList.toggle("lit", i < n));
+    for (let i = 1; i <= 5; i++) {
+      const b = hel("button", "star", "★");
+      b.type = "button";
+      b.title = ["", "Wrong", "Mostly wrong", "Partly correct", "Mostly correct", "Correct"][i];
+      b.setAttribute("aria-label", `${i} / 5 — ${b.title}`);
+      b.addEventListener("mouseenter", () => paint(i));
+      b.addEventListener("focus", () => paint(i));
+      b.addEventListener("click", () => {
+        d.v = i;
+        d.msg = DEMO ? `Rated ${i}/5 (demo).` : `Rated ${i}/5 — saving ratings is enabled in the next step.`;
+        rateDraft.set(id, d);
+        msg.textContent = d.msg;
+        paint(i);
+        btns.forEach((x2, k) => x2.setAttribute("aria-checked", k + 1 === i ? "true" : "false"));
+      });
+      btns.push(b);
+      row.append(b);
+    }
+    row.addEventListener("mouseleave", () => paint(d.v));
+    paint(d.v);
+    box.append(row, msg);
+    return box;
   }
 
   const groupName = (g) => ({ src: "IZVOR", alert: "ALARMI", ai: "AI", data: "PODACI", auto: "AUTOMATIZACIJA" }[g] || g);
@@ -1048,7 +1061,7 @@
   let SKILLS = [];                 // učitani skill-ovi (zajednički za sve chat-ove)
   const chats = [];                // svi chat-ovi (glavni + po incidentu)
 
-  function createChat({ context = "", placeholder = "" } = {}) {
+  function createChat({ context = "", placeholder = "", seed = [], seedKey = null } = {}) {
     const root = hel("div", "chat");
     const main = hel("div", "chat-main");
     const log = hel("div", "ask-log");
@@ -1073,12 +1086,21 @@
     side.append(skillBox);
     root.append(main, side);
 
-    const st = { history: null, busy: false };
+    const st = { history: null, busy: false, asked: false };
 
-    function addMsg(kind, text, tools) {
+    function addMsg(kind, text, tools, extra = {}) {
       const m = hel("div", `msg ${kind}`);
-      m.append(hel("span", "who", kind === "user" ? "VI" : kind === "ai" ? "HOLMESGPT" : "GREŠKA"));
+      const who = { user: "VI", ai: "HOLMESGPT", auto: "AUTO · KEEP", wait: "HOLMESGPT" }[kind] || "GREŠKA";
+      const whoEl = hel("span", "who", who);
+      if (extra.when) whoEl.append(hel("span", "when", ` · ${durEn(extra.when)} ago`));
+      m.append(whoEl);
+      if (extra.skills && extra.skills.length) {
+        const tags = hel("div", "msg-skills");
+        for (const sk of extra.skills) tags.append(hel("span", "skill-tag", `skill: ${sk}`));
+        m.append(tags);
+      }
       m.append(document.createTextNode(text));
+      if (extra.rateId) m.append(starRow(extra.rateId));
       if (tools && tools.length) {
         const d = hel("details");
         d.append(hel("summary", "", `Korišćeni alati (${tools.length})`));
@@ -1095,6 +1117,7 @@
     async function ask(question) {
       if (st.busy || !question.trim()) return;
       st.busy = true;
+      st.asked = true;
       sendB.disabled = true;
       addMsg("user", question);
       const wait = hel("div", "msg ai");
@@ -1150,12 +1173,19 @@
     input.addEventListener("keydown", (ev) => {
       if (ev.key === "Enter" && !ev.shiftKey && !ev.isComposing) { ev.preventDefault(); form.requestSubmit(); }
     });
+    function addSeed() {
+      for (const m of seed) addMsg(m.kind, m.text, null, m);
+      log.scrollTop = 0;
+    }
     newB.addEventListener("click", () => {
       if (st.busy) return;
       st.history = null;
+      st.asked = false;
       log.replaceChildren();
+      addSeed();
       input.focus();
     });
+    addSeed();
 
     function renderSkills() {
       skillBox.replaceChildren();
@@ -1177,7 +1207,7 @@
       }
     }
     renderSkills();
-    const api = { root, input, renderSkills };
+    const api = { root, input, renderSkills, seedKey, started: () => st.asked };
     chats.push(api);
     return api;
   }

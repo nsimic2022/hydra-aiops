@@ -653,7 +653,8 @@ def settings_view() -> dict[str, Any]:
         items = [{"key": k, "label": label, "value": ENV(k, "")} for k, label in g["keys"]]
         groups.append({"id": g["id"], "title": g["title"], "how": g["how"], "items": items,
                        "configured": any(i["value"] for i in items)})
-    return {"read_only": True, "groups": groups}
+    # HolmesGPT skill-ovi se prikazuju u kartici AI / LLM
+    return {"read_only": True, "groups": groups, "skills": list_skills()}
 
 
 STATIC_FILES = {

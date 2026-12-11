@@ -19,7 +19,10 @@
     document.getElementById("demo-flag").hidden = false;
     const g = (id, title, how, items) => ({ id, title, how, configured: items.some((i) => i[1]),
       items: items.map(([label, value, key]) => ({ label, value, key: key || label })) });
-    return { read_only: true, groups: [
+    return { read_only: true, skills: [
+      { name: "hydra-reports", description: "Izveštaji iz Hydra arhive (ClickHouse) — alarmi po danu, najbučniji uređaji, MTTR; SQL za Superset." },
+      { name: "l2-network-triage", description: "L2/L3 trijaža mrežnih alarma (link down, flapping, CRC, STP, VLAN, LACP, BGP/OSPF)." }],
+      groups: [
       g("general", "General", "sudo ./install.sh 1", [["Base domain", "hydra.firma.lan"], ["Server IP", "10.0.0.81"],
         ["Time zone", "Europe/Belgrade"], ["Optional modules", "rundeck,stackstorm"]]),
       g("ai", "AI / LLM (HolmesGPT)", "sudo ./install.sh 1", [["Mode (external / local)", "local"], ["Engine (vllm / ollama)", "ollama"],
@@ -52,9 +55,25 @@
         dd.title = it.value || "";
         dl.append(dt, dd);
       }
+      if (g.id === "ai") {
+        // HolmesGPT skill-ovi (postupci istrage i izveštaja)
+        const sk = hel("div", "set-skills");
+        sk.append(hel("p", "set-sub", `HolmesGPT skills (${(data.skills || []).length})`));
+        const list = hel("div", "set-skill-list");
+        for (const k of data.skills || []) {
+          const row = hel("div", "set-skill");
+          row.append(hel("span", "sk-name", k.name), hel("span", "sk-desc", k.description || ""));
+          row.title = k.description || "";
+          list.append(row);
+        }
+        if (!(data.skills || []).length) list.append(hel("span", "empty", "— no skills"));
+        sk.append(list, hel("p", "set-hint", "Add a skill: config/holmes/skills/<name>/SKILL.md, then: sudo docker compose restart holmes portal"));
+        card.append(head, dl, sk);
+      }
       const how = hel("div", "set-how");
       how.append(hel("span", "", "Change on the server:"), hel("code", "", g.how));
-      card.append(head, dl, how);
+      if (g.id !== "ai") card.append(head, dl);
+      card.append(how);
       grid.append(card);
     }
   }
