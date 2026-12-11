@@ -1,0 +1,50 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark">
+  <title>HYDRA · Settings</title>
+  <link rel="icon" href="/favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/app.css">
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-left">
+      <a href="#" class="logout mono" id="logout-link" title="Odjava (Authelia)">⏻ LOGOUT</a>
+      <a href="/" class="logout mono" title="Nazad na kontrolnu tablu">← CONTROL PANEL</a>
+    </div>
+    <div class="topbar-right">
+      <span id="demo-flag" class="demo-flag mono" hidden>DEMO</span>
+    </div>
+  </header>
+
+  <main class="main settings-page">
+    <section class="hero" aria-labelledby="hero-title">
+      <div class="halo" aria-hidden="true"></div>
+      <h1 id="hero-title" class="hero-title" data-text="HYDRA">HYDRA</h1>
+      <div class="divider mono" aria-hidden="true">
+        <span class="line"></span><span class="chev">›</span>
+        <span class="code">SETTINGS</span>
+        <span class="chev">‹</span><span class="line"></span>
+      </div>
+    </section>
+
+    <p class="set-note">
+      <strong>Read-only view.</strong> Current configuration of every Hydra component (from <code>.env</code>, which holds no
+      passwords). To change a value, run the guided installer on the Hydra server — the command is shown on each card.
+      Passwords and tokens are never shown here.
+    </p>
+
+    <div class="set-grid" id="set-grid" aria-live="polite"></div>
+  </main>
+
+  <footer class="footer mono">
+    <span><span class="dot ok"></span> SSO · AUTHELIA</span>
+    <span class="sep">·</span>
+    <span>READ-ONLY</span>
+  </footer>
+
+  <script src="/settings.js"></script>
+</body>
+</html>

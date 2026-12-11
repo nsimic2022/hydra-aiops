@@ -595,6 +595,8 @@ FROM hydra.ai_reports GROUP BY nedelja, severity ORDER BY nedelja;
 | `incidents` | aktuelni incidenti za sekciju INCIDENTS (do 50): `id` (Zabbix event), `trigger_id`, `name`, `host`, `host_ip`, `environment`, `severity` (Zabbix nivo: `disaster`/`high`/`average`/`warning`/`information`/`not classified`), `started_ts`, `last_ts`, `occurrences` i `history` (isti trigger u poslednjih 30 dana), `ai_analysis` (HolmesGPT, do 6000 znakova), `ai_ts`. Vrsta opreme (ikonica) i „Cause“ izvode se u pregledaču iz imena hosta i alarma. |
 | `zabbix_configured` | da li je Zabbix unet (poruka u praznom panelu) |
 | `severity_counts` | broj aktivnih problema po Zabbix nivou: `disaster`, `high`, `average`, `warning`, `information`, `not classified` (gornji red portala) |
+
+Ostali API-ji portala: `GET /api/skills` (HolmesGPT skill-ovi), `POST /api/ask` (pitanje za HolmesGPT), `GET /api/settings` (strana **Settings**: pregled vrednosti iz `.env`, koji ne sadrži lozinke; portal ga dobija kao `env_file`, samo za čitanje — izmene i dalje preko `sudo ./install.sh 1` i Opcije 4).
 | `age_s` | starost podataka u sekundama |
 
 ### Podešavanja

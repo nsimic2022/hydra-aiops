@@ -612,12 +612,59 @@ def ask_holmes(question: str, history: list[Any] | None) -> tuple[int, dict[str,
     }
 
 
+# -----------------------------------------------------------------------------
+# Podešavanja (samo PREGLED): vrednosti iz .env, koji NE sadrži lozinke.
+# Menjaju se i dalje preko install.sh (Opcija 1 / Opcija 4) na serveru.
+# -----------------------------------------------------------------------------
+SETTINGS_GROUPS: list[dict[str, Any]] = [
+    {"id": "general", "title": "General", "how": "sudo ./install.sh 1",
+     "keys": [("HYDRA_DOMAIN", "Base domain"), ("HYDRA_SERVER_IP", "Server IP"), ("TZ", "Time zone"),
+              ("HYDRA_MODULES", "Optional modules"), ("COMPOSE_PROFILES", "Compose profiles"),
+              ("HYDRA_LOCAL", "Local components")]},
+    {"id": "ai", "title": "AI / LLM (HolmesGPT)", "how": "sudo ./install.sh 1",
+     "keys": [("AI_MODE", "Mode (external / local)"), ("AI_ENGINE", "Engine (vllm / ollama)"),
+              ("AI_LLM_BASE_URL", "LLM API URL"), ("AI_LLM_MODEL", "Model"), ("AI_MAX_CONTEXT", "Max context (tokens)"),
+              ("AI_MAX_OUTPUT", "Max answer (tokens)"), ("OLLAMA_MODEL", "Local Ollama model"), ("OLLAMA_GPU", "Ollama on GPU"),
+              ("OLLAMA_NUM_PARALLEL", "Ollama parallel requests"), ("VLLM_HF_REPO", "Local vLLM model (HF)")]},
+    {"id": "zabbix", "title": "Zabbix", "how": "sudo ./install.sh 1  (API token: Opcija 4)",
+     "keys": [("ZABBIX_WEB_URL", "Web URL"), ("ZABBIX_API_URL", "API URL"), ("ZABBIX_VERIFY_SSL", "Verify TLS"),
+              ("ZABBIX_SOURCE_CIDRS", "Allowed webhook sources")]},
+    {"id": "clickhouse", "title": "ClickHouse (archive)", "how": "sudo ./install.sh 1",
+     "keys": [("CLICKHOUSE_MODE", "Mode (external / local)"), ("CLICKHOUSE_HOST", "Host"),
+              ("CLICKHOUSE_HTTP_PORT", "HTTP port"), ("CLICKHOUSE_DATA_DIR", "Local data folder")]},
+    {"id": "netbox", "title": "NetBox", "how": "sudo ./install.sh 1  (API token: Opcija 4)",
+     "keys": [("NETBOX_MODE", "Mode"), ("NETBOX_URL", "API URL"), ("NETBOX_WEB_URL", "Web URL"),
+              ("NETBOX_VERIFY_SSL", "Verify TLS")]},
+    {"id": "email", "title": "Email (SMTP)", "how": "sudo ./install.sh 1",
+     "keys": [("SMTP_HOST", "SMTP server"), ("SMTP_PORT", "Port"), ("SMTP_ENCRYPTION", "Encryption"),
+              ("SMTP_USER", "User"), ("MAIL_FROM", "From"), ("MAIL_TO", "L2/L3 recipients")]},
+    {"id": "auth", "title": "Sign-in (Authelia / AD)", "how": "sudo ./install.sh 1",
+     "keys": [("LDAP_URL", "AD / LDAP URL"), ("LDAP_BASE_DN", "Base DN"), ("LDAP_BIND_USER", "Bind user"),
+              ("LDAP_USERS_GROUP", "Users group"), ("LDAP_ADMINS_GROUP", "Admins group"),
+              ("HYDRA_ADMIN_USER", "Local admin (without AD)")]},
+    {"id": "database", "title": "PostgreSQL", "how": "sudo ./install.sh 1",
+     "keys": [("PG_HOST", "Host"), ("PG_PORT", "Port")]},
+]
+
+
+def settings_view() -> dict[str, Any]:
+    groups = []
+    for g in SETTINGS_GROUPS:
+        items = [{"key": k, "label": label, "value": ENV(k, "")} for k, label in g["keys"]]
+        groups.append({"id": g["id"], "title": g["title"], "how": g["how"], "items": items,
+                       "configured": any(i["value"] for i in items)})
+    return {"read_only": True, "groups": groups}
+
+
 STATIC_FILES = {
     "/": ("index.html", "text/html; charset=utf-8"),
     "/index.html": ("index.html", "text/html; charset=utf-8"),
     "/app.css": ("app.css", "text/css; charset=utf-8"),
     "/app.js": ("app.js", "text/javascript; charset=utf-8"),
     "/favicon.svg": ("favicon.svg", "image/svg+xml"),
+    "/settings": ("settings.html", "text/html; charset=utf-8"),
+    "/settings.html": ("settings.html", "text/html; charset=utf-8"),
+    "/settings.js": ("settings.js", "text/javascript; charset=utf-8"),
 }
 
 SECURITY_HEADERS = {
@@ -655,6 +702,9 @@ class Handler(BaseHTTPRequestHandler):
         path = urllib.parse.urlparse(self.path).path
         if path == "/healthz":
             self._send(200, b"ok\n", "text/plain")
+            return
+        if path == "/api/settings":
+            self._json(200, settings_view())
             return
         if path == "/api/skills":
             self._json(200, {"skills": list_skills()})

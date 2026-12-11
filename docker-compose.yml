@@ -286,6 +286,10 @@ services:
       - ALL
     working_dir: /app
     command: ["python", "-u", "/app/server.py"]
+    # Strana "Settings" prikazuje podešavanja iz .env (u .env NEMA lozinki — one su u secrets/)
+    env_file:
+      - path: .env
+        required: false
     environment:
       TZ: ${TZ:-UTC}
       PYTHONDONTWRITEBYTECODE: "1"

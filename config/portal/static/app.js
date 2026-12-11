@@ -24,44 +24,49 @@
   // Komponente: položaj (centar), grupa i opis
   // ---------------------------------------------------------------------------
   const W = 178, H = 66;
+  // Pravilna mreža: 5 kolona × 3 reda (centri kocki)
+  const C0 = 120, C1 = 385, C2 = 650, C3 = 915, C4 = 1180;
+  const MAP_W = 1300;     // širina mape (viewBox)
+  const RA = 112, RB = 232, RC = 352;
+  const LANE = 54;        // "traka" iznad prvog reda za veze HolmesGPT → Zabbix / Kubernetes
   const NODES = [
-    { id: "zabbix", code: "H/01", name: "Zabbix", group: "src", x: 120, y: 100,
+    { id: "zabbix", code: "H/01", name: "Zabbix", group: "src", x: C0, y: RA,
       role: "Monitoring mreže, servera i Kubernetes-a. Kada otkrije problem, šalje alarm Keep-u preko webhook-a.",
       where: "Zaseban server (postoji)", ports: "443 (web, API)" },
-    { id: "keep", code: "H/02", name: "Keep", group: "alert", x: 380, y: 100,
+    { id: "keep", code: "H/02", name: "Keep", group: "alert", x: C1, y: RA,
       role: "Centrala za alarme: spaja duplikate, grupiše povezane alarme u incident i pokreće workflow — AI istragu, email i arhivu.",
       where: "Hydra server (kontejner)", ports: "8080 API, 3000 UI" },
-    { id: "holmes", code: "H/03", name: "HolmesGPT", group: "ai", x: 640, y: 100,
+    { id: "holmes", code: "H/03", name: "HolmesGPT", group: "ai", x: C2, y: RA,
       role: "AI detektiv. Za svaki High/Disaster alarm samo ČITA Zabbix, NetBox, ClickHouse i Kubernetes i traži najverovatniji uzrok. Nikada ništa ne menja. Nema svoj web interfejs: radi u pozadini, a njegove analize su u panelu „Incidents“ desno, u emailu i u Superset-u.",
       where: "Hydra server (kontejner, bez rute spolja)", ports: "5050 (samo interno)" },
-    { id: "vllm", code: "H/04", name: "vLLM", group: "ai", x: 900, y: 100,
+    { id: "vllm", code: "H/04", name: "vLLM", group: "ai", x: C3, y: RA,
       role: "Jezički model (vLLM ili Ollama). HolmesGPT ga pita šta da proveri i kako da protumači podatke. Nema web interfejs (samo API za HolmesGPT).",
       where: "AI server", ports: "8000 (/v1)" },
-    { id: "email", code: "H/05", name: "Email L2/L3", group: "alert", x: 210, y: 212,
+    { id: "email", code: "H/05", name: "Email L2/L3", group: "alert", x: C0, y: RB,
       role: "Keep šalje alarm i gotovu AI analizu dežurnim inženjerima preko internog SMTP servera. Nema web interfejs — to je samo izlaz ka vašem mail serveru.",
       where: "Interni SMTP (postoji)", ports: "587 / 25" },
-    { id: "netbox", code: "H/06", name: "NetBox", group: "data", x: 800, y: 212,
+    { id: "netbox", code: "H/06", name: "NetBox", group: "data", x: C3, y: RB,
       role: "Mapa mreže (Source of Truth): uređaji, portovi, kablovi, VLAN-ovi, IP adrese i rekovi. HolmesGPT ga čita samo GET zahtevima.",
       where: "", ports: "" },
-    { id: "k8s", code: "H/07", name: "Kubernetes", group: "src", x: 1060, y: 212,
+    { id: "k8s", code: "H/07", name: "Kubernetes", group: "src", x: C4, y: RA,
       role: "Klaster koji HolmesGPT može da pregleda kroz ServiceAccount sa ClusterRole „view“ (bez pristupa tajnama).",
       where: "Kubernetes API (postoji)", ports: "6443" },
-    { id: "devices", code: "H/08", name: "Syslog", group: "src", x: 120, y: 324,
+    { id: "devices", code: "H/08", name: "Syslog", group: "src", x: C0, y: RC,
       role: "Uređaji koji ŠALJU logove (syslog): switch-evi, ruteri, firewall-i, serveri. Nije isto što i NetBox: NetBox je spisak i opis opreme, a ovo su sami uređaji i njihovi logovi koji stižu u Vector na portu 514.",
       where: "Data centar", ports: "514 udp/tcp → Hydra" },
-    { id: "vector", code: "H/09", name: "Vector", group: "data", x: 380, y: 324,
+    { id: "vector", code: "H/09", name: "Vector", group: "data", x: C1, y: RC,
       role: "Prima logove, odbacuje šum (INFO/DEBUG), čuva ih u disk baferu i u paketima upisuje u ClickHouse. Prima i AI izveštaje iz Keep-a. Nema web interfejs (radi u pozadini).",
       where: "Hydra server (kontejner)", ports: "514, 8687 (spolja) · 8688/8689 (interno)" },
-    { id: "clickhouse", code: "H/10", name: "ClickHouse", group: "data", x: 640, y: 324,
+    { id: "clickhouse", code: "H/10", name: "ClickHouse", group: "data", x: C2, y: RC,
       role: "Arhiva: logovi (90 dana), AI izveštaji i istorija alarma (2 godine). Stari podaci se brišu automatski. Nema svoj web interfejs: podaci se pregledaju u Superset-u (SQL Lab, dashboard-i).",
       where: "Storage server", ports: "8123 HTTP, 9000 native" },
-    { id: "superset", code: "H/11", name: "Superset", group: "data", x: 900, y: 324,
+    { id: "superset", code: "H/11", name: "Superset", group: "data", x: C3, y: RC,
       role: "Izveštaji i grafikoni: trendovi kvarova, MTTR, „bučni“ uređaji i arhiva AI analiza.",
       where: "Hydra server (kontejner)", ports: "8088 (preko Traefik-a)" },
-    { id: "rundeck", code: "H/12", name: "Rundeck", group: "auto", x: 1090, y: 324, module: "rundeck",
+    { id: "rundeck", code: "H/12", name: "Rundeck", group: "auto", x: C4, y: RB, module: "rundeck",
       role: "Runbook-ovi na dugme: administrator napravi job, L2/L3 ga svesno pokreće, sve se beleži (ko, kada, šta).",
       where: "Hydra server (opcioni modul)", ports: "4440 (preko Traefik-a)" },
-    { id: "stackstorm", code: "H/13", name: "StackStorm", group: "auto", x: 1090, y: 422, module: "stackstorm",
+    { id: "stackstorm", code: "H/13", name: "StackStorm", group: "auto", x: C4, y: RC, module: "stackstorm",
       role: "Event-driven automatizacija (pravila, workflow-i, pack-ovi). Radnje na infrastrukturi samo uz ljudsko odobrenje.",
       where: "Hydra server (opcioni modul)", ports: "80 st2web (preko Traefik-a)" },
   ];
@@ -71,19 +76,20 @@
   // Veze: kind = flow (tok podataka) | ro (AI samo čita)
   // a/b = tačke na ivicama kocki ("t" gore, "b" dole, "l" levo, "r" desno, uz pomeraj)
   // ---------------------------------------------------------------------------
+  // r: h = vodoravno (isti red) | v = uspravno (ista kolona) | dh = dole pa vodoravno | up = gore preko trake
   const EDGES = [
-    { id: "zabbix-keep", from: "zabbix", to: "keep", kind: "flow", label: "webhook", a: ["r"], b: ["l"] },
-    { id: "keep-holmes", from: "keep", to: "holmes", kind: "flow", label: "/api/chat", a: ["r"], b: ["l"] },
-    { id: "holmes-vllm", from: "holmes", to: "vllm", kind: "flow", label: "LLM", a: ["r"], b: ["l"] },
-    { id: "keep-email", from: "keep", to: "email", kind: "flow", label: "izveštaj", a: ["b", -26], b: ["t", 20] },
-    { id: "keep-vector", from: "keep", to: "vector", kind: "flow", label: "arhiva", a: ["b", 18], b: ["t"] },
-    { id: "devices-vector", from: "devices", to: "vector", kind: "flow", label: "syslog :514", a: ["r"], b: ["l"] },
-    { id: "vector-clickhouse", from: "vector", to: "clickhouse", kind: "flow", label: "batch 10 s", a: ["r"], b: ["l"] },
-    { id: "clickhouse-superset", from: "clickhouse", to: "superset", kind: "flow", label: "SELECT", a: ["r"], b: ["l"] },
-    { id: "holmes-zabbix", from: "holmes", to: "zabbix", kind: "ro", label: "R/O · Zabbix API", arc: true },
-    { id: "holmes-netbox", from: "holmes", to: "netbox", kind: "ro", label: "R/O · GET", a: ["b", 26], b: ["t", -30] },
-    { id: "holmes-clickhouse", from: "holmes", to: "clickhouse", kind: "ro", label: "R/O · SELECT", a: ["b", -10], b: ["t", -10] },
-    { id: "holmes-k8s", from: "holmes", to: "k8s", kind: "ro", label: "R/O · view", a: ["b", 62], b: ["t", -20], k8s: true },
+    { id: "zabbix-keep", from: "zabbix", to: "keep", kind: "flow", label: "webhook", r: "h" },
+    { id: "keep-holmes", from: "keep", to: "holmes", kind: "flow", label: "/api/chat", r: "h" },
+    { id: "holmes-vllm", from: "holmes", to: "vllm", kind: "flow", label: "LLM", r: "h" },
+    { id: "keep-email", from: "keep", to: "email", kind: "flow", label: "izveštaj", r: "dh", off: -40 },
+    { id: "keep-vector", from: "keep", to: "vector", kind: "flow", label: "arhiva", r: "v", off: 30 },
+    { id: "devices-vector", from: "devices", to: "vector", kind: "flow", label: "syslog :514", r: "h" },
+    { id: "vector-clickhouse", from: "vector", to: "clickhouse", kind: "flow", label: "batch 10 s", r: "h" },
+    { id: "clickhouse-superset", from: "clickhouse", to: "superset", kind: "flow", label: "SELECT", r: "h" },
+    { id: "holmes-zabbix", from: "holmes", to: "zabbix", kind: "ro", label: "R/O · Zabbix API", r: "up", off: -40, boff: 30 },
+    { id: "holmes-netbox", from: "holmes", to: "netbox", kind: "ro", label: "R/O · GET", r: "dh", off: 40 },
+    { id: "holmes-clickhouse", from: "holmes", to: "clickhouse", kind: "ro", label: "R/O · SELECT", r: "v", off: -10 },
+    { id: "holmes-k8s", from: "holmes", to: "k8s", kind: "ro", label: "R/O · view", r: "up", off: 40, boff: -30, k8s: true },
   ];
   const EDGE = Object.fromEntries(EDGES.map((e) => [e.id, e]));
 
@@ -99,12 +105,12 @@
     stackstorm: '<path d="M13 2L4 14h7l-1 8 9-12h-7z"/>',
   };
   const CARDS = [
+    { id: "zabbix", code: "H/01", name: "ZABBIX", desc: "Monitoring mreže i servera", color: COLORS.src },
     { id: "keep", code: "H/02", name: "KEEP", desc: "Alarmi, incidenti, AI trijaža", color: COLORS.alert },
     { id: "netbox", code: "H/06", name: "NETBOX", desc: "Portovi, kablovi, VLAN, IP", color: COLORS.data },
-    { id: "superset", code: "H/11", name: "SUPERSET", desc: "Trendovi, MTTR, AI arhiva", color: COLORS.data },
-    { id: "zabbix", code: "H/01", name: "ZABBIX", desc: "Monitoring mreže i servera", color: COLORS.src },
     { id: "rundeck", code: "H/12", name: "RUNDECK", desc: "Runbook-ovi na dugme", color: COLORS.auto, module: "rundeck" },
     { id: "stackstorm", code: "H/13", name: "STACKSTORM", desc: "Automatizacija uz odobrenje", color: COLORS.auto, module: "stackstorm" },
+    { id: "superset", code: "H/11", name: "SUPERSET", desc: "Trendovi, MTTR, AI arhiva", color: COLORS.data },
   ];
 
   // ---------------------------------------------------------------------------
@@ -129,30 +135,43 @@
   // ---------------------------------------------------------------------------
   // Geometrija
   // ---------------------------------------------------------------------------
-  function anchor(node, spec = ["r"]) {
-    const [side, off = 0] = spec;
-    switch (side) {
-      case "l": return { x: node.x - W / 2, y: node.y + off, dx: -1, dy: 0 };
-      case "r": return { x: node.x + W / 2, y: node.y + off, dx: 1, dy: 0 };
-      case "t": return { x: node.x + off, y: node.y - H / 2, dx: 0, dy: -1 };
-      default:  return { x: node.x + off, y: node.y + H / 2, dx: 0, dy: 1 };
+  // Tačke prelomljene linije (samo vodoravni i uspravni delovi)
+  function edgePoints(e) {
+    const a = NODE[e.from], b = NODE[e.to];
+    const o = e.off || 0, bo = e.boff || 0, gap = 6;   // gap: strelica staje malo pre kocke
+    const dir = Math.sign(b.x - a.x) || 1;
+    switch (e.r) {
+      case "h": return [[a.x + dir * W / 2, a.y], [b.x - dir * (W / 2 + gap), b.y]];
+      case "v": return [[a.x + o, a.y + H / 2], [b.x + o, b.y - H / 2 - gap]];
+      case "dh": return [[a.x + o, a.y + H / 2], [a.x + o, b.y], [b.x - dir * (W / 2 + gap), b.y]];
+      default:   // "up": gore do trake, vodoravno, dole na vrh odredišta
+        return [[a.x + o, a.y - H / 2], [a.x + o, LANE], [b.x + bo, LANE], [b.x + bo, b.y - H / 2 - gap]];
     }
   }
-
-  function edgePath(edge) {
-    const a = NODE[edge.from], b = NODE[edge.to];
-    if (edge.arc) {   // luk preko vrha: HolmesGPT → Zabbix
-      const s = { x: a.x - 20, y: a.y - H / 2 }, t = { x: b.x + 20, y: b.y - H / 2 };
-      return `M${s.x},${s.y} C${s.x},${s.y - 48} ${t.x},${t.y - 48} ${t.x},${t.y}`;
+  function edgePath(e) {
+    const pts = edgePoints(e), R = 10;
+    let d = `M${pts[0][0]},${pts[0][1]}`;
+    for (let i = 1; i < pts.length; i++) {
+      const [x, y] = pts[i];
+      if (i === pts.length - 1) { d += ` L${x},${y}`; break; }
+      const [px, py] = pts[i - 1], [nx, ny] = pts[i + 1];
+      const r = Math.min(R, Math.hypot(x - px, y - py) / 2, Math.hypot(nx - x, ny - y) / 2);
+      const ax = x - Math.sign(x - px) * r, ay = y - Math.sign(y - py) * r;
+      const bx = x + Math.sign(nx - x) * r, by = y + Math.sign(ny - y) * r;
+      d += ` L${ax},${ay} Q${x},${y} ${bx},${by}`;
     }
-    const p = anchor(a, edge.a), q = anchor(b, edge.b);
-    if (p.dy === 0 && q.dy === 0 && Math.abs(p.y - q.y) < 1) return `M${p.x},${p.y} L${q.x - 6},${q.y}`;
-    const k = Math.max(40, Math.hypot(q.x - p.x, q.y - p.y) * 0.42);
-    const c1 = { x: p.x + p.dx * k, y: p.y + p.dy * k };
-    const c2 = { x: q.x + q.dx * k, y: q.y + q.dy * k };
-    // kraj malo pre ivice, da strelica ne ulazi u kocku
-    const qe = { x: q.x + q.dx * 6, y: q.y + q.dy * 6 };
-    return `M${p.x},${p.y} C${c1.x},${c1.y} ${c2.x},${c2.y} ${qe.x},${qe.y}`;
+    return d;
+  }
+  // Natpis veze: na sredini najdužeg dela linije
+  function edgeLabelPos(e) {
+    const pts = edgePoints(e);
+    let best = 0, at = [pts[0][0], pts[0][1]], vert = false;
+    for (let i = 1; i < pts.length; i++) {
+      const [px, py] = pts[i - 1], [x, y] = pts[i];
+      const len = Math.hypot(x - px, y - py);
+      if (len > best) { best = len; at = [(x + px) / 2, (y + py) / 2]; vert = px === x; }
+    }
+    return { x: at[0], y: at[1], vert };
   }
 
   // ---------------------------------------------------------------------------
@@ -180,11 +199,11 @@
 
     // Visina mape prema prikazanim kockama (bez praznog prostora ispod)
     const shown = NODES.filter((n) => visibleNode(n, s));
-    const bottom = Math.max(...shown.map((n) => n.y + H / 2)) + 14;
-    svg.setAttribute("viewBox", `0 0 1200 ${Math.round(bottom)}`);
+    const bottom = Math.max(...shown.map((n) => n.y + H / 2)) + 22;
+    svg.setAttribute("viewBox", `0 0 ${MAP_W} ${Math.round(bottom)}`);
 
     // Natpisi kolona
-    const cols = [[120, "IZVORI"], [380, "PRIJEM"], [640, "AI ISTRAGA"], [900, "MODEL · ANALITIKA"]];
+    const cols = [[C0, "IZVORI"], [C1, "PRIJEM"], [C2, "AI ISTRAGA"], [C3, "MODEL · PODACI"], [C4, "PROŠIRENJA"]];
     for (const [x, label] of cols) el("text", { x, y: 18, "text-anchor": "middle", class: "col-label" }, svg).textContent = label;
 
     // Okvir za opcione module
@@ -192,8 +211,8 @@
     if (autos.length) {
       const ys = autos.map((n) => n.y);
       const top = Math.min(...ys) - H / 2 - 30, bottom = Math.max(...ys) + H / 2 + 10;
-      el("rect", { x: 990, y: top, width: 200, height: bottom - top, rx: 12, class: "group-frame" }, svg);
-      el("text", { x: 1090, y: top + 17, "text-anchor": "middle", class: "group-label" }, svg).textContent = "OPCIONO · RUČNO";
+      el("rect", { x: C4 - W / 2 - 12, y: top, width: W + 24, height: bottom - top, rx: 12, class: "group-frame" }, svg);
+      el("text", { x: C4, y: top + 17, "text-anchor": "middle", class: "group-label" }, svg).textContent = "OPCIONO · RUČNO";
     }
 
     // Veze
@@ -208,10 +227,10 @@
       path.dataset.color = color;
       edgeEls[e.id] = path;
 
-      const len = path.getTotalLength();
-      const mid = path.getPointAtLength(len * (e.arc ? 0.3 : 0.5));   // luk: natpis bliže HolmesGPT-u
+      const mid = edgeLabelPos(e);
       const g = el("g", { class: "edge-label", "data-edge": e.id }, labelLayer);
-      const txt = el("text", { x: mid.x, y: mid.y - 6, "text-anchor": "middle", class: "edge-label" }, g);
+      // vodoravna linija: natpis iznad; uspravna: natpis na liniji (sa pozadinom)
+      const txt = el("text", { x: mid.x, y: mid.vert ? mid.y + 4 : mid.y - 6, "text-anchor": "middle", class: "edge-label" }, g);
       txt.textContent = e.label;
       const bb = txt.getBBox();
       const bg = el("rect", { x: bb.x - 4, y: bb.y - 1, width: bb.width + 8, height: bb.height + 2, rx: 3, class: "edge-label-bg" });
@@ -662,6 +681,19 @@
 
   const openInc = new Set();            // rasklopljeni incidenti
   const rateDraft = new Map();          // ocena + komentar dok se kuca (preživi osvežavanje)
+  const incChats = new Map();           // id incidenta → HolmesGPT chat (isti DOM, čuva razgovor)
+  let pageSize = 10, page = 0;          // paginacija liste
+
+  // INCIDENTS: skupljanje kao PIPELINE (podrazumevano rašireno)
+  const incSec = document.getElementById("side-incidents");
+  const incToggle = document.getElementById("inc-toggle");
+  function setInc(open) {
+    incSec.classList.toggle("collapsed", !open);
+    incToggle.setAttribute("aria-expanded", open ? "true" : "false");
+    incToggle.title = open ? "Skupi incidente" : "Prikaži incidente";
+  }
+  incToggle.addEventListener("click", () => setInc(incSec.classList.contains("collapsed")));
+  setInc(true);
 
   function renderIncidents(s) {
     const list = document.getElementById("inc-list");
@@ -671,9 +703,11 @@
     count.textContent = String(inc.length);
     count.classList.toggle("hot", inc.some((x) => x.severity === "disaster" || x.severity === "high"));
 
-    // Dok se kuca komentar ocene, ne crtamo ponovo (ne gubi se fokus)
+    // Dok se kuca (ocena ili chat u incidentu), ne crtamo ponovo (ne gubi se fokus)
     if (list.contains(document.activeElement) && document.activeElement.tagName === "TEXTAREA") return;
-    const key = JSON.stringify([sevFilter, inc.map((x) => [x.id, x.severity, x.ai_ts, x.last_ts, x.occurrences]),
+    const pages = Math.max(1, Math.ceil(inc.length / pageSize));
+    if (page >= pages) page = pages - 1;
+    const key = JSON.stringify([sevFilter, page, pageSize, inc.map((x) => [x.id, x.severity, x.ai_ts, x.last_ts, x.occurrences]),
       [...openInc], Math.floor(Date.now() / 30000), s.services?.clickhouse?.state, s.zabbix_configured]);
     if (key === lastIncKey) return;
     lastIncKey = key;
@@ -692,9 +726,36 @@
       }
       empty.append(big, document.createTextNode(msg));
       list.appendChild(empty);
+      renderPager(0, 1);
       return;
     }
-    for (const x of inc) list.appendChild(incCard(x, s));
+    for (const x of inc.slice(page * pageSize, page * pageSize + pageSize)) list.appendChild(incCard(x, s));
+    renderPager(inc.length, pages);
+  }
+
+  // Paginacija: 10 / 20 / 50 po strani
+  function renderPager(total, pages) {
+    const box = document.getElementById("inc-pager");
+    box.replaceChildren();
+    if (!total) return;
+    const from = page * pageSize + 1, to = Math.min(total, (page + 1) * pageSize);
+    const info = hel("span", "pg-info", `${from}–${to} of ${total}`);
+    const sizes = hel("div", "pg-sizes");
+    sizes.append(hel("span", "", "Per page:"));
+    for (const n of [10, 20, 50]) {
+      const b = hel("button", `pg-btn${n === pageSize ? " on" : ""}`, String(n));
+      b.type = "button";
+      b.addEventListener("click", () => { pageSize = n; page = 0; lastIncKey = ""; renderIncidents(status); });
+      sizes.append(b);
+    }
+    const nav = hel("div", "pg-nav");
+    const prevB = hel("button", "pg-btn", "‹ Prev"), nextB = hel("button", "pg-btn", "Next ›");
+    prevB.type = nextB.type = "button";
+    prevB.disabled = page === 0; nextB.disabled = page >= pages - 1;
+    prevB.addEventListener("click", () => { page -= 1; lastIncKey = ""; renderIncidents(status); });
+    nextB.addEventListener("click", () => { page += 1; lastIncKey = ""; renderIncidents(status); });
+    nav.append(prevB, hel("span", "pg-info", `Page ${page + 1} / ${pages}`), nextB);
+    box.append(sizes, info, nav);
   }
 
   function metaRow(dl, icon, label, value, cls = "") {
@@ -722,14 +783,19 @@
       renderIncidents(status);
     };
     head.addEventListener("click", toggle);
-    head.addEventListener("keydown", (ev) => { if (ev.key === "Enter" || ev.key === " ") { ev.preventDefault(); toggle(); } });
+    head.addEventListener("keydown", (ev) => {
+      if (ev.target !== head) return;
+      if (ev.key === "Enter" || ev.key === " ") { ev.preventDefault(); toggle(); }
+    });
 
-    // 1) vrsta, naslov, nivo
+    // 1) vrsta, naslov, nivo (+ link na Zabbix kada je otvoren)
     const c1 = hel("div", "inc-col");
     const typeRow = hel("div", "inc-type");
     const ico = hel("span", "inc-ico");
     ico.innerHTML = svgIcon(type.icon);
     typeRow.append(ico, hel("span", "", type.label));
+    const title = hel("div", "inc-title", x.name || "(no name)");
+    title.title = x.name || "";
     const badges = hel("div", "inc-badges");
     badges.append(hel("span", "sev-badge", sev.label));
     if ((x.occurrences || 1) > 1) {
@@ -737,9 +803,17 @@
       r.title = "Same problem (same Zabbix trigger) in the last 30 days";
       badges.append(r);
     }
-    c1.append(typeRow, hel("div", "inc-title", x.name || "(no name)"), badges);
+    c1.append(typeRow, title, badges);
+    const zurl = s.urls?.zabbix;
+    if (open && zurl && x.trigger_id) {
+      const l = hel("a", "mini-btn zlink", "Open in Zabbix ↗");
+      l.href = `${zurl.replace(/\/+$/, "")}/tr_events.php?triggerid=${encodeURIComponent(x.trigger_id)}&eventid=${encodeURIComponent(x.id)}`;
+      l.target = "_blank"; l.rel = "noopener noreferrer";
+      l.addEventListener("click", (ev) => ev.stopPropagation());
+      c1.append(l);
+    }
 
-    // 2) uzrok i pogođeni uređaj
+    // 2) uzrok i pogođeni uređaj (+ ranija pojavljivanja kada je otvoren)
     const c2 = hel("div", "inc-col");
     const cause = hel("div", "inc-v link");
     cause.append(iconEl("cause"), document.createTextNode(incCause(x)));
@@ -747,23 +821,37 @@
     asset.append(iconEl("asset"), document.createTextNode(x.host || "—"));
     c2.append(hel("p", "inc-k", "Cause"), cause, hel("p", "inc-k", "Assets Affected"), asset,
       hel("div", "inc-ip", x.host_ip || "IP —"));
+    if (open) {
+      const prevs = (x.history || []).filter((t) => t !== x.started_ts).slice(0, 4);
+      c2.append(hel("p", "inc-k prev-k", "Previous occurrences (30 days)"));
+      const ul = hel("ul", "hist");
+      if (prevs.length) for (const t of prevs) ul.append(hel("li", "", fmtTime(t)));
+      else ul.append(hel("li", "none", "none"));
+      c2.append(ul);
+    }
 
-    // 3) ID, vremena, ponavljanje, okruženje
+    // 3) ID, vremena, ponavljanje, okruženje (+ trigger i trajanje kada je otvoren)
     const c3 = hel("div", "inc-col");
     const dl = hel("dl", "inc-meta");
     metaRow(dl, "alert", "Event ID:", x.id || "—");
+    if (open) metaRow(dl, "alert", "Trigger ID:", x.trigger_id || "—");
     metaRow(dl, "clock", "Last Seen:", fmtTime(x.last_ts || x.started_ts));
     metaRow(dl, "clock", "First Seen:", fmtTime(x.started_ts));
+    if (open) metaRow(dl, "clock", "Duration:", durEn(x.started_ts) || "—");
     metaRow(dl, "repeat", "Occurrences:", (x.occurrences || 1) > 1 ? `${x.occurrences}× in 30 days` : "First time (30 days)",
       (x.occurrences || 1) > 1 ? "warn" : "");
     metaRow(dl, "group", "Environment:", x.environment || "—");
+    if (open) metaRow(dl, "network", "Source:", "Zabbix → Keep");
     c3.append(dl);
 
-    // 4) HolmesGPT analiza (najviše 10 redova, skrol)
+    // 4) analiza (najviše 6 redova, skrol)
     const c4 = hel("div", "inc-col ana");
     const ah = hel("div", "ana-head");
-    ah.append(hel("span", "", "Analysis:"), hel("span", "ana-chip", "HOLMESGPT"));
-    if (x.ai_analysis) {
+    ah.append(hel("span", "", "Analysis"));
+    if (x.ai_analysis && open) {
+      ah.append(hel("span", "", `· ${durEn(x.ai_ts)} ago`));
+      c4.append(ah, hel("p", "ana-wait", "Full analysis and HolmesGPT chat below ↓"));
+    } else if (x.ai_analysis) {
       ah.append(hel("span", "", `· ${durEn(x.ai_ts)} ago`));
       const t = hel("p", "ana-text", x.ai_analysis);
       t.addEventListener("click", (ev) => ev.stopPropagation());   // skrol/označavanje ne rasklapa karticu
@@ -774,103 +862,73 @@
       c4.append(ah, hel("p", "ana-wait", "AI analysis runs only for High and Disaster."));
     }
 
-    const caret = hel("div", "inc-caret", "▸");
+    const caret = hel("div", "inc-caret");
+    caret.append(hel("span", "", "▸"));
     head.append(c1, c2, c3, c4, caret);
     card.append(head);
-    if (open) card.append(incMore(x, s, sev));
+    if (open) card.append(incMore(x));
     return card;
   }
 
-  // Rašireni deo kartice: vremenska linija, detalji, cela analiza i ocena
-  function incMore(x, s, sev) {
+  // Raširen incident: levo cela analiza + ocena, desno HolmesGPT chat (isti kao glavni)
+  function incMore(x) {
     const more = hel("div", "inc-more");
 
-    const a = hel("div");
-    a.append(hel("p", "more-h", "TIMELINE"));
-    const dl = hel("dl", "inc-meta");
-    metaRow(dl, "clock", "First Seen:", fmtTime(x.started_ts));
-    metaRow(dl, "clock", "Last Seen:", fmtTime(x.last_ts || x.started_ts));
-    metaRow(dl, "clock", "Duration:", durEn(x.started_ts) || "—");
-    a.append(dl);
-    a.append(hel("p", "more-h", "OCCURRENCES · 30 DAYS"));
-    const hist = hel("ul", "hist");
-    const hs = (x.history && x.history.length) ? x.history : [x.started_ts];
-    for (const t of hs) {
-      const li = hel("li", t === x.started_ts ? "now" : "", fmtTime(t));
-      if (t === x.started_ts) li.append(hel("span", "", " · current"));
-      hist.append(li);
-    }
-    a.append(hist);
-
-    const b = hel("div");
-    b.append(hel("p", "more-h", "DETAILS"));
-    const dl2 = hel("dl", "inc-meta");
-    metaRow(dl2, "alert", "Event ID:", x.id || "—");
-    metaRow(dl2, "alert", "Trigger ID:", x.trigger_id || "—");
-    metaRow(dl2, "asset", "Host:", x.host || "—");
-    metaRow(dl2, "asset", "IP:", x.host_ip || "—");
-    metaRow(dl2, "group", "Environment:", x.environment || "—");
-    metaRow(dl2, "network", "Source:", "Zabbix → Keep");
-    b.append(dl2);
-    const acts = hel("div", "more-actions");
-    const zurl = s.urls?.zabbix;
-    if (zurl && x.trigger_id) {
-      const l = hel("a", "mini-btn", "Open in Zabbix ↗");
-      l.href = `${zurl.replace(/\/+$/, "")}/tr_events.php?triggerid=${encodeURIComponent(x.trigger_id)}&eventid=${encodeURIComponent(x.id)}`;
-      l.target = "_blank"; l.rel = "noopener noreferrer";
-      acts.append(l);
-    }
-    const askBtn = hel("button", "mini-btn", "Ask HolmesGPT");
-    askBtn.type = "button";
-    askBtn.addEventListener("click", () => {
-      askInput.value = `Analyze Zabbix incident "${x.name}" on host ${x.host}${x.host_ip ? ` (${x.host_ip})` : ""}, ` +
-        `event ${x.id}, started ${fmtTime(x.started_ts)}. What is the most likely root cause and what should L2 check first?`;
-      document.getElementById("ask-title").scrollIntoView({ behavior: "smooth", block: "start" });
-      askInput.focus();
-    });
-    acts.append(askBtn);
-    b.append(acts);
-
-    const c = hel("div");
-    c.append(hel("p", "more-h", "HOLMESGPT ANALYSIS"));
-    c.append(x.ai_analysis ? hel("p", "ana-full", x.ai_analysis)
+    const left = hel("div", "inc-ana");
+    left.append(hel("p", "more-h", "ANALYSIS"));
+    left.append(x.ai_analysis ? hel("p", "ana-full", x.ai_analysis)
       : hel("p", "ana-wait", (x.severity === "disaster" || x.severity === "high")
         ? "Investigation in progress…" : "AI analysis runs only for High and Disaster."));
+    if (x.ai_analysis) left.append(rateBox(x));
 
-    if (x.ai_analysis) {
-      // Ocena inženjera (osnova za "memoriju" prošlih incidenata)
-      const d = rateDraft.get(x.id) || { v: 0, text: "", msg: "" };
-      const rate = hel("div", "rate");
-      rate.append(hel("p", "rate-q", "Was this analysis correct?"));
-      const btns = hel("div", "rate-btns");
-      const good = hel("button", `rate-btn good${d.v === 1 ? " on" : ""}`, "👍 Correct");
-      const bad = hel("button", `rate-btn bad${d.v === -1 ? " on" : ""}`, "👎 Wrong");
-      good.type = bad.type = "button";
-      const ta = hel("textarea");
-      ta.placeholder = "Actual root cause and fix (optional) — e.g. “SFP in Gi1/0/24 replaced, link up 10:42”";
-      ta.maxLength = 2000;
-      ta.value = d.text;
-      ta.addEventListener("input", () => { d.text = ta.value; rateDraft.set(x.id, d); });
-      const setV = (v) => { d.v = v; rateDraft.set(x.id, d); good.classList.toggle("on", v === 1); bad.classList.toggle("on", v === -1); };
-      good.addEventListener("click", () => setV(1));
-      bad.addEventListener("click", () => setV(-1));
-      btns.append(good, bad);
-      const foot = hel("div", "rate-foot");
-      const send = hel("button", "mini-btn", "Save rating");
-      send.type = "button";
-      const msg = hel("span", "rate-msg", d.msg);
-      send.addEventListener("click", () => {
-        if (!d.v) { msg.textContent = "Choose Correct or Wrong first."; return; }
-        d.msg = DEMO ? "Saved (demo)." : "Saving ratings will be enabled in the next step.";
-        msg.textContent = d.msg;
-        rateDraft.set(x.id, d);
-      });
-      foot.append(send, msg);
-      rate.append(btns, ta, foot);
-      c.append(rate);
+    let chat = incChats.get(x.id);
+    if (!chat) {
+      // Kontekst incidenta ide uz PRVO pitanje (HolmesGPT zatim pamti razgovor)
+      const ctx = `Context — active Zabbix incident: "${x.name}" on host ${x.host}${x.host_ip ? ` (${x.host_ip})` : ""}, ` +
+        `event ${x.id}${x.trigger_id ? `, trigger ${x.trigger_id}` : ""}, started ${fmtTime(x.started_ts)}, ` +
+        `seen ${x.occurrences || 1}× in 30 days.` +
+        (x.ai_analysis ? `\nEarlier HolmesGPT analysis (shortened):\n${x.ai_analysis.slice(0, 1600)}` : "") + "\n\nQuestion: ";
+      chat = createChat({ context: ctx, placeholder: `Ask about this incident (${x.host})… Enter = send, Shift+Enter = new line` });
+      incChats.set(x.id, chat);
     }
-    more.append(a, b, c);
+    const right = hel("div", "inc-chat");
+    right.append(hel("p", "more-h", "HOLMESGPT"), chat.root);
+    more.append(left, right);
+    more.addEventListener("click", (ev) => ev.stopPropagation());
     return more;
+  }
+
+  function rateBox(x) {
+    // Ocena inženjera (osnova za "memoriju" prošlih incidenata)
+    const d = rateDraft.get(x.id) || { v: 0, text: "", msg: "" };
+    const rate = hel("div", "rate");
+    rate.append(hel("p", "rate-q", "Was this analysis correct?"));
+    const btns = hel("div", "rate-btns");
+    const good = hel("button", `rate-btn good${d.v === 1 ? " on" : ""}`, "👍 Correct");
+    const bad = hel("button", `rate-btn bad${d.v === -1 ? " on" : ""}`, "👎 Wrong");
+    good.type = bad.type = "button";
+    const ta = hel("textarea");
+    ta.placeholder = "Actual root cause and fix (optional) — e.g. “SFP in Gi1/0/24 replaced, link up 10:42”";
+    ta.maxLength = 2000;
+    ta.value = d.text;
+    ta.addEventListener("input", () => { d.text = ta.value; rateDraft.set(x.id, d); });
+    const setV = (v) => { d.v = v; rateDraft.set(x.id, d); good.classList.toggle("on", v === 1); bad.classList.toggle("on", v === -1); };
+    good.addEventListener("click", () => setV(1));
+    bad.addEventListener("click", () => setV(-1));
+    btns.append(good, bad);
+    const foot = hel("div", "rate-foot");
+    const send = hel("button", "mini-btn", "Save rating");
+    send.type = "button";
+    const msg = hel("span", "rate-msg", d.msg);
+    send.addEventListener("click", () => {
+      if (!d.v) { msg.textContent = "Choose Correct or Wrong first."; return; }
+      d.msg = DEMO ? "Saved (demo)." : "Saving ratings will be enabled in the next step.";
+      msg.textContent = d.msg;
+      rateDraft.set(x.id, d);
+    });
+    foot.append(send, msg);
+    rate.append(btns, ta, foot);
+    return rate;
   }
 
   const groupName = (g) => ({ src: "IZVOR", alert: "ALARMI", ai: "AI", data: "PODACI", auto: "AUTOMATIZACIJA" }[g] || g);
@@ -987,132 +1045,154 @@
   // ---------------------------------------------------------------------------
   // HolmesGPT: pitanja direktno iz portala (POST /api/ask → HolmesGPT /api/chat)
   // ---------------------------------------------------------------------------
-  const askLog = document.getElementById("ask-log");
-  const askForm = document.getElementById("ask-form");
-  const askInput = document.getElementById("ask-input");
-  const askSend = document.getElementById("ask-send");
-  let askHistory = null;      // istorija razgovora koju vraća HolmesGPT (za dodatna pitanja)
-  let askBusy = false;
+  let SKILLS = [];                 // učitani skill-ovi (zajednički za sve chat-ove)
+  const chats = [];                // svi chat-ovi (glavni + po incidentu)
 
-  function askEmpty() { askLog.replaceChildren(); }
+  function createChat({ context = "", placeholder = "" } = {}) {
+    const root = hel("div", "chat");
+    const main = hel("div", "chat-main");
+    const log = hel("div", "ask-log");
+    log.setAttribute("aria-live", "polite");
+    const form = hel("form", "ask-form");
+    form.autocomplete = "off";
+    const input = hel("textarea");
+    input.rows = 2; input.maxLength = 4000;
+    input.setAttribute("aria-label", "Pitanje za HolmesGPT");
+    input.placeholder = placeholder ||
+      "Pitajte HolmesGPT, npr. „Zašto je switch X port Y down?“ (Enter = pošalji, Shift+Enter = novi red)";
+    const acts = hel("div", "ask-actions");
+    const newB = hel("button", "ask-new mono", "NOVI RAZGOVOR");
+    const sendB = hel("button", "ask-send mono", "POŠALJI ↵");
+    newB.type = "button"; sendB.type = "submit";
+    acts.append(newB, sendB);
+    form.append(input, acts);
+    main.append(log, form);
+    const side = hel("div", "ask-skills");
+    side.append(hel("p", "skills-title mono", "SKILLS"));
+    const skillBox = hel("div", "skill-list");
+    side.append(skillBox);
+    root.append(main, side);
 
-  function addMsg(kind, text, tools) {
-    const m = document.createElement("div");
-    m.className = `msg ${kind}`;
-    m.appendChild(Object.assign(document.createElement("span"), {
-      className: "who", textContent: kind === "user" ? "VI" : kind === "ai" ? "HOLMESGPT" : "GREŠKA",
-    }));
-    m.appendChild(document.createTextNode(text));
-    if (tools && tools.length) {
-      const d = document.createElement("details");
-      d.appendChild(Object.assign(document.createElement("summary"), { textContent: `Korišćeni alati (${tools.length})` }));
-      const ul = document.createElement("ul");
-      for (const t of tools) {
-        ul.appendChild(Object.assign(document.createElement("li"), { textContent: t.description ? `${t.tool} — ${t.description}` : t.tool }));
+    const st = { history: null, busy: false };
+
+    function addMsg(kind, text, tools) {
+      const m = hel("div", `msg ${kind}`);
+      m.append(hel("span", "who", kind === "user" ? "VI" : kind === "ai" ? "HOLMESGPT" : "GREŠKA"));
+      m.append(document.createTextNode(text));
+      if (tools && tools.length) {
+        const d = hel("details");
+        d.append(hel("summary", "", `Korišćeni alati (${tools.length})`));
+        const ul = hel("ul");
+        for (const t of tools) ul.append(hel("li", "", t.description ? `${t.tool} — ${t.description}` : t.tool));
+        d.append(ul);
+        m.append(d);
       }
-      d.appendChild(ul);
-      m.appendChild(d);
+      log.append(m);
+      log.scrollTop = log.scrollHeight;
+      return m;
     }
-    askLog.appendChild(m);
-    askLog.scrollTop = askLog.scrollHeight;
-    return m;
-  }
 
-  async function ask(question) {
-    if (askBusy || !question.trim()) return;
-    askBusy = true;
-    askSend.disabled = true;
-    addMsg("user", question);
-    const wait = document.createElement("div");
-    wait.className = "msg ai";
-    const th = document.createElement("span");
-    th.className = "thinking";
-    const dot = Object.assign(document.createElement("span"), { className: "dot" });
-    const lbl = document.createElement("span");
-    th.append(dot, lbl);
-    wait.appendChild(th);
-    askLog.appendChild(wait);
-    askLog.scrollTop = askLog.scrollHeight;
-    const t0 = Date.now();
-    const tick = () => { lbl.textContent = `HolmesGPT istražuje… ${Math.round((Date.now() - t0) / 1000)} s`; };
-    tick();
-    const timer = setInterval(tick, 1000);
-    try {
-      let data;
-      if (DEMO) {
-        await new Promise((r) => setTimeout(r, 1800));
-        data = { analysis: "DEMO odgovor. U pravom sistemu HolmesGPT ovde proveri Zabbix, NetBox i logove i odgovori sa dokazima.",
-          tool_calls: [{ tool: "zabbix_problems", description: "aktivni problemi za host" }, { tool: "netbox_interface", description: "povezanost porta" }],
-          conversation_history: [] };
-      } else {
-        const resp = await fetch("/api/ask", {
-          method: "POST", credentials: "same-origin",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ ask: question, history: askHistory }),
+    async function ask(question) {
+      if (st.busy || !question.trim()) return;
+      st.busy = true;
+      sendB.disabled = true;
+      addMsg("user", question);
+      const wait = hel("div", "msg ai");
+      const th = hel("span", "thinking");
+      const lbl = hel("span");
+      th.append(hel("span", "dot"), lbl);
+      wait.append(th);
+      log.append(wait);
+      log.scrollTop = log.scrollHeight;
+      const t0 = Date.now();
+      const tick = () => { lbl.textContent = `HolmesGPT istražuje… ${Math.round((Date.now() - t0) / 1000)} s`; };
+      tick();
+      const timer = setInterval(tick, 1000);
+      // Kontekst (incident) ide samo uz prvo pitanje u razgovoru
+      const full = (!st.history && context ? context + question : question).slice(0, 4000);
+      try {
+        let data;
+        if (DEMO) {
+          await new Promise((r) => setTimeout(r, 1500));
+          data = { analysis: "DEMO odgovor. U pravom sistemu HolmesGPT ovde proveri Zabbix, NetBox i logove i odgovori sa dokazima.",
+            tool_calls: [{ tool: "zabbix_problems", description: "aktivni problemi za host" }, { tool: "netbox_interface", description: "povezanost porta" }],
+            conversation_history: [{ role: "demo" }] };
+        } else {
+          const resp = await fetch("/api/ask", {
+            method: "POST", credentials: "same-origin",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ ask: full, history: st.history }),
+          });
+          data = await resp.json().catch(() => ({ error: `HTTP ${resp.status}` }));
+          if (!resp.ok) throw new Error(data.error ? `${data.error}${data.detail ? ` — ${data.detail}` : ""}` : `HTTP ${resp.status}`);
+        }
+        wait.remove();
+        st.history = Array.isArray(data.conversation_history) && data.conversation_history.length ? data.conversation_history : st.history;
+        addMsg("ai", data.analysis || "(prazan odgovor)", data.tool_calls);
+      } catch (err) {
+        wait.remove();
+        addMsg("err", `Pitanje nije obrađeno: ${err.message || err}`);
+      } finally {
+        clearInterval(timer);
+        st.busy = false;
+        sendB.disabled = false;
+        input.focus();
+      }
+    }
+
+    form.addEventListener("submit", (ev) => {
+      ev.preventDefault();
+      const q = input.value.trim();
+      if (!q) return;
+      input.value = "";
+      ask(q);
+    });
+    input.addEventListener("keydown", (ev) => {
+      if (ev.key === "Enter" && !ev.shiftKey && !ev.isComposing) { ev.preventDefault(); form.requestSubmit(); }
+    });
+    newB.addEventListener("click", () => {
+      if (st.busy) return;
+      st.history = null;
+      log.replaceChildren();
+      input.focus();
+    });
+
+    function renderSkills() {
+      skillBox.replaceChildren();
+      if (!SKILLS.length) {
+        skillBox.append(hel("div", "skill-empty", "Nema skill-ova (config/holmes/skills/)."));
+        return;
+      }
+      for (const sk of SKILLS) {
+        const b = hel("button", "skill");
+        b.type = "button"; b.title = sk.description;
+        b.append(hel("span", "sk-name", sk.name), hel("span", "sk-desc", sk.description || ""));
+        // HolmesGPT sam bira skill po opisu; klik samo predlaže početak pitanja
+        b.addEventListener("click", () => {
+          input.value = `Koristi postupak „${sk.name}“: `;
+          input.focus();
+          input.setSelectionRange(input.value.length, input.value.length);
         });
-        data = await resp.json().catch(() => ({ error: `HTTP ${resp.status}` }));
-        if (!resp.ok) throw new Error(data.error ? `${data.error}${data.detail ? ` — ${data.detail}` : ""}` : `HTTP ${resp.status}`);
+        skillBox.append(b);
       }
-      wait.remove();
-      askHistory = Array.isArray(data.conversation_history) && data.conversation_history.length ? data.conversation_history : askHistory;
-      addMsg("ai", data.analysis || "(prazan odgovor)", data.tool_calls);
-    } catch (err) {
-      wait.remove();
-      addMsg("err", `Pitanje nije obrađeno: ${err.message || err}`);
-    } finally {
-      clearInterval(timer);
-      askBusy = false;
-      askSend.disabled = false;
-      askInput.focus();
     }
+    renderSkills();
+    const api = { root, input, renderSkills };
+    chats.push(api);
+    return api;
   }
 
-  askForm.addEventListener("submit", (ev) => {
-    ev.preventDefault();
-    const q = askInput.value.trim();
-    if (!q) return;
-    askInput.value = "";
-    ask(q);
-  });
-  askInput.addEventListener("keydown", (ev) => {
-    if (ev.key === "Enter" && !ev.shiftKey && !ev.isComposing) { ev.preventDefault(); askForm.requestSubmit(); }
-  });
-  document.getElementById("ask-new").addEventListener("click", () => {
-    if (askBusy) return;
-    askHistory = null;
-    askEmpty();
-    askInput.focus();
-  });
-
-  // Skill-ovi: klik predlaže pitanje koje odgovara skill-u (HolmesGPT sam bira skill po opisu)
   async function loadSkills() {
-    const box = document.getElementById("skill-list");
-    let skills = [];
     try {
-      skills = DEMO
-        ? [{ name: "l2-network-triage", description: "L2/L3 trijaža mrežnih alarma (link down, flapping, CRC, STP, VLAN, LACP, BGP/OSPF)." }]
+      SKILLS = DEMO
+        ? [{ name: "l2-network-triage", description: "L2/L3 trijaža mrežnih alarma (link down, flapping, CRC, STP, VLAN, LACP, BGP/OSPF)." },
+           { name: "hydra-reports", description: "Izveštaji iz Hydra arhive (ClickHouse) — alarmi po danu, najbučniji uređaji, ponavljanja, MTTR, ocene AI analiza; SQL za Superset." }]
         : (await (await fetch("/api/skills", { cache: "no-store", credentials: "same-origin" })).json()).skills || [];
-    } catch (err) { skills = []; }
-    box.replaceChildren();
-    if (!skills.length) {
-      box.appendChild(Object.assign(document.createElement("div"), { className: "skill-empty", textContent: "Nema skill-ova (config/holmes/skills/)." }));
-      return;
-    }
-    for (const sk of skills) {
-      const b = Object.assign(document.createElement("button"), { type: "button", className: "skill", title: sk.description });
-      b.append(
-        Object.assign(document.createElement("span"), { className: "sk-name", textContent: sk.name }),
-        Object.assign(document.createElement("span"), { className: "sk-desc", textContent: sk.description || "" }),
-      );
-      b.addEventListener("click", () => {
-        askInput.value = `Koristi postupak „${sk.name}“: `;
-        askInput.focus();
-        askInput.setSelectionRange(askInput.value.length, askInput.value.length);
-      });
-      box.appendChild(b);
-    }
+    } catch (err) { SKILLS = []; }
+    for (const c of chats) c.renderSkills();
   }
-  askEmpty();
+
+  document.getElementById("main-chat").append(createChat().root);
   loadSkills();
 
   // ---------------------------------------------------------------------------
