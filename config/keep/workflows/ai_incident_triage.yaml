@@ -15,8 +15,10 @@
 #  Ovaj fajl je ŠABLON. install.sh zamenjuje __HYDRA_*__ vrednosti i
 #  upisuje gotov workflow u runtime/keep/workflows/.
 #
-#  Zabbix ozbiljnosti → Keep: Disaster=critical, High=high,
+#  Zabbix ozbiljnosti → Keep (interno): Disaster=critical, High=high,
 #  Average/Warning=warning, Information=info, Not classified=low.
+#  U email-u, AI pitanju i arhivi koristi se ORIGINALNI Zabbix naziv
+#  (alert.zabbixSeverity iz Hydra media type-a): Disaster, High, Average…
 # =============================================================================
 workflow:
   id: hydra-ai-incident-triage
@@ -29,6 +31,7 @@ workflow:
   triggers:
     - type: alert
       # CEL filter: samo Zabbix, samo aktivni, samo High i Disaster
+      # Zabbix Disaster i High (Keep ih interno zove "critical" i "high")
       cel: 'source.contains("zabbix") && status == "firing" && (severity == "critical" || severity == "high")'
 
   consts:
@@ -48,14 +51,14 @@ workflow:
         from_email: "{{ consts.mail_from }}"
         from_name: "Hydra AIOps"
         to_email: __HYDRA_MAIL_TO_YAML__
-        subject: "[Hydra] {{ alert.severity }} | {{ alert.hostname }} | {{{ alert.name }}} (AI analiza NIJE uspela)"
+        subject: "[Hydra] {{ alert.zabbixSeverity }} | {{ alert.hostname }} | {{{ alert.name }}} (AI analiza NIJE uspela)"
         body: |
           AI analiza za ovaj alarm nije uspela (AI server ili neki izvor podataka nije dostupan).
           Alarm je ipak primljen i obrađen u Keep-u — molimo ručnu trijažu.
 
           Alarm:        {{{ alert.name }}}
           Host:         {{ alert.hostname }} ({{ alert.ip_address }})
-          Ozbiljnost:   {{ alert.severity }}
+          Ozbiljnost:   {{ alert.zabbixSeverity }}
           Vreme:        {{ alert.lastReceived }}
           Zabbix event: {{ alert.id }}
           Opis:         {{{ alert.description }}}
@@ -90,7 +93,7 @@ workflow:
               - Naziv alarma:      {{{ alert.name }}}
               - Host (Zabbix):     {{ alert.hostname }}
               - IP adresa:         {{ alert.ip_address }}
-              - Ozbiljnost:        {{ alert.severity }}
+              - Ozbiljnost:        {{ alert.zabbixSeverity }}
               - Vreme (UTC):       {{ alert.lastReceived }}
               - Zabbix event ID:   {{ alert.id }}
               - Zabbix trigger ID: {{ alert.triggerId }}
@@ -142,14 +145,14 @@ workflow:
           from_email: "{{ consts.mail_from }}"
           from_name: "Hydra AIOps"
           to_email: __HYDRA_MAIL_TO_YAML__
-          subject: "[Hydra AI] {{ alert.severity }} | {{ alert.hostname }} | {{{ alert.name }}}"
+          subject: "[Hydra AI] {{ alert.zabbixSeverity }} | {{ alert.hostname }} | {{{ alert.name }}}"
           body: |
             ============================================================
              HYDRA AIOps — AI analiza incidenta
             ============================================================
             Alarm:        {{{ alert.name }}}
             Host:         {{ alert.hostname }} ({{ alert.ip_address }})
-            Ozbiljnost:   {{ alert.severity }}
+            Ozbiljnost:   {{ alert.zabbixSeverity }}
             Vreme:        {{ alert.lastReceived }}
             Zabbix event: {{ alert.id }}
 
@@ -183,7 +186,7 @@ workflow:
             zabbix_trigger_id: "{{ alert.triggerId }}"
             host: "{{ alert.hostname }}"
             host_ip: "{{ alert.ip_address }}"
-            severity: "{{ alert.severity }}"
+            severity: "{{ alert.zabbixSeverity }}"
             environment: "{{ alert.environment }}"
             alert_started_at: "{{ alert.lastReceived }}"
             alert_description: "{{{ alert.description }}}"

@@ -371,7 +371,7 @@ Sa `filesystem` notifier-om poruke završavaju u kontejneru:
 ### Workflow-i
 | ID | Okidač | Šta radi |
 |---|---|---|
-| `hydra-ai-incident-triage` | Zabbix alarm, `firing`, severity `high` ili `critical` | HolmesGPT `POST /api/chat` → email L2/L3 → izveštaj u ClickHouse (preko Vector-a 8688). Ako ne uspe, šalje email „AI analiza NIJE uspela“ |
+| `hydra-ai-incident-triage` | Zabbix alarm, `firing`, Zabbix **High** ili **Disaster** (Keep ih interno zove `high`/`critical`) | HolmesGPT `POST /api/chat` → email L2/L3 → izveštaj u ClickHouse (preko Vector-a 8688). Ako ne uspe, šalje email „AI analiza NIJE uspela“ |
 | `hydra-alert-events-archive` | svaki Zabbix alarm (i oporavak) | stanje alarma u `hydra.alert_events` (preko Vector-a 8689), osnova za MTTR |
 
 ### Česte izmene
@@ -776,7 +776,7 @@ sudo docker compose exec postgres psql -U postgres -c '\l'
 | Zabbix test → 403 | IP Zabbix servera nije u `ZABBIX_SOURCE_CIDRS` |
 | Zabbix test → 401 | pogrešan `keepApiKey` (Opcija 4 prikazuje tačan) |
 | Zabbix test → SSL greška | Zabbix ne veruje Hydra sertifikatu (INSTALACIJA §13B) |
-| Nema emaila, a alarm je u Keep-u | CEL filter (samo high/critical), `docker compose logs keep-api` |
+| Nema emaila, a alarm je u Keep-u | CEL filter (samo Zabbix High/Disaster), `docker compose logs keep-api` |
 | Email „AI analiza NIJE uspela“ | `docker compose logs holmes`; Opcija 3 (LLM, tool calling) |
 | Portal: ClickHouse crven | Storage server: `hydra_ro` ne postoji ili IP Hydra servera ≠ `HYDRA_SERVER_IP`; lokalni: `docker compose logs clickhouse`, ponovite Opciju 1 |
 | Lokalni vLLM se ne pokreće („could not select device driver nvidia“) | nema nvidia-container-toolkit: instalirajte ga, `sudo nvidia-ctk runtime configure --runtime=docker`, restart Docker-a |
