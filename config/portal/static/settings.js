@@ -32,6 +32,85 @@
     ] };
   }
 
+  // ---- Theme: izgled portala (samo ovaj pregledač; na server se ništa ne upisuje) ----
+  function themeCard() {
+    const HT = window.HydraTheme;
+    const card = hel("section", "set-card");
+    const head = hel("div", "set-head");
+    head.append(hel("h2", "set-title", "Theme"), hel("span", "set-chip ok", "THIS BROWSER"));
+    const body = hel("div", "set-body");
+    const list = hel("div", "theme-list");
+    const cur = HT.load();
+    const opts = [];
+    const pick = (t) => {
+      HT.save(t); HT.apply(t);
+      opts.forEach(([id, b]) => b.classList.toggle("on", id === t.id));
+      sizeBtns.forEach(([k, b]) => b.classList.toggle("on", k === t.size));
+    };
+    for (const th of HT.THEMES) {
+      const b = hel("button", `theme-opt${cur.id === th.id ? " on" : ""}`);
+      b.type = "button";
+      const prev = hel("span", "theme-prev");
+      for (const c of th.sw) { const sp = hel("span"); sp.style.background = c; prev.append(sp); }
+      b.append(prev, hel("span", "tn", th.name), hel("span", "td", th.desc));
+      b.addEventListener("click", () => pick(Object.assign(HT.load(), { id: th.id })));
+      opts.push([th.id, b]);
+      list.append(b);
+    }
+    // Sopstvene boje
+    const c0 = cur.custom || { bg: "#13161d", text: "#e5e8ef", accent: "#a78bfa" };
+    const customBtn = hel("button", `theme-opt${cur.id === "custom" ? " on" : ""}`);
+    customBtn.type = "button";
+    const cprev = hel("span", "theme-prev");
+    const cs = [hel("span"), hel("span"), hel("span")];
+    const paint = (c) => { cs[0].style.background = c.bg; cs[1].style.background = c.text; cs[2].style.background = c.accent; };
+    paint(c0);
+    cprev.append(...cs);
+    customBtn.append(cprev, hel("span", "tn", "Custom"), hel("span", "td", "your own colors (below)"));
+    customBtn.addEventListener("click", () => pick(Object.assign(HT.load(), { id: "custom", custom: readCustom() })));
+    opts.push(["custom", customBtn]);
+    list.append(customBtn);
+
+    const custom = hel("div", "theme-custom");
+    const inputs = {};
+    for (const [k, label] of [["bg", "Background"], ["text", "Text"], ["accent", "Accent"]]) {
+      const lab = hel("label", "", label);
+      const inp = hel("input");
+      inp.type = "color"; inp.value = c0[k];
+      inp.addEventListener("input", () => {
+        const c = readCustom(); paint(c);
+        pick(Object.assign(HT.load(), { id: "custom", custom: c }));
+      });
+      inputs[k] = inp;
+      lab.append(inp);
+      custom.append(lab);
+    }
+    function readCustom() { return { bg: inputs.bg.value, text: inputs.text.value, accent: inputs.accent.value }; }
+
+    const sz = hel("label", "", "Text size");
+    const sizeWrap = hel("span", "size-btns");
+    const sizeBtns = [];
+    for (const [k, lbl] of [["s", "S"], ["m", "M"], ["l", "L"], ["xl", "XL"]]) {
+      const b = hel("button", `pg-btn${(cur.size || "m") === k ? " on" : ""}`, lbl);
+      b.type = "button";
+      b.addEventListener("click", () => pick(Object.assign(HT.load(), { size: k })));
+      sizeBtns.push([k, b]);
+      sizeWrap.append(b);
+    }
+    sz.append(sizeWrap);
+    const reset = hel("button", "pg-btn", "Reset");
+    reset.type = "button";
+    reset.title = "Hydra theme, size M";
+    reset.addEventListener("click", () => pick({ id: "hydra", size: "m", custom: HT.load().custom }));
+    custom.append(sz, reset);
+
+    body.append(list, custom);
+    const how = hel("div", "set-how");
+    how.append(hel("span", "", "Saved in this browser only. Severity colors always stay Zabbix colors."));
+    card.append(head, body, how);
+    return card;
+  }
+
   async function load() {
     const grid = document.getElementById("set-grid");
     let data;
@@ -79,6 +158,7 @@
       how.append(hel("span", "", "Change on the server:"), hel("code", "", g.how));
       card.append(head, body, how);
       grid.append(card);
+      if (g.id === "general") grid.append(themeCard());
     }
   }
   load();

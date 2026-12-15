@@ -666,6 +666,7 @@ STATIC_FILES = {
     "/settings": ("settings.html", "text/html; charset=utf-8"),
     "/settings.html": ("settings.html", "text/html; charset=utf-8"),
     "/settings.js": ("settings.js", "text/javascript; charset=utf-8"),
+    "/theme.js": ("theme.js", "text/javascript; charset=utf-8"),
 }
 
 SECURITY_HEADERS = {
