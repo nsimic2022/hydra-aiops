@@ -35,6 +35,16 @@
   // ---- Theme: izgled portala (samo ovaj pregledač; na server se ništa ne upisuje) ----
   function themeCard() {
     const HT = window.HydraTheme;
+    if (!HT) {
+      // theme.js nije učitan (portal još radi sa starom verzijom servera)
+      const card = hel("section", "set-card off");
+      const head = hel("div", "set-head");
+      head.append(hel("h2", "set-title", "Theme"), hel("span", "set-chip", "UNAVAILABLE"));
+      const body = hel("div", "set-body");
+      body.append(hel("p", "set-hint", "Theme files are not loaded yet. Restart the portal on the server: hydra restart portal (then Ctrl+F5)."));
+      card.append(head, body, hel("div", "set-how"));
+      return card;
+    }
     const card = hel("section", "set-card");
     const head = hel("div", "set-head");
     head.append(hel("h2", "set-title", "Theme"), hel("span", "set-chip ok", "THIS BROWSER"));
@@ -158,7 +168,11 @@
       how.append(hel("span", "", "Change on the server:"), hel("code", "", g.how));
       card.append(head, body, how);
       grid.append(card);
-      if (g.id === "general") grid.append(themeCard());
+      if (g.id === "general") {
+        // Greška u kartici Theme ne sme da sakrije ostala podešavanja
+        try { grid.append(themeCard()); }
+        catch (err) { console.error("[hydra] Theme:", err); }
+      }
     }
   }
   load();
