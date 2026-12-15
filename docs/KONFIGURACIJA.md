@@ -39,7 +39,7 @@ pogledajte **[INSTALACIJA.md](INSTALACIJA.md)**.
 ## 1. Raspored fajlova
 
 ```
-hydra-aiops/
+hydra/                      (podrazumevano /opt/hydra)
 ├── install.sh              # TUI: opcije 1–4
 ├── docker-compose.yml      # svi servisi, mreže, tajne, profili
 ├── versions.env            # fiksne verzije slika (ručno, pa Opcija 1 i Opcija 2)
@@ -77,7 +77,7 @@ Piše ga Opcija 1, a pri ponovnom pokretanju nudi postojeće vrednosti. U `.env`
 ### Opšte
 | Promenljiva | Primer | Koristi | Opis |
 |---|---|---|---|
-| `COMPOSE_PROJECT_NAME` | `hydra-aiops` | Compose | prefiks kontejnera i volume-a |
+| `COMPOSE_PROJECT_NAME` | `hydra-aiops` | Compose | prefiks kontejnera i volume-a (ne menjati: ne zavisi od imena foldera, pa `hydra move` ne gubi podatke) |
 | `TZ` | `Europe/Belgrade` | svi | vremenska zona |
 | `HYDRA_DOMAIN` | `hydra.firma.lan` | Traefik, Authelia, portal, Keep | bazni domen; poddomeni ispod |
 | `HYDRA_SERVER_IP` | `10.10.20.12` | ClickHouse SQL | nalozi `hydra_ro`/`hydra_writer` dozvoljeni samo sa ove IP |

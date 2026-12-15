@@ -363,10 +363,9 @@ sudo systemctl enable --now docker
 ### 7.2 Preuzimanje koda
 
 ```bash
-cd /opt
-sudo git clone https://github.com/nsimic2022/hydra-aiops.git
-cd hydra-aiops
-sudo chmod +x install.sh
+sudo git clone https://github.com/nsimic2022/hydra-aiops.git /opt/hydra
+cd /opt/hydra
+sudo chmod +x install.sh hydra
 ```
 
 Privatan repozitorijum: git traži korisničko ime i kao lozinku **token**
@@ -600,7 +599,7 @@ Traje 15–40 minuta, zavisno od brzine interneta (uz model za vLLM i duže). Ak
 preuzimanje neke slike ne uspe, njena linija postaje crvena sa razlogom ispod.
 Najčešće rešenje je ispravka verzije u `versions.env`.
 
-Za instalaciju bez interneta kopirajte **ceo** folder `hydra-aiops/` (sa
+Za instalaciju bez interneta kopirajte **ceo** folder `/opt/hydra/` (sa
 `offline-bundle/`, `tools/` i `models/`) i pokrenite Opciju 1: slike se učitavaju iz paketa.
 
 ---
@@ -831,7 +830,7 @@ Ako stigne email „AI analiza NIJE uspela“, AI server ili neki izvor nije bio
 
 Kada Opcija 3 prolazi bez greške i test iz poglavlja 16 uspe:
 1. **Opcija 2**: napravite offline paket (dok je server još online).
-2. Sačuvajte ceo folder `hydra-aiops/` (sa `offline-bundle/`, `tools/`, `models/`,
+2. Sačuvajte ceo folder `/opt/hydra/` (sa `offline-bundle/`, `tools/`, `models/`,
    `secrets/`, `certs/`, `.env`) na sigurno mesto. To je kompletan paket za oporavak.
 3. Uklonite izlaz na internet sa Hydra servera (firewall/ruting).
 4. Ponovo pokrenite Opciju 3. Ništa u sistemu ne zahteva internet (telemetrija je
@@ -843,7 +842,7 @@ Kada Opcija 3 prolazi bez greške i test iz poglavlja 16 uspe:
 
 ### Prenos na novu mašinu
 1. Na staroj mašini: Opcija 2 (ako paket nije ažuran), pa backup (ispod).
-2. Kopirajte ceo folder `hydra-aiops/` na novu mašinu (USB / interni share), zajedno sa `models/` ako LLM radi lokalno.
+2. Kopirajte ceo folder `/opt/hydra/` na novu mašinu (USB / interni share), zajedno sa `models/` ako LLM radi lokalno.
 3. Na novoj mašini instalirajte Docker (offline paketi za OS ako nema interneta).
 4. Vratite volume-e iz backup-a, pa Opcija 1 (vrednosti se nude iz postojećeg `.env`).
 5. Ako se promenila IP adresa Hydra servera: ponovo pokrenite `out/clickhouse_init.sql`

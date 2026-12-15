@@ -234,10 +234,23 @@ sudo ./install.sh update # ažuriranje: git pull + primena, bez pitanja (lozinke
 ```
 
 ```bash
-git clone https://github.com/nsimic2022/hydra-aiops.git
-cd hydra-aiops
-chmod +x install.sh
+sudo git clone https://github.com/nsimic2022/hydra-aiops.git /opt/hydra
+cd /opt/hydra
+sudo ./install.sh          # posle instalacije postoji i komanda: hydra help
 ```
+
+Posle instalacije sve ide preko komande **`hydra`** (radi iz bilo kog foldera):
+
+| Komanda | Šta radi |
+|---|---|
+| `hydra update` | git pull + primena izmena, bez pitanja (lozinke, tokeni, `.env`, sertifikati ostaju) |
+| `hydra status` | provera zdravlja (Opcija 3) |
+| `hydra test` | dokaz da radi: log sa šifrom → baza → HolmesGPT |
+| `hydra errors [servis]` | samo greške iz logova, poslednjih 30 min |
+| `hydra logs <servis> [-f]` | log jednog servisa |
+| `hydra restart <servis\|all>`, `hydra ps`, `hydra urls` | upravljanje i pregled |
+| `hydra install` / `hydra setup` / `hydra bundle` | Opcije 1 / 4 / 2 |
+| `hydra move /opt/hydra` | premeštanje instalacije u drugi folder (podaci ostaju) |
 
 ### Meni
 
@@ -286,7 +299,7 @@ sudo ./install.sh 2
 - Preuzima gum TUI za x86_64 i arm64 u `tools/`, da bi i offline instalacija imala TUI.
 
 Paket čuvajte, jer omogućava ponovnu instalaciju ili oporavak bez interneta.
-Za prenos na drugu mašinu kopirajte **ceo** folder `hydra-aiops/` (uključujući
+Za prenos na drugu mašinu kopirajte **ceo** folder `/opt/hydra/` (uključujući
 `offline-bundle/`, `tools/` i `models/`).
 
 **Na Storage serveru** (kada skripta to zatraži; kod lokalnog ClickHouse-a nije potrebno):
@@ -383,7 +396,7 @@ docker compose restart keep-api            # restart servisa
 ## 11. Struktura repozitorijuma
 
 ```
-hydra-aiops/
+hydra/                      (podrazumevano /opt/hydra)
 ├── README.md                     ← ovaj fajl
 ├── install.sh                    ← instalacija: gum TUI (SR/EN), opcije 1–4
 ├── diag.sh                       ← dijagnostika celog sistema (sudo ./diag.sh [quick|logs])

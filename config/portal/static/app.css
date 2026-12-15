@@ -69,6 +69,7 @@ a { color: inherit; }
   border: 1px solid #1b4a52; border-radius: 999px; background: rgba(8, 47, 54, .35);
   font-size: 12px; letter-spacing: .14em; color: var(--text);
 }
+.pill[hidden] { display: none; }
 .pill.warn { border-color: #6b4a12; background: rgba(66, 42, 6, .35); }
 .pill.down { border-color: #6b1d1d; background: rgba(66, 10, 10, .35); }
 

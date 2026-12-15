@@ -1838,6 +1838,7 @@ option_install() {
          die "$(t "Pokretanje nije uspelo (vidi logove iznad). Posle ispravke pokrenite Opciju 1 ponovo." \
                   "Start failed (see logs above). After fixing, run Option 1 again.")"; }
   ensure_module_databases
+  install_cli
 
   box "${GUM_OKC}" \
     "$(t "Hydra AIOps je pokrenut 🎉" "Hydra AIOps is running 🎉")" \
@@ -1888,6 +1889,17 @@ _env_add_missing() {
   UPD_ENV_ADDED=1
 }
 
+# Komanda "hydra" u PATH-u (link na ./hydra u ovom folderu)
+install_cli() {
+  [[ -f "${SCRIPT_DIR}/hydra" ]] || return 0
+  chmod 755 "${SCRIPT_DIR}/hydra" "${SCRIPT_DIR}/install.sh" "${SCRIPT_DIR}/diag.sh" 2>/dev/null || true
+  if [[ "$(readlink -f /usr/local/bin/hydra 2>/dev/null)" != "${SCRIPT_DIR}/hydra" ]]; then
+    ln -sfn "${SCRIPT_DIR}/hydra" /usr/local/bin/hydra \
+      && ok "$(t "Komanda 'hydra' je instalirana (hydra help)" "The 'hydra' command is installed (hydra help)")" \
+      || warn "$(t "Komanda 'hydra' nije instalirana (/usr/local/bin nije upisiv)." "The 'hydra' command was not installed (/usr/local/bin not writable).")"
+  fi
+}
+
 option_update() {
   local from="${UPDATE_FROM:-}"
   title "$(t "Opcija 5: Ažuriranje (git pull + primena)" "Option 5: Update (git pull + apply)")"
@@ -1920,6 +1932,8 @@ option_update() {
     # install.sh je možda i sam promenjen: nastavak radi NOVA verzija skripte
     UPDATE_APPLY=1 UPDATE_FROM="${from}" LANG_UI="${LANG_UI:-sr}" exec bash "${SCRIPT_DIR}/install.sh" update
   fi
+
+  install_cli
 
   # --- 2) Šta je novo ---
   local to="" changed=()
@@ -2046,7 +2060,7 @@ option_update() {
     "$(t "Lozinke, tokeni, .env i sertifikati nisu menjani." "Passwords, tokens, .env and certificates were not changed.")" \
     "" \
     "$(t "Portal: u pregledaču Ctrl+F5." "Portal: Ctrl+F5 in the browser.")" \
-    "$(t "Provera: sudo ./diag.sh quick" "Check: sudo ./diag.sh quick")"
+    "$(t "Provera: hydra status   ·   sve komande: hydra help" "Check: hydra status   ·   all commands: hydra help")"
 }
 
 # Posle neuspelog pokretanja: koji kontejneri ne rade + poslednje linije njihovog loga

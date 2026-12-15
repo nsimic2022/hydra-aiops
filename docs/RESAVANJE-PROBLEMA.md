@@ -9,7 +9,7 @@ zamenjene oznakama:
 | `<IP-HYDRA-SERVERA>` | IP adresa Hydra servera (npr. iz `ip -4 addr show`) |
 | `hydra.example.lan` | bazni domen izabran u instalaciji (`HYDRA_DOMAIN` u `.env`) |
 | `<korisnik>` | vaš Linux korisnik na Hydra serveru |
-| `/opt/hydra-aiops` | folder u koji je kloniran repozitorijum |
+| `/opt/hydra` | folder u koji je kloniran repozitorijum |
 
 Uvek prvo: **`sudo ./diag.sh`**, potpuna dijagnostika u jednoj komandi:
 
@@ -36,7 +36,7 @@ kojoj radi kopiranje (`ssh <korisnik>@<IP-HYDRA-SERVERA>`), pa komande lepite ta
 Stanje kontejnera:
 
 ```bash
-cd /opt/hydra-aiops
+cd /opt/hydra
 sudo docker compose ps
 ```
 
@@ -219,7 +219,7 @@ na IP Hydra servera, a za to služi **hosts** fajl.
 
 Proverite domen na serveru:
 ```bash
-grep -E "^(HYDRA_DOMAIN|HYDRA_SERVER_IP)=" /opt/hydra-aiops/.env
+grep -E "^(HYDRA_DOMAIN|HYDRA_SERVER_IP)=" /opt/hydra/.env
 ```
 
 Na mašini sa pregledačem dodajte jedan red (sa vašim IP-om i domenom):
@@ -252,7 +252,7 @@ Sertifikat izdaje Hydra-ina sopstvena CA, pa ga pregledač ne poznaje.
 - Trajno: CA uvezite kao pouzdanu.
   ```bash
   # na Hydra serveru
-  sudo cp /opt/hydra-aiops/certs/ca/hydra-ca.crt ~ && sudo chown $USER ~/hydra-ca.crt
+  sudo cp /opt/hydra/certs/ca/hydra-ca.crt ~ && sudo chown $USER ~/hydra-ca.crt
   # na mašini sa pregledačem
   scp <korisnik>@<IP-HYDRA-SERVERA>:hydra-ca.crt .
   ```
@@ -265,9 +265,9 @@ Sertifikat izdaje Hydra-ina sopstvena CA, pa ga pregledač ne poznaje.
 
 | Situacija | Korisnik | Lozinka |
 |---|---|---|
-| AD nije povezan (preskočen) | `admin` (ili `HYDRA_ADMIN_USER` iz `.env`) | `sudo cat /opt/hydra-aiops/secrets/authelia_local_admin_password; echo` |
+| AD nije povezan (preskočen) | `admin` (ili `HYDRA_ADMIN_USER` iz `.env`) | `sudo cat /opt/hydra/secrets/authelia_local_admin_password; echo` |
 | AD povezan | vaš AD nalog (sAMAccountName) | vaša AD lozinka |
-| StackStorm (druga prijava) | `st2admin` | `sudo cat /opt/hydra-aiops/secrets/st2_admin_password; echo` |
+| StackStorm (druga prijava) | `st2admin` | `sudo cat /opt/hydra/secrets/st2_admin_password; echo` |
 
 Isto prikazuje i **Opcija 4**.
 
@@ -276,7 +276,7 @@ Isto prikazuje i **Opcija 4**.
 Javlja se kada lozinku čitate sa druge mašine preko SSH-a. Dodajte `-t`:
 
 ```bash
-ssh -t <korisnik>@<IP-HYDRA-SERVERA> "sudo cat /opt/hydra-aiops/secrets/authelia_local_admin_password; echo"
+ssh -t <korisnik>@<IP-HYDRA-SERVERA> "sudo cat /opt/hydra/secrets/authelia_local_admin_password; echo"
 ```
 
 Proverite i ime fajla: `authelia_local_`**`admin_`**`password`.
@@ -298,7 +298,7 @@ Za trajno lakši rad: [14](#14-kako-da-stavim-kraću-lozinku).
 
 **Lokalni admin (Hydra prijava):**
 ```bash
-cd /opt/hydra-aiops
+cd /opt/hydra
 printf '%s' 'NovaLozinka123' | sudo tee secrets/authelia_local_admin_password >/dev/null
 sudo ./install.sh 1          # Enter do kraja — skripta ponovo napravi nalog
 sudo docker compose restart authelia
@@ -306,7 +306,7 @@ sudo docker compose restart authelia
 
 **StackStorm (`st2admin`):**
 ```bash
-cd /opt/hydra-aiops
+cd /opt/hydra
 printf '%s' 'NovaLozinka123' | sudo tee secrets/st2_admin_password >/dev/null
 sudo sh -c 'printf "st2admin:%s\n" "$(openssl passwd -apr1 -stdin < secrets/st2_admin_password)" > runtime/stackstorm/htpasswd'
 sudo docker compose restart st2auth
@@ -323,7 +323,7 @@ lozinke: obrišite fajl i pokrenite Opciju 1, koja napravi novu, nasumičnu.
 
 **Provera da li je lozinka zaista dobra** (zaobilazi pregledač i Hydra prijavu):
 ```bash
-cd /opt/hydra-aiops
+cd /opt/hydra
 sudo docker compose exec -T st2api sh -c \
   'curl -s -o /dev/null -w "%{http_code}\n" -u "st2admin:$(cat)" -X POST http://st2auth:9100/tokens' \
   < secrets/st2_admin_password
@@ -336,7 +336,7 @@ sudo docker compose exec -T st2api sh -c \
 Ažurna verzija proverava samo Hydra sesiju (endpoint `forward-auth-session`).
 
 ```bash
-cd /opt/hydra-aiops && git pull
+cd /opt/hydra && git pull
 sudo docker compose restart authelia traefik
 ```
 Pa se odjavite i ponovo prijavite na portal.
@@ -352,7 +352,7 @@ sudo docker compose logs superset | grep -v "/health" | tail -60
 prikazivao svoju formu za prijavu umesto da prepozna korisnika iz Hydra prijave.
 Rešeno u repozitorijumu (`config/superset/superset_config.py`):
 ```bash
-cd /opt/hydra-aiops && git pull
+cd /opt/hydra && git pull
 sudo docker compose restart superset
 ```
 Sačekajte da `sudo docker compose ps superset` pokaže `healthy`.
@@ -397,7 +397,7 @@ NetBox je spisak i opis opreme.
 
 Pregledač drži staru verziju u kešu:
 ```bash
-cd /opt/hydra-aiops && git pull
+cd /opt/hydra && git pull
 sudo docker compose restart portal
 ```
 Pa u pregledaču **Ctrl+F5** (Mac: Cmd+Shift+R).
@@ -409,7 +409,7 @@ Pa u pregledaču **Ctrl+F5** (Mac: Cmd+Shift+R).
 ### 20. Kako da pročitam log i nađem pravu grešku
 
 ```bash
-cd /opt/hydra-aiops
+cd /opt/hydra
 sudo docker compose ps -a                                # ko ne radi
 sudo docker compose logs <servis> --tail 60              # poslednjih 60 linija
 sudo docker compose logs <servis> | grep -v "/health" | tail -60   # bez provera zdravlja
@@ -422,14 +422,13 @@ Saveti:
   (npr. `KeyError: ...`, `could not decode ...`).
 - Ponovite radnju koja pravi grešku (otvorite stranu, prijavite se), pa **odmah**
   pogledajte log.
-- `docker compose logs` radi samo iz foldera `/opt/hydra-aiops`.
+- `docker compose logs` radi samo iz foldera `/opt/hydra`.
 
 ### 21. Preuzimanje ispravki (git pull) i primena
 
-Jedna komanda, bez pitanja:
+Jedna komanda, bez pitanja (iz bilo kog foldera):
 ```bash
-cd /opt/hydra-aiops
-sudo ./install.sh update        # isto: sudo ./install.sh 5, ili Opcija 5 u meniju
+hydra update                    # isto: sudo ./install.sh update, ili Opcija 5 u meniju
 ```
 
 Šta radi, redom:
@@ -452,8 +451,15 @@ sudo ./install.sh update        # isto: sudo ./install.sh 5, ili Opcija 5 u meni
 
 Posle toga: Ctrl+F5 u pregledaču i po želji `sudo ./diag.sh quick`.
 
-> Prvi put (kada je na serveru verzija bez Opcije 5): jednom `git pull`, pa
-> `sudo ./install.sh update`.
+> Prvi put (kada je na serveru verzija bez komande `hydra`): jednom
+> `cd <folder> && sudo git pull && sudo ./install.sh update` — to instalira i
+> komandu `hydra`. Posle toga samo `hydra update`.
+
+Premeštanje postojeće instalacije u kraći folder (podaci, lozinke i tokeni ostaju,
+jer Docker projekat ima fiksno ime `hydra-aiops`):
+```bash
+hydra move /opt/hydra
+```
 
 Tajne (`secrets/`), `.env`, `certs/`, `runtime/` i `models/` nisu u git-u, pa ih
 `git pull` nikad ne dira.
@@ -471,7 +477,7 @@ radi kao korisnik `keep` (UID 1000), pa ne može da upiše svoje ključeve. Stra
 **Rešenje:** od ove verzije jednokratni kontejner `keep-state-init` pre Keep-a
 podesi vlasnika foldera. Na postojećoj instalaciji:
 ```bash
-cd /opt/hydra-aiops && git pull
+cd /opt/hydra && git pull
 sudo docker compose up -d
 sudo docker compose logs keep-state-init     # [hydra] /state -> 1000:1000
 ```
