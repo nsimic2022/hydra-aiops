@@ -230,6 +230,7 @@ paket. Bez gum-a radi isto, samo u običnom tekstualnom režimu (`HYDRA_NO_GUM=1
 ```bash
 sudo ./install.sh        # meni (bira se jezik, pa korak)
 sudo ./install.sh 3      # direktno jedan korak, bez menija
+sudo ./install.sh update # ažuriranje: git pull + primena, bez pitanja (lozinke ostaju)
 ```
 
 ```bash

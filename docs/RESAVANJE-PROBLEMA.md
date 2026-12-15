@@ -426,26 +426,35 @@ Saveti:
 
 ### 21. Preuzimanje ispravki (git pull) i primena
 
+Jedna komanda, bez pitanja:
 ```bash
 cd /opt/hydra-aiops
-git pull
+sudo ./install.sh update        # isto: sudo ./install.sh 5, ili Opcija 5 u meniju
 ```
 
-| Šta se promenilo | Šta pokrenuti |
-|---|---|
-| portal (`config/portal/`) | `sudo docker compose restart portal` + Ctrl+F5 |
-| Authelia / Traefik (`config/authelia/`, `config/traefik/`) | `sudo docker compose restart authelia traefik` |
-| Superset (`config/superset/`) | `sudo docker compose restart superset` |
-| `docker-compose.yml` | `sudo docker compose up -d` |
-| `install.sh` ili šabloni (Keep workflow, Rundeck ACL…) | `sudo ./install.sh 1` (Enter do kraja) |
-| `config/clickhouse/init_schema.sql` | lokalni ClickHouse: `sudo ./install.sh 1`; Storage server: ponovo pokrenuti `out/clickhouse_init.sql` |
-| `config/zabbix/keep-webhook-mediatype.js` | u Zabbix-u ponovo nalepiti skript u media type „Hydra Keep“ |
-| nisam siguran | `sudo ./install.sh 1`, pa `sudo ./install.sh 3` |
+Šta radi, redom:
+1. proveri da fajlovi iz git-a nisu ručno menjani na serveru (ako jesu — staje i
+   ispiše ih; `git stash` ili `git checkout -- <fajl>`, pa ponovo);
+2. `git pull` (bez interneta: primenjuje fajlove koji su već na serveru);
+3. pokrene **novu** verziju `install.sh` i ispiše spisak novih izmena;
+4. u `.env` doda samo podešavanja koja nova verzija traži (postojeća ne menja);
+   napravi samo tajne koje nedostaju — **lozinke, tokeni, `.env` i sertifikati
+   ostaju isti**;
+5. ponovo generiše `runtime/` (Keep workflow-i, Authelia, Rundeck ACL…);
+6. preuzme nove Docker slike iz `versions.env` (ili ih učita iz offline paketa),
+   a Superset sliku ponovo gradi samo ako mu je promenjen Dockerfile;
+7. lokalni ClickHouse: primeni šemu (`IF NOT EXISTS` — podaci ostaju);
+   Storage server: ispiše komande ako je šema promenjena;
+8. `docker compose up -d` (ponovo pravi samo kontejnere kojima se promenila
+   definicija ili slika) i **restartuje samo servise čiji su fajlovi promenjeni**
+   (npr. `config/portal/` → portal, `config/vector/` → vector);
+9. podseti na ručne korake (npr. novi Zabbix skript za media type).
 
-Ako `git pull` javi da su lokalni fajlovi menjani:
-```bash
-git stash && git pull && git stash pop
-```
+Posle toga: Ctrl+F5 u pregledaču i po želji `sudo ./diag.sh quick`.
+
+> Prvi put (kada je na serveru verzija bez Opcije 5): jednom `git pull`, pa
+> `sudo ./install.sh update`.
+
 Tajne (`secrets/`), `.env`, `certs/`, `runtime/` i `models/` nisu u git-u, pa ih
 `git pull` nikad ne dira.
 

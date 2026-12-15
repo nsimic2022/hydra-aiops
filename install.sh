@@ -596,10 +596,16 @@ env_get() {
 
 load_env() {
   [[ -f "${ENV_FILE}" ]] || die "$(t ".env ne postoji — prvo pokrenite Opciju 1." ".env not found — run Option 1 first.")"
-  set -a
-  # shellcheck disable=SC1090
-  source "${ENV_FILE}"
-  set +a
+  # Čita KLJUČ=vrednost doslovno (kao docker compose), bez izvršavanja: vrednosti sa
+  # razmakom (npr. "OU=Service Accounts") ne smeju da se tumače kao komanda.
+  local line k v
+  while IFS= read -r line || [[ -n "${line}" ]]; do
+    [[ "${line}" =~ ^([A-Za-z_][A-Za-z0-9_]*)=(.*)$ ]] || continue
+    k="${BASH_REMATCH[1]}"; v="${BASH_REMATCH[2]}"
+    if [[ "${v}" =~ ^\"(.*)\"$ || "${v}" =~ ^\'(.*)\'$ ]]; then v="${BASH_REMATCH[1]}"; fi
+    printf -v "${k}" '%s' "${v}"
+    export "${k?}"
+  done < "${ENV_FILE}"
 }
 
 # -----------------------------------------------------------------------------
@@ -1510,6 +1516,18 @@ EOF
   ok "$(t "Sertifikat napravljen. Distribuirajte CA na računare inženjera (GPO):" "Certificate created. Distribute the CA to engineers' PCs (GPO):") ${ca_crt}"
 }
 
+# Heš lozinke: postojeći ako i dalje odgovara lozinki (isti fajl pri svakom generisanju,
+# pa ažuriranje ne restartuje Authelia/StackStorm bez potrebe), inače novi.
+_reuse_hash() {
+  local algo="$1" old="$2" pwfile="$3" salt new
+  if [[ -n "${old}" ]]; then
+    salt="$(printf '%s' "${old}" | cut -d'$' -f3)"
+    new="$(openssl passwd "${algo}" -salt "${salt}" -stdin < "${pwfile}" 2>/dev/null || true)"
+    if [[ -n "${salt}" && "${new}" == "${old}" ]]; then printf '%s' "${old}"; return 0; fi
+  fi
+  openssl passwd "${algo}" -stdin < "${pwfile}"
+}
+
 render_templates() {
   title "$(t "Generišem konfiguracije iz šablona" "Rendering configuration templates")"
   mkdir -p "${RUNTIME_DIR}/keep/workflows" "${RUNTIME_DIR}/rundeck" "${RUNTIME_DIR}/stackstorm" "${OUT_DIR}"
@@ -1535,7 +1553,8 @@ render_templates() {
   # SHA-512 crypt heš (Authelia "sha2crypt"); lozinka ostaje samo u secrets/
   mkdir -p "${RUNTIME_DIR}/authelia"
   local admin_hash
-  admin_hash="$(openssl passwd -6 -stdin < "${SECRETS_DIR}/authelia_local_admin_password")"
+  admin_hash="$(_reuse_hash -6 "$(sed -n "s/^ *password: '\(.*\)'$/\1/p" "${RUNTIME_DIR}/authelia/users.yml" 2>/dev/null | head -1)" \
+                "${SECRETS_DIR}/authelia_local_admin_password")"
   cat > "${RUNTIME_DIR}/authelia/users.yml" <<EOF_USERS
 # Generisao install.sh — lokalni administrator Hydre (dok Active Directory nije povezan)
 users:
@@ -1553,7 +1572,8 @@ EOF_USERS
 
   # --- StackStorm htpasswd: samo heš lozinke (apr1), lozinka ostaje u secrets/ ---
   local st2_hash
-  st2_hash="$(openssl passwd -apr1 -stdin < "${SECRETS_DIR}/st2_admin_password")"
+  st2_hash="$(_reuse_hash -apr1 "$(sed -n 's/^st2admin://p' "${RUNTIME_DIR}/stackstorm/htpasswd" 2>/dev/null | head -1)" \
+              "${SECRETS_DIR}/st2_admin_password")"
   printf 'st2admin:%s\n' "${st2_hash}" > "${RUNTIME_DIR}/stackstorm/htpasswd"
   chmod 644 "${RUNTIME_DIR}/stackstorm/htpasswd"
   ok "runtime/stackstorm/htpasswd"
@@ -1830,6 +1850,203 @@ option_install() {
     "4. $(t "Opcija 4: NetBox token + Zabbix webhook." "Option 4: NetBox token + Zabbix webhook.")" \
     "5. $(t "Pre izolacije servera: Opcija 2 (offline paket za ponovnu instalaciju)." "Before isolating the server: Option 2 (offline bundle for reinstall).")"
   show_pending_summary
+}
+
+# =============================================================================
+#  OPCIJA 5 — Ažuriranje (git pull + primena, BEZ pitanja)
+#  Lozinke (secrets/), tokeni, .env i sertifikati se NE menjaju. Dodaju se samo
+#  nove tajne/podešavanja koja nova verzija traži, sa podrazumevanim vrednostima.
+# =============================================================================
+_git() { git -C "${SCRIPT_DIR}" -c safe.directory="${SCRIPT_DIR}" "$@"; }
+
+# Fajlovi koje servis čita pri pokretanju → servisi koje treba restartovati posle izmene
+UPDATE_MAP=(
+  "config/portal/|portal"
+  "config/holmes/|holmes portal"
+  "config/keep/|keep-api"
+  "runtime/keep/|keep-api"
+  "config/vector/|vector"
+  "config/authelia/|authelia"
+  "runtime/authelia/|authelia"
+  "config/traefik/|traefik"
+  "config/superset/|superset"
+  "config/stackstorm/|@st2"
+  "runtime/stackstorm/|@st2"
+  "config/rundeck/|rundeck"
+  "runtime/rundeck/|rundeck"
+  "config/netbox/|netbox netbox-worker"
+  "config/clickhouse/local-server.xml|clickhouse"
+  "config/llm/|vllm"
+)
+
+# Dodaje u .env ključeve koje je uvela novija verzija (postojeće vrednosti ostaju)
+_env_add_missing() {
+  local key="$1" val="$2" comment="${3:-}"
+  grep -qE "^${key}=" "${ENV_FILE}" && return 0
+  { [[ -n "${comment}" ]] && printf '# %s\n' "${comment}"; printf '%s=%s\n' "${key}" "${val}"; } >> "${ENV_FILE}"
+  ok ".env: + ${key}=${val}"
+  UPD_ENV_ADDED=1
+}
+
+option_update() {
+  local from="${UPDATE_FROM:-}"
+  title "$(t "Opcija 5: Ažuriranje (git pull + primena)" "Option 5: Update (git pull + apply)")"
+  [[ -f "${ENV_FILE}" ]] || die "$(t ".env ne postoji — Hydra nije instalirana. Prvo Opcija 1." ".env not found — Hydra is not installed. Run Option 1 first.")"
+
+  # --- 1) Preuzimanje izmena (samo u prvom prolazu; posle pull-a se pokreće NOVI install.sh) ---
+  if [[ -z "${UPDATE_APPLY:-}" ]]; then
+    if [[ -d "${SCRIPT_DIR}/.git" ]] && command -v git >/dev/null 2>&1; then
+      local dirty
+      dirty="$(_git status --porcelain --untracked-files=no 2>/dev/null || true)"
+      if [[ -n "${dirty}" ]]; then
+        warn "$(t "Ovi fajlovi u git-u su menjani na serveru — ažuriranje bi ih prepisalo:" "These tracked files were changed on the server — an update would overwrite them:")"
+        printf '%s\n' "${dirty}" | sed 's/^/    /'
+        hint "$(t "Sačuvajte ih (git stash) ili vratite (git checkout -- <fajl>), pa pokrenite ponovo." "Save them (git stash) or revert them (git checkout -- <file>), then rerun.")"
+        die "$(t "Ažuriranje prekinuto, ništa nije promenjeno." "Update aborted, nothing was changed.")"
+      fi
+      from="$(_git rev-parse HEAD)"
+      info "$(t "Trenutna verzija:" "Current version:") $(_git log -1 --format='%h  %cd  %s' --date=format:'%Y-%m-%d %H:%M')"
+      if run_step "$(t "Preuzimam izmene sa git-a (git pull)" "Fetching changes from git (git pull)")" \
+           git -C "${SCRIPT_DIR}" -c safe.directory="${SCRIPT_DIR}" pull --ff-only --quiet; then
+        :
+      else
+        warn "$(t "git pull nije uspeo (nema interneta ili pristupa GitHub-u?). Primenjujem fajlove koji su već na serveru." \
+                  "git pull failed (no internet or GitHub access?). Applying the files already on the server.")"
+      fi
+    else
+      warn "$(t "Ovo nije git kopija — primenjujem fajlove koji su već na serveru (npr. kopirani ručno)." \
+                "This is not a git checkout — applying the files already on the server (e.g. copied manually).")"
+    fi
+    # install.sh je možda i sam promenjen: nastavak radi NOVA verzija skripte
+    UPDATE_APPLY=1 UPDATE_FROM="${from}" LANG_UI="${LANG_UI:-sr}" exec bash "${SCRIPT_DIR}/install.sh" update
+  fi
+
+  # --- 2) Šta je novo ---
+  local to="" changed=()
+  if [[ -d "${SCRIPT_DIR}/.git" ]] && command -v git >/dev/null 2>&1; then
+    to="$(_git rev-parse HEAD 2>/dev/null || true)"
+    if [[ -n "${from}" && "${from}" != "${to}" ]]; then
+      section "$(t "Nove izmene" "New changes")"
+      _git log --format='  %h  %s' "${from}..${to}" | head -30
+      mapfile -t changed < <(_git diff --name-only "${from}" "${to}")
+    elif [[ -n "${from}" ]]; then
+      ok "$(t "Na git-u nema novih izmena — proveravam da li je sve primenjeno." "No new changes on git — checking that everything is applied.")"
+    fi
+  fi
+  local all_files=0
+  [[ -z "${from}" ]] && all_files=1   # bez git istorije: smatraj da je sve moglo da se promeni
+
+  # --- 3) Podešavanja i tajne: postojeće ostaju, dodaje se samo ono što nedostaje ---
+  load_env
+  PG_LOCAL="false"; [[ "${PG_HOST:-postgres}" == "postgres" ]] && PG_LOCAL="true"
+  section "$(t "Podešavanja i tajne (postojeće se ne menjaju)" "Settings and secrets (existing ones are kept)")"
+  UPD_ENV_ADDED=0
+  local par=4
+  [[ "${AI_MODE:-}" == "local" && "${AI_ENGINE:-}" == "ollama" && "${OLLAMA_GPU:-true}" != "true" ]] && par=1
+  _env_add_missing OLLAMA_NUM_PARALLEL "${par}" "Istovremenih zahteva u Ollami (CPU 1, GPU 4)"
+  [[ "${UPD_ENV_ADDED}" -eq 0 ]] && ok "$(t ".env: sva podešavanja postoje" ".env: all settings present")"
+  load_env
+  PG_LOCAL="false"; [[ "${PG_HOST:-postgres}" == "postgres" ]] && PG_LOCAL="true"
+  local before_rt after_rt
+  mkdir -p "${RUNTIME_DIR}"
+  before_rt="$(find "${RUNTIME_DIR}" -type f -exec sha256sum {} + 2>/dev/null | sort || true)"
+  generate_secrets
+  render_templates
+  after_rt="$(find "${RUNTIME_DIR}" -type f -exec sha256sum {} + 2>/dev/null | sort || true)"
+  if [[ "${before_rt}" != "${after_rt}" ]]; then
+    while read -r f; do [[ -n "${f}" ]] && changed+=("${f#"${SCRIPT_DIR}/"}"); done < <(
+      { diff <(printf '%s\n' "${before_rt}") <(printf '%s\n' "${after_rt}") || true; } | sed -n 's/^[<>] [0-9a-f]*  //p' | sort -u)
+  fi
+
+  # --- 4) Docker slike (nove verzije iz versions.env, Superset ako mu se promenio Dockerfile) ---
+  title "$(t "Docker slike" "Docker images")"
+  local f rebuild_superset=0
+  for f in "${changed[@]}"; do
+    [[ "${f}" == config/superset/Dockerfile || "${f}" == config/superset/requirements* ]] && rebuild_superset=1
+  done
+  if [[ "${rebuild_superset}" -eq 1 ]]; then
+    # shellcheck disable=SC1090
+    source "${VERSIONS_FILE}"
+    run_step "$(t "Ponovo gradim Superset sliku (promenjen Dockerfile)" "Rebuilding the Superset image (Dockerfile changed)")" \
+      docker build --quiet --build-arg "SUPERSET_BASE_IMAGE=${SUPERSET_BASE_IMAGE}" \
+        -t "${SUPERSET_IMAGE}" "${SCRIPT_DIR}/config/superset" \
+      || die "$(t "Izgradnja Superset slike nije uspela." "Superset image build failed.")"
+  fi
+  load_offline_bundle_if_needed
+
+  # --- 5) ClickHouse šema (sve izmene su "IF NOT EXISTS" — podaci ostaju) ---
+  title "ClickHouse"
+  if [[ "${CLICKHOUSE_MODE:-external}" == "local" ]]; then
+    setup_local_clickhouse
+  elif [[ -n "${CLICKHOUSE_HOST:-}" ]]; then
+    local schema_changed=0
+    for f in "${changed[@]}"; do [[ "${f}" == config/clickhouse/init_schema.sql ]] && schema_changed=1; done
+    if [[ "${schema_changed}" -eq 1 || "${all_files}" -eq 1 ]]; then
+      warn "$(t "Šema je promenjena — na Storage serveru ponovo pokrenite (podaci ostaju):" "The schema changed — rerun on the Storage server (data is kept):")"
+      printf '    scp %s <storage-server>:/tmp/\n' "${OUT_DIR}/clickhouse_init.sql"
+      printf '    clickhouse-client --user default --password --multiquery < /tmp/clickhouse_init.sql\n'
+      printf '    shred -u /tmp/clickhouse_init.sql\n'
+    else
+      ok "$(t "Šema nije menjana." "Schema unchanged.")"
+    fi
+  else
+    info "$(t "ClickHouse nije podešen — preskačem." "ClickHouse not configured — skipping.")"
+  fi
+
+  # --- 6) Pokretanje: compose ponovo pravi kontejnere kojima se promenila definicija/slika ---
+  title "$(t "Primena izmena" "Applying changes")"
+  run_step "$(t "Provera docker-compose.yml" "Validating docker-compose.yml")" \
+    docker compose --env-file "${ENV_FILE}" config --quiet \
+    || die "$(t "docker-compose.yml nije ispravan sa ovim .env." "docker-compose.yml invalid with this .env.")"
+  run_step "$(t "Ažuriram kontejnere (samo promenjene)" "Updating containers (changed ones only)")" \
+    docker compose --env-file "${ENV_FILE}" up -d --pull never --no-build --quiet-pull --remove-orphans \
+    || { show_failed_containers
+         die "$(t "Ažuriranje kontejnera nije uspelo (vidi logove iznad)." "Updating containers failed (see logs above).")"; }
+  ensure_module_databases
+
+  # Servisi koji čitaju promenjene fajlove (config/, runtime/) samo pri pokretanju → restart
+  local running=() restart=() entry prefix svcs s
+  mapfile -t running < <(docker compose --env-file "${ENV_FILE}" ps --services --status running 2>/dev/null)
+  for entry in "${UPDATE_MAP[@]}"; do
+    prefix="${entry%%|*}"; svcs="${entry#*|}"
+    local hit="${all_files}"
+    for f in "${changed[@]}"; do [[ "${f}" == "${prefix}"* ]] && { hit=1; break; }; done
+    [[ "${hit}" -eq 1 ]] || continue
+    for s in ${svcs}; do
+      if [[ "${s}" == "@st2" ]]; then
+        for r in "${running[@]}"; do [[ "${r}" == st2* ]] && restart+=("${r}"); done
+      else
+        for r in "${running[@]}"; do [[ "${r}" == "${s}" ]] && restart+=("${r}"); done
+      fi
+    done
+  done
+  if [[ "${#restart[@]}" -gt 0 ]]; then
+    mapfile -t restart < <(printf '%s\n' "${restart[@]}" | sort -u)
+    run_step "$(t "Restartujem servise sa promenjenim fajlovima:" "Restarting services with changed files:") ${restart[*]}" \
+      docker compose --env-file "${ENV_FILE}" restart "${restart[@]}" \
+      || warn "$(t "Restart nije uspeo za neki servis — sudo ./install.sh 3" "Restart failed for a service — sudo ./install.sh 3")"
+  else
+    ok "$(t "Nijedan servis ne treba restartovati." "No service needs a restart.")"
+  fi
+
+  # --- 7) Ručni koraci koje skript ne može da uradi ---
+  for f in "${changed[@]}"; do
+    if [[ "${f}" == config/zabbix/keep-webhook-mediatype.js ]]; then
+      warn "$(t "Promenjen je Zabbix skript: u Zabbix-u (Alerts → Media types → Hydra Keep) nalepite novi sadržaj fajla config/zabbix/keep-webhook-mediatype.js" \
+                "The Zabbix script changed: in Zabbix (Alerts → Media types → Hydra Keep) paste the new content of config/zabbix/keep-webhook-mediatype.js")"
+    fi
+  done
+
+  sleep 5
+  show_failed_containers
+  box "${GUM_OKC}" \
+    "$(t "Ažuriranje završeno" "Update finished")" \
+    "" \
+    "$(t "Verzija:" "Version:") $( [[ -n "${to}" ]] && _git log -1 --format='%h  %s' || printf '—')" \
+    "$(t "Lozinke, tokeni, .env i sertifikati nisu menjani." "Passwords, tokens, .env and certificates were not changed.")" \
+    "" \
+    "$(t "Portal: u pregledaču Ctrl+F5." "Portal: Ctrl+F5 in the browser.")" \
+    "$(t "Provera: sudo ./diag.sh quick" "Check: sudo ./diag.sh quick")"
 }
 
 # Posle neuspelog pokretanja: koji kontejneri ne rade + poslednje linije njihovog loga
@@ -2206,6 +2423,7 @@ show_menu() {
     "2  $(t "Offline paket — slike i modeli za rad bez interneta / drugu mašinu" "Offline bundle — images and models for offline use / another machine")|2" \
     "3  $(t "Provera zdravlja — kontejneri, AI, Storage, Zabbix, AD, NetBox" "Health check — containers, AI, Storage, Zabbix, AD, NetBox")|3" \
     "4  $(t "Posle instalacije — NetBox token i Zabbix webhook" "Post-install — NetBox token and Zabbix webhook")|4" \
+    "5  $(t "Ažuriranje — git pull i primena izmena, bez pitanja (lozinke ostaju)" "Update — git pull and apply changes, no questions (passwords kept)")|5" \
     "0  $(t "Izlaz" "Exit")|0"
 }
 
@@ -2215,6 +2433,7 @@ run_option() {
     2) option_online_staging ;;
     3) option_healthcheck ;;
     4) option_post_install ;;
+    5|update) option_update ;;
     0) exit 0 ;;
     *) die "$(t "Nepoznata opcija" "Unknown option"): $1" ;;
   esac
@@ -2223,7 +2442,7 @@ run_option() {
 main() {
   ui_init
   # Direktno pokretanje opcije: sudo ./install.sh 3   (bez menija i izbora jezika)
-  if [[ "${1:-}" =~ ^[0-4]$ ]]; then
+  if [[ "${1:-}" =~ ^[0-5]$ || "${1:-}" == "update" ]]; then
     run_option "$1"
     return 0
   fi

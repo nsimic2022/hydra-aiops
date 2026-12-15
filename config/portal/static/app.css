@@ -344,7 +344,9 @@ a { color: inherit; }
   background: rgba(124, 58, 237, .12); transition: transform .2s, background .15s;
 }
 .pipe-toggle:hover .pipe-caret { background: rgba(124, 58, 237, .3); }
-.pipe:not(.collapsed) .pipe-caret, .incidents:not(.collapsed) .pipe-caret { transform: rotate(90deg); }
+.pipe:not(.collapsed) .pipe-caret, .incidents:not(.collapsed) .pipe-caret, .ask:not(.collapsed) .pipe-caret { transform: rotate(90deg); }
+.ask .section-divider { margin: 0 0 14px; }
+.ask.collapsed #main-chat { display: none; }
 a.pipe-toggle { text-decoration: none; }
 .settings-link-wrap { margin: 26px 28px 0; padding: 16px 0; border-top: 1px solid var(--line); }
 .settings-link-wrap .section-divider { margin: 0; }

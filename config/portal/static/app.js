@@ -699,9 +699,6 @@
     const list = document.getElementById("inc-list");
     const all = Array.isArray(s.incidents) ? s.incidents : [];
     const inc = sevFilter ? all.filter((x) => x.severity === sevFilter) : all;
-    const count = document.getElementById("inc-count");
-    count.textContent = String(inc.length);
-    count.classList.toggle("hot", inc.some((x) => x.severity === "disaster" || x.severity === "high"));
 
     // Dok se kuca (ocena ili chat u incidentu), ne crtamo ponovo (ne gubi se fokus)
     if (list.contains(document.activeElement) && document.activeElement.tagName === "TEXTAREA") return;
@@ -1223,6 +1220,14 @@
   }
 
   document.getElementById("main-chat").append(createChat().root);
+  // INVESTIGATION: skupljanje kao ostale sekcije (podrazumevano rašireno)
+  const askSec = document.querySelector("section.ask");
+  const askToggle = document.getElementById("ask-toggle");
+  askToggle.addEventListener("click", () => {
+    const open = askSec.classList.toggle("collapsed") === false;
+    askToggle.setAttribute("aria-expanded", open ? "true" : "false");
+    askToggle.title = open ? "Skupi chat" : "Prikaži chat";
+  });
   loadSkills();
 
   // ---------------------------------------------------------------------------
