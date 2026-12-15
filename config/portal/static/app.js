@@ -711,18 +711,7 @@
     list.replaceChildren();
 
     if (inc.length === 0) {
-      const empty = hel("div", "inc-empty");
-      const big = hel("span", "big", "✓");
-      let msg = sevFilter ? `No active ${SEV[sevFilter].label} incidents.` : "No active incidents.";
-      if (s.services?.clickhouse?.state !== "ok" && !DEMO) {
-        big.textContent = "…"; big.style.color = "var(--dim)";
-        msg = "Incidents are read from ClickHouse, which is currently unavailable or not configured.";
-      } else if (s.zabbix_configured === false) {
-        big.textContent = "…"; big.style.color = "var(--dim)";
-        msg = "Zabbix is not connected yet. Incidents appear here as soon as the first alarm arrives (Zabbix → Keep).";
-      }
-      empty.append(big, document.createTextNode(msg));
-      list.appendChild(empty);
+      // Nema aktivnih incidenata: ispod naslova INCIDENTS ne prikazuje se ništa
       renderPager(0, 1);
       return;
     }
