@@ -1299,6 +1299,25 @@ collect_configuration() {
   else
     K8S_ENABLED="false"
   fi
+
+  section "$(t "SIEM — kopija logova bezbednosnom timu (opciono)" "SIEM — copy of logs for the security team (optional)")"
+  hint "$(t "Vector šalje kopiju svih logova (JSON po redu) na SIEM. Od SIEM-a ništa ne zavisi: ako je nedostupan, Hydra radi normalno." \
+            "Vector sends a copy of all logs (JSON lines) to the SIEM. Nothing depends on it: if it is down, Hydra keeps working.")"
+  ask SIEM_ENDPOINT "$(t "SIEM adresa host:port (prazno = bez SIEM-a)" "SIEM address host:port (empty = no SIEM)")" \
+    "$(env_get SIEM_ENDPOINT)" '?^[A-Za-z0-9._-]+:[0-9]{1,5}$'
+  SIEM_ENABLED="false"; SIEM_PROTOCOL="$(env_get SIEM_PROTOCOL tcp)"; SIEM_CA_FILE="$(env_get SIEM_CA_FILE)"
+  if [[ -n "${SIEM_ENDPOINT}" ]]; then
+    SIEM_ENABLED="true"
+    choose SIEM_PROTOCOL "$(t "Protokol prema SIEM-u" "Protocol to the SIEM")" "${SIEM_PROTOCOL}" \
+      "$(t "TLS (preporuka)" "TLS (recommended)")|tls" \
+      "$(t "TCP bez šifrovanja (samo u zatvorenoj mreži)" "Plain TCP (closed network only)")|tcp"
+    if [[ "${SIEM_PROTOCOL}" == "tls" ]]; then
+      ask SIEM_CA_FILE "$(t "CA sertifikat SIEM-a u certs/trusted/ (prazno = sistemski)" "SIEM CA certificate in certs/trusted/ (empty = system)")" \
+        "${SIEM_CA_FILE}" '?^[A-Za-z0-9._-]+$'
+    fi
+  else
+    skipped "SIEM"
+  fi
 }
 
 collect_manual_secrets() {
@@ -1354,6 +1373,7 @@ review_configuration() {
     "PostgreSQL|$([[ "${PG_LOCAL}" == "true" ]] && t "kontejner" "container" || printf '%s:%s' "${PG_HOST}" "${PG_PORT}")"
     "NetBox|$([[ "${NETBOX_MODE}" == "local" ]] && t "kontejner" "container" || printf '%s' "${NETBOX_URL}")"
     "Kubernetes|$([[ "${K8S_ENABLED}" == "true" ]] && t "da (read-only)" "yes (read-only)" || t "ne" "no")"
+    "SIEM|$([[ "${SIEM_ENABLED}" == "true" ]] && printf '%s (%s)' "${SIEM_ENDPOINT}" "${SIEM_PROTOCOL}" || printf '%s' "${sk}")"
     "$(t "Automatizacija" "Automation")|${HYDRA_MODULES:-$(t "nema" "none")}"
   )
   if [[ -n "${GUM}" ]]; then
@@ -1380,7 +1400,9 @@ write_env_file() {
   [[ -f "${ENV_FILE}" ]] && cp -p "${ENV_FILE}" "${ENV_FILE}.bak"
   # Odgovor AI-ja mora da stane u kontekst zajedno sa pitanjem i podacima:
   # mali lokalni model → 4096 tokena za odgovor, ostalo 16384.
-  local ai_max_output=16384 ollama_parallel=4
+  local ai_max_output=16384 ollama_parallel=4 silent_min
+  # Vrednost koja se ne pita u Opciji 1: zadrži postojeću (pre prepisivanja .env)
+  silent_min="$(env_get SILENT_LOG_MINUTES 60)"
   if [[ "${AI_MODE}" == "local" && "${AI_ENGINE}" == "ollama" ]]; then
     ai_max_output=4096
     [[ "${OLLAMA_GPU}" != "true" ]] && ollama_parallel=1
@@ -1440,6 +1462,15 @@ SMTP_ENCRYPTION=${SMTP_ENCRYPTION}
 SMTP_USER=${SMTP_USER}
 MAIL_FROM=${MAIL_FROM}
 MAIL_TO=${MAIL_TO}
+
+# Opciono: kopija logova spoljnom SIEM-u (od njega ništa ne zavisi)
+SIEM_ENABLED=${SIEM_ENABLED:-false}
+SIEM_ENDPOINT=${SIEM_ENDPOINT:-}
+SIEM_PROTOCOL=${SIEM_PROTOCOL:-tcp}
+SIEM_CA_FILE=${SIEM_CA_FILE:-}
+
+# Uređaj koji je redovno slao logove, a ćuti ovoliko minuta → kartica u INCIDENTS (0 = isključeno)
+SILENT_LOG_MINUTES=${silent_min}
 
 # Active Directory
 LDAP_URL=${LDAP_URL}
@@ -1553,7 +1584,7 @@ render_templates() {
   # SHA-512 crypt heš (Authelia "sha2crypt"); lozinka ostaje samo u secrets/
   mkdir -p "${RUNTIME_DIR}/authelia"
   local admin_hash
-  admin_hash="$(_reuse_hash -6 "$(sed -n "s/^ *password: '\(.*\)'$/\1/p" "${RUNTIME_DIR}/authelia/users.yml" 2>/dev/null | head -1)" \
+  admin_hash="$(_reuse_hash -6 "$(sed -n "s/^ *password: '\(.*\)'$/\1/p" "${RUNTIME_DIR}/authelia/users.yml" 2>/dev/null | head -1 || true)" \
                 "${SECRETS_DIR}/authelia_local_admin_password")"
   cat > "${RUNTIME_DIR}/authelia/users.yml" <<EOF_USERS
 # Generisao install.sh — lokalni administrator Hydre (dok Active Directory nije povezan)
@@ -1572,7 +1603,7 @@ EOF_USERS
 
   # --- StackStorm htpasswd: samo heš lozinke (apr1), lozinka ostaje u secrets/ ---
   local st2_hash
-  st2_hash="$(_reuse_hash -apr1 "$(sed -n 's/^st2admin://p' "${RUNTIME_DIR}/stackstorm/htpasswd" 2>/dev/null | head -1)" \
+  st2_hash="$(_reuse_hash -apr1 "$(sed -n 's/^st2admin://p' "${RUNTIME_DIR}/stackstorm/htpasswd" 2>/dev/null | head -1 || true)" \
               "${SECRETS_DIR}/st2_admin_password")"
   printf 'st2admin:%s\n' "${st2_hash}" > "${RUNTIME_DIR}/stackstorm/htpasswd"
   chmod 644 "${RUNTIME_DIR}/stackstorm/htpasswd"
@@ -1958,6 +1989,11 @@ option_update() {
   local par=4
   [[ "${AI_MODE:-}" == "local" && "${AI_ENGINE:-}" == "ollama" && "${OLLAMA_GPU:-true}" != "true" ]] && par=1
   _env_add_missing OLLAMA_NUM_PARALLEL "${par}" "Istovremenih zahteva u Ollami (CPU 1, GPU 4)"
+  _env_add_missing SIEM_ENABLED "false" "Opciono: kopija logova spoljnom SIEM-u (od njega ništa ne zavisi)"
+  _env_add_missing SIEM_ENDPOINT ""
+  _env_add_missing SIEM_PROTOCOL "tcp"
+  _env_add_missing SIEM_CA_FILE ""
+  _env_add_missing SILENT_LOG_MINUTES "60" "Uređaj koji je redovno slao logove, a ćuti ovoliko minuta → kartica u INCIDENTS (0 = isključeno)"
   [[ "${UPD_ENV_ADDED}" -eq 0 ]] && ok "$(t ".env: sva podešavanja postoje" ".env: all settings present")"
   load_env
   PG_LOCAL="false"; [[ "${PG_HOST:-postgres}" == "postgres" ]] && PG_LOCAL="true"

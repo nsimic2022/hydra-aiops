@@ -156,6 +156,22 @@ Piše ga Opcija 1, a pri ponovnom pokretanju nudi postojeće vrednosti. U `.env`
 
 ---
 
+### SIEM i izvori logova (opciono)
+
+| Promenljiva | Podrazumevano | Opis |
+|---|---|---|
+| `SIEM_ENABLED` | `false` | `true` = Vector šalje kopiju **svih** logova (pre filtera šuma) spoljnom SIEM-u |
+| `SIEM_ENDPOINT` | — | `host:port` SIEM prijemnika (npr. `siem.firma.lan:6514`); pogrešan format → SIEM se preskače, Vector radi |
+| `SIEM_PROTOCOL` | `tls` | `tls` (preporuka) ili `tcp` (samo u zatvorenoj mreži) |
+| `SIEM_CA_FILE` | — | ime CA fajla u `certs/trusted/` (prazno = sistemski CA) |
+| `SILENT_LOG_MINUTES` | `60` | uređaj koji je redovno slao logove (bar 6 od 24 h), a ćuti ovoliko minuta → *Log Source Alert* u INCIDENTS; `0` = isključeno |
+
+Format prema SIEM-u: jedan JSON objekat po redu (`timestamp`, `host`, `source_ip`, `app`,
+`facility`, `severity`, `severity_name`, `message`, `source_type`). Splunk (TCP/TLS input,
+`_json`), Wazuh/OpenSearch, QRadar (JSON DSM) i Graylog (Raw/JSON TCP) ga primaju bez
+dodatnih alata. SIEM izlaz ima sopstveni disk bafer (512 MB); kada se napuni, najnovije
+kopije se odbacuju — glavni tok (ClickHouse) nikada ne čeka na SIEM.
+
 ## 3. `versions.env` — verzije slika
 
 Sve verzije su fiksne (bez `latest`). Menja se **ručno**, posle čega slede
@@ -466,15 +482,16 @@ Izvor: `config/clickhouse/init_schema.sql` → generisano `out/clickhouse_init.s
 | Tabela / pogled | Čuva se | Sadržaj |
 |---|---|---|
 | `hydra.logs` | 90 dana | syslog i JSON logovi: `timestamp`, `host`, `source_ip`, `app`, `severity`, `message` … |
-| `hydra.ai_reports` | 2 godine | AI izveštaji: alarm, host, `ai_analysis`, model, primaoci, `engineer_rating` |
+| `hydra.ai_reports` | 2 godine | AI izveštaji: alarm, host, `ai_analysis`, model, `ai_tool_calls` (trag: koje je alate/upite AI pozvao), primaoci, `engineer_rating` |
 | `hydra.alert_events` | 2 godine | svaka promena stanja Zabbix alarma; `severity` (Keep nivo) i `zabbix_severity` (originalni Zabbix nivo — Keep spaja Average i Warning) |
+| `hydra.log_sources` | 30 dana | aktivnost izvora logova po minuti (pre filtera šuma) — za *Log Source Alert* |
 | `hydra.v_incident_mttr` | — | trajanje incidenta (problem → oporavak) |
 | `hydra.v_daily_alerts` | — | broj alarma po danu i ozbiljnosti |
 | `hydra.v_daily_log_volume` | — | broj logova po danu i hostu |
 
 | Nalog | Prava | Profil |
 |---|---|---|
-| `hydra_writer` | INSERT u tri tabele, samo sa `HYDRA_SERVER_IP` | async insert, 4 GB memorije |
+| `hydra_writer` | samo INSERT u Hydra tabele (bez DELETE/ALTER), samo sa `HYDRA_SERVER_IP` | async insert, 4 GB memorije |
 | `hydra_ro` | SELECT nad `hydra.*`, samo sa `HYDRA_SERVER_IP` | `readonly = 2 CONST`, 120 s / 8 GB / 500 000 redova |
 
 ### Lokalni kontejner (`CLICKHOUSE_MODE=local`, profil `localch`)

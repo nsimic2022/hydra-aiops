@@ -567,6 +567,11 @@ services:
       CLICKHOUSE_HOST: ${CLICKHOUSE_HOST}
       CLICKHOUSE_HTTP_PORT: ${CLICKHOUSE_HTTP_PORT:-8123}
       VECTOR_LOG: info
+      # Opciono: kopija logova spoljnom SIEM-u (od nje ništa ne zavisi)
+      SIEM_ENABLED: ${SIEM_ENABLED:-false}
+      SIEM_ENDPOINT: ${SIEM_ENDPOINT:-}
+      SIEM_PROTOCOL: ${SIEM_PROTOCOL:-tcp}
+      SIEM_CA_FILE: ${SIEM_CA_FILE:-}
     secrets:
       - ch_writer_password
     ports:
@@ -580,6 +585,7 @@ services:
     volumes:
       - ./config/vector/vector.toml:/etc/vector/vector.toml:ro
       - ./config/vector/vector-entrypoint.sh:/hydra/vector-entrypoint.sh:ro
+      - ./certs/trusted:/etc/hydra/trusted:ro
       - vector_data:/var/lib/vector
     tmpfs:
       # Adresa ClickHouse-a i lozinka za Vector "directory" secret backend (samo RAM)

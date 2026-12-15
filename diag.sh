@@ -169,6 +169,18 @@ disk_free="$(df -P . | awk 'NR==2 {print int($4/1024/1024)}')"
 mem_free="$(awk '/MemAvailable/ {print int($2/1024/1024)}' /proc/meminfo)"
 if [[ "${disk_free:-0}" -lt 10 ]]; then bad "slobodno na disku: ${disk_free} GB (manje od 10 GB)"; else ok "slobodno na disku: ${disk_free} GB"; fi
 if [[ "${mem_free:-0}" -lt 2 ]]; then warn "slobodna memorija: ${mem_free} GB"; else ok "slobodna memorija: ${mem_free} GB"; fi
+# Tačno vreme je uslov da logovi važe kao dokaz (revizija, DORA/NBS): NTP mora da radi
+if command -v timedatectl >/dev/null 2>&1; then
+  ntp_sync="$(timedatectl show -p NTPSynchronized --value 2>/dev/null)"
+  if [[ "$ntp_sync" == "yes" ]]; then ok "sat servera je sinhronizovan (NTP)"
+  else warn "sat servera NIJE sinhronizovan (NTP) → timedatectl status; podesite interni NTP server"; fi
+fi
+if command -v chronyc >/dev/null 2>&1; then
+  ntp_off="$(chronyc tracking 2>/dev/null | awk -F': *' '/^System time/ {split($2, a, " "); printf "%.0f", a[1] * 1000}')"
+  if [[ -n "$ntp_off" ]]; then
+    if [[ "${ntp_off#-}" -gt 50 ]]; then warn "odstupanje sata: ${ntp_off} ms (više od 50 ms)"; else ok "odstupanje sata: ${ntp_off} ms"; fi
+  fi
+fi
 if [[ "$(stat -c '%a' secrets 2>/dev/null)" == "700" ]]; then ok "secrets/: chmod 700"
 else bad "secrets/: prava $(stat -c '%a' secrets 2>/dev/null) → sudo chmod 700 secrets && sudo chmod 644 secrets/*"; fi
 
@@ -342,9 +354,44 @@ else
     n="$(num "$(ch_sql hydra_ro "$RO_PW" "SELECT count() FROM hydra.$t")")"
     if [[ -n "$n" ]]; then info "hydra.$t: $n redova"; else bad "tabela hydra.$t ne postoji → sudo ./install.sh 1 (lokalni) / clickhouse_init.sql (Storage)"; fi
   done
-  zs="$(ch_sql hydra_ro "$RO_PW" "SELECT count() FROM system.columns WHERE database = 'hydra' AND table = 'alert_events' AND name = 'zabbix_severity'")"
-  if [[ "$(num "$zs")" == "1" ]]; then ok "šema je ažurna (zabbix_severity)"
-  else warn "šema bez kolone zabbix_severity → sudo ./install.sh 1 (lokalni) / clickhouse_init.sql (Storage)"; fi
+  zs="$(ch_sql hydra_ro "$RO_PW" "SELECT count() FROM system.columns WHERE database = 'hydra' AND ((table = 'alert_events' AND name = 'zabbix_severity') OR (table = 'ai_reports' AND name = 'ai_tool_calls') OR (table = 'log_sources' AND name = 'host'))")"
+  if [[ "$(num "$zs")" == "3" ]]; then ok "šema je ažurna"
+  else warn "šema nije ažurna → hydra update (lokalni ClickHouse) / clickhouse_init.sql (Storage)"; fi
+
+  # Najmanja prava: Vector sme samo da UPISUJE, čitalac (portal, AI) samo da ČITA
+  wg="$(ch_sql hydra_writer "$W_PW" "SHOW GRANTS")"
+  if grep -qE '^GRANT ' <<< "$wg"; then
+    if grep -qE 'ALL|ALTER|DELETE|UPDATE|DROP|TRUNCATE|SELECT' <<< "$wg"; then
+      bad "hydra_writer ima više prava od upisa: $(grep -oE 'GRANT [A-Z, ]+' <<< "$wg" | sort -u | tr '\n' ';' | head -c 160)"
+    else ok "hydra_writer ima samo INSERT (ne može da briše ni menja logove)"; fi
+  fi
+  rg="$(ch_sql hydra_ro "$RO_PW" "SHOW GRANTS")"
+  if grep -qE '^GRANT ' <<< "$rg"; then
+    if grep -qE 'ALL|ALTER|DELETE|UPDATE|DROP|TRUNCATE|INSERT' <<< "$rg"; then
+      bad "hydra_ro ima više prava od čitanja: $(grep -oE 'GRANT [A-Z, ]+' <<< "$rg" | sort -u | tr '\n' ';' | head -c 160)"
+    else ok "hydra_ro ima samo SELECT"; fi
+  fi
+
+  # Uređaji sa pogrešnim satom: vreme u logu vs vreme prijema (poslednji sat)
+  skew="$(ch_sql hydra_ro "$RO_PW" "SELECT host, round(median(dateDiff('second', timestamp, received_at))) AS s FROM hydra.logs WHERE received_at > now() - INTERVAL 1 HOUR GROUP BY host HAVING abs(s) > 60 ORDER BY abs(s) DESC LIMIT 5 FORMAT TSV")"
+  if [[ -z "$skew" ]]; then ok "satovi uređaja koji šalju logove: odstupanje do 60 s"
+  elif grep -qiE 'exception|error' <<< "$skew"; then warn "provera satova uređaja nije uspela: $(head -c 120 <<< "$skew")"
+  else
+    warn "uređaji čije vreme u logu odstupa više od 60 s (pogrešan sat ili vremenska zona):"
+    while IFS=$'\t' read -r h sec; do [[ -n "$h" ]] && info "  $h: ${sec} s"; done <<< "$skew"
+  fi
+
+  # Utihnuli izvori: redovno su slali logove (bar 6 od 24 sata), a sada ćute
+  silent_min="$(env_get SILENT_LOG_MINUTES)"; silent_min="${silent_min:-60}"
+  if [[ "$silent_min" != "0" ]]; then
+    sil="$(ch_sql hydra_ro "$RO_PW" "SELECT host, dateDiff('minute', max(minute), now()) AS m FROM hydra.log_sources WHERE minute > now() - INTERVAL 1 DAY GROUP BY host HAVING uniqExact(toStartOfHour(minute)) >= 6 AND m >= ${silent_min} ORDER BY m DESC LIMIT 10 FORMAT TSV")"
+    if [[ -z "$sil" ]]; then ok "nema utihnulih izvora logova (prag ${silent_min} min)"
+    elif grep -qiE 'exception|error' <<< "$sil"; then warn "provera utihnulih izvora nije uspela (tabela log_sources?) → hydra update"
+    else
+      warn "izvori koji su redovno slali logove, a sada ćute (≥ ${silent_min} min):"
+      while IFS=$'\t' read -r h m; do [[ -n "$h" ]] && info "  $h: ${m} min"; done <<< "$sil"
+    fi
+  fi
 fi
 
 fi   # MODE != logs

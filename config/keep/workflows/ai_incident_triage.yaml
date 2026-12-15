@@ -189,4 +189,7 @@ workflow:
             alert_description: "{{{ alert.description }}}"
             ai_analysis: "{{{ steps.holmes-rca.results.body.analysis }}}"
             ai_model: "{{ consts.ai_model }}"
+            # Trag istrage (revizija/objašnjivost): alat — opis poziva, po jedan u redu.
+            # Rezultati alata se NE čuvaju (mogu biti veliki); Vector skraćuje na 20 000 znakova.
+            ai_tool_calls: "{{#steps.holmes-rca.results.body.tool_calls}}{{{tool_name}}} — {{{description}}}\n{{/steps.holmes-rca.results.body.tool_calls}}"
             notified_to: "__HYDRA_MAIL_TO_CSV__"

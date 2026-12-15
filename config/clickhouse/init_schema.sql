@@ -81,6 +81,8 @@ CREATE TABLE IF NOT EXISTS hydra.ai_reports
     `alert_description`  String                  CODEC(ZSTD(3)),
     `ai_analysis`        String                  CODEC(ZSTD(3)),
     `ai_model`           LowCardinality(String),
+    -- Trag istrage: koje je read-only alate/upite HolmesGPT pozvao (objašnjivost, revizija)
+    `ai_tool_calls`      String                  DEFAULT '' CODEC(ZSTD(3)),
     `notified_to`        String,
     -- Ocena inženjera: 1 = korisno, -1 = nije korisno, 0 = nije ocenjeno.
     -- Postavlja se ručno (npr. iz Superset SQL Lab-a od strane admina):
@@ -94,6 +96,10 @@ ORDER BY (created_at, host)
 TTL toDateTime(created_at) + INTERVAL 730 DAY DELETE
 SETTINGS index_granularity = 8192, ttl_only_drop_parts = 1
 COMMENT 'AI analize incidenata (HolmesGPT). Puni ih Keep workflow preko Vector-a.';
+
+-- Nadogradnja postojeće instalacije: trag AI alata (stari upisi dobijaju '')
+ALTER TABLE hydra.ai_reports ADD COLUMN IF NOT EXISTS
+    `ai_tool_calls` String DEFAULT '' CODEC(ZSTD(3)) AFTER `ai_model`;
 
 -- -----------------------------------------------------------------------------
 -- 3) ISTORIJA STANJA ALARMA (za MTTR) — čuva se 2 godine
@@ -123,6 +129,25 @@ COMMENT 'Promene stanja Zabbix alarma (firing/acknowledged/resolved) iz Keep-a.'
 -- Nadogradnja postojeće instalacije: originalni Zabbix nivo (Average ≠ Warning)
 ALTER TABLE hydra.alert_events ADD COLUMN IF NOT EXISTS
     `zabbix_severity` LowCardinality(String) DEFAULT '' AFTER `severity`;
+
+-- -----------------------------------------------------------------------------
+-- 3a) IZVORI LOGOVA — "viđen u minuti" po uređaju (PRE filtera šuma)
+--     Služi za otkrivanje uređaja koji su prestali da šalju logove (kvar ili
+--     isključeno logovanje). Jedan red po uređaju u minuti; čuva se 30 dana.
+-- -----------------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS hydra.log_sources
+(
+    `minute`      DateTime('UTC'),
+    `host`        LowCardinality(String),
+    `source_ip`   String,
+    `events`      UInt32
+)
+ENGINE = MergeTree
+PARTITION BY toYYYYMM(minute)
+ORDER BY (host, minute)
+TTL minute + INTERVAL 30 DAY DELETE
+SETTINGS index_granularity = 8192, ttl_only_drop_parts = 1
+COMMENT 'Aktivnost izvora logova po minuti (pre filtera šuma). Puni ga Vector.';
 
 -- -----------------------------------------------------------------------------
 -- 4) POGLEDI ZA SUPERSET
@@ -193,7 +218,7 @@ SETTINGS
     wait_for_async_insert = 1,
     async_insert_busy_timeout_max_ms = 5000;
 
--- Vector: SAMO INSERT u tri Hydra tabele, SAMO sa IP adrese Hydra servera
+-- Vector: SAMO INSERT u Hydra tabele, SAMO sa IP adrese Hydra servera
 CREATE USER IF NOT EXISTS hydra_writer
     IDENTIFIED WITH sha256_password BY '__CH_WRITER_PASSWORD__'
     __CH_HOST_CLAUSE__
@@ -201,6 +226,7 @@ CREATE USER IF NOT EXISTS hydra_writer
 GRANT INSERT ON hydra.logs         TO hydra_writer;
 GRANT INSERT ON hydra.ai_reports   TO hydra_writer;
 GRANT INSERT ON hydra.alert_events TO hydra_writer;
+GRANT INSERT ON hydra.log_sources  TO hydra_writer;
 
 -- HolmesGPT i Superset: SAMO SELECT nad bazom hydra, SAMO sa Hydra servera
 CREATE USER IF NOT EXISTS hydra_ro

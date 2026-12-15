@@ -354,6 +354,11 @@ omogućava merenje koliko AI zaista pomaže.
 | Webhook | Dozvoljen samo sa IP-a Zabbix-a, samo `POST /alerts/event/zabbix`, uz API ključ i rate limit. |
 | Docker socket | Traefik **ne** koristi Docker socket (rute su u fajlu). |
 | Storm zaštita | Keep deduplikacija + najviše 4 paralelna AI workflow-a. |
+| Nepromenljivost logova | Vector upisuje nalogom `hydra_writer` koji ima **samo INSERT** (ne može da briše ni menja); portal, Superset i AI čitaju nalogom `hydra_ro` (samo SELECT). `diag.sh` proverava da prava nisu proširena. |
+| Utihnuli izvori logova | Vector beleži koji je uređaj kada slao logove (`hydra.log_sources`, pre filtera šuma). Uređaj koji je redovno slao, a ćuti duže od `SILENT_LOG_MINUTES`, pojavljuje se kao *Log Source Alert* u INCIDENTS i u `diag.sh`. |
+| Trag AI odluka | Uz svaku AI analizu u `hydra.ai_reports.ai_tool_calls` čuva se koje je read-only alate i upite HolmesGPT pozvao, i model (`ai_model`) — za objašnjivost pred revizorom. |
+| Tačno vreme | `diag.sh` proverava NTP sinhronizaciju Hydra servera i uređaje čije vreme u logu odstupa više od 60 s. |
+| Kopija za SIEM (opciono) | `SIEM_ENABLED=true`: Vector šalje kopiju svih logova (JSON po redu, TCP/TLS) SIEM-u bezbednosnog tima, sa sopstvenim baferom; od SIEM-a ništa u Hydri ne zavisi. |
 
 **Napomena o prompt injection-u:** syslog poruke su tekst koji može da kontroliše
 napadač i idu u LLM. Read-only pristup sprečava štetu na infrastrukturi, ali AI
@@ -465,4 +470,12 @@ Sve komponente su besplatne za self-hosting, bez komercijalnih licenci:
 | MongoDB 7 *(samo uz StackStorm)* | SSPL — besplatno za interni self-hosting |
 | RabbitMQ *(samo uz StackStorm)* | MPL 2.0 |
 
-Licencu za sam kod ovog repozitorijuma određuje vlasnik (predlog: Apache 2.0, dodati LICENSE fajl).
+**Kod ovog repozitorijuma** (install.sh, hydra, diag.sh, portal, konfiguracije, šabloni,
+dokumentacija) objavljen je pod licencom **Apache 2.0** — vidi [`LICENSE`](LICENSE) i
+[`NOTICE`](NOTICE). Slobodna upotreba, izmena i distribucija, i u komercijalnim
+(enterprise) okruženjima, uz zadržavanje obaveštenja o autorskim pravima i licenci.
+Komponente iz tabele iznad se ne menjaju i ne distribuiraju kao deo ovog koda: rade
+kao zasebne Docker slike pod svojim licencama.
+
+> Napomena za enterprise: MongoDB (SSPL) se koristi samo uz opcioni StackStorm i samo
+> interno; ako je SSPL problem za vašu organizaciju, ne uključujte StackStorm modul.

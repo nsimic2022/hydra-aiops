@@ -175,13 +175,40 @@ source = '''
     "alert_description": to_string(.alert_description) ?? "",
     "ai_analysis":       to_string(.ai_analysis) ?? "",
     "ai_model":          to_string(.ai_model) ?? "",
+    "ai_tool_calls":     to_string(.ai_tool_calls) ?? "",
     "notified_to":       to_string(.notified_to) ?? ""
   }
+  # Trag istrage: najviše 20 000 znakova (spisak alata i upita, bez rezultata)
+  .ai_tool_calls = truncate(strip_whitespace(.ai_tool_calls), 20000)
   # ClickHouse kolona je DateTime64 — prazan string zameni vremenom prijema
   if .alert_started_at == "" {
     .alert_started_at = format_timestamp!(now(), format: "%Y-%m-%d %H:%M:%S%.3f", timezone: "UTC")
   }
 '''
+
+# --- Izvori logova: "viđen u minuti" po uređaju, PRE filtera šuma -------------
+# Služi za otkrivanje uređaja koji su prestali da šalju logove (vidi
+# hydra.log_sources). Odvojena grana: ne menja događaje glavnog toka.
+[transforms.log_source_minute]
+type = "remap"
+inputs = ["normalize_logs"]
+source = '''
+  . = {
+    "minute":    format_timestamp!(now(), format: "%Y-%m-%d %H:%M:00", timezone: "UTC"),
+    "host":      to_string(.host) ?? "unknown",
+    "source_ip": to_string(.source_ip) ?? "",
+    "events":    1
+  }
+'''
+
+[transforms.log_sources_per_minute]
+type = "reduce"
+inputs = ["log_source_minute"]
+group_by = ["host", "minute"]
+# Grupa (uređaj + minut) se zatvara ~70 s posle poslednjeg događaja u njoj
+expire_after_ms = 70000
+merge_strategies.events = "sum"
+merge_strategies.source_ip = "retain"
 
 # --- Stanja alarma: samo dozvoljena polja --------------------------------------
 [transforms.normalize_alert_events]
@@ -285,6 +312,29 @@ buffer.type = "disk"
 buffer.max_size = 268435488
 buffer.when_full = "block"
 healthcheck.enabled = true
+
+# --- hydra.log_sources (aktivnost izvora logova) ------------------------------------
+# Sporedan izlaz: ako tabela ne postoji ili ClickHouse ne radi, ovi zapisi se
+# ODBACUJU (drop_newest) — glavni tok logova nikada ne čeka na njih.
+[sinks.clickhouse_log_sources]
+type = "clickhouse"
+inputs = ["log_sources_per_minute"]
+endpoint = "SECRET[hydra.clickhouse_endpoint]"
+database = "hydra"
+table = "log_sources"
+compression = "gzip"
+skip_unknown_fields = true
+date_time_best_effort = true
+auth.strategy = "basic"
+auth.user = "hydra_writer"
+auth.password = "SECRET[hydra.clickhouse_writer_password]"
+batch.max_events = 5000
+batch.timeout_secs = 30
+request.retry_attempts = 3
+buffer.type = "memory"
+buffer.max_events = 20000
+buffer.when_full = "drop_newest"
+healthcheck.enabled = false
 
 # --- hydra.alert_events ------------------------------------------------------------
 [sinks.clickhouse_alert_events]

@@ -27,7 +27,7 @@
   // Pravilna mreža: 5 kolona × 3 reda (centri kocki)
   const C0 = 120, C1 = 385, C2 = 650, C3 = 915, C4 = 1180;
   const MAP_W = 1300;     // širina mape (viewBox)
-  const RA = 112, RB = 232, RC = 352;
+  const RA = 112, RB = 232, RC = 352, RD = 472;
   const LANE = 54;        // "traka" iznad prvog reda za veze HolmesGPT → Zabbix / Kubernetes
   const NODES = [
     { id: "zabbix", code: "H/01", name: "Zabbix", group: "src", x: C0, y: RA,
@@ -55,7 +55,7 @@
       role: "Uređaji koji ŠALJU logove (syslog): switch-evi, ruteri, firewall-i, serveri. Nije isto što i NetBox: NetBox je spisak i opis opreme, a ovo su sami uređaji i njihovi logovi koji stižu u Vector na portu 514.",
       where: "Data centar", ports: "514 udp/tcp → Hydra" },
     { id: "vector", code: "H/09", name: "Vector", group: "data", x: C1, y: RC,
-      role: "Prima logove, odbacuje šum (INFO/DEBUG), čuva ih u disk baferu i u paketima upisuje u ClickHouse. Prima i AI izveštaje iz Keep-a. Nema web interfejs (radi u pozadini).",
+      role: "Prima logove, odbacuje šum (INFO/DEBUG), čuva ih u disk baferu i u paketima upisuje u ClickHouse. Beleži i koji je uređaj kada slao logove (za otkrivanje utihnulih izvora). Prima i AI izveštaje iz Keep-a. Nema web interfejs (radi u pozadini).",
       where: "Hydra server (kontejner)", ports: "514, 8687 (spolja) · 8688/8689 (interno)" },
     { id: "clickhouse", code: "H/10", name: "ClickHouse", group: "data", x: C2, y: RC,
       role: "Arhiva: logovi (90 dana), AI izveštaji i istorija alarma (2 godine). Stari podaci se brišu automatski. Nema svoj web interfejs: podaci se pregledaju u Superset-u (SQL Lab, dashboard-i).",
@@ -69,6 +69,9 @@
     { id: "stackstorm", code: "H/13", name: "StackStorm", group: "auto", x: C4, y: RC, module: "stackstorm",
       role: "Event-driven automatizacija (pravila, workflow-i, pack-ovi). Radnje na infrastrukturi samo uz ljudsko odobrenje.",
       where: "Hydra server (opcioni modul)", ports: "80 st2web (preko Traefik-a)" },
+    { id: "siem", code: "H/14", name: "SIEM", group: "data", x: C1, y: RD,
+      role: "Opciono: Vector šalje kopiju svih logova (pre filtera šuma) spoljnom SIEM-u bezbednosnog tima (JSON po redu, TCP ili TLS). Od njega ništa u Hydri ne zavisi: ako je nedostupan, kopije čekaju u posebnom baferu, a kada se on napuni, najnovije se odbacuju.",
+      where: "SIEM bezbednosnog tima (postoji)", ports: "SIEM_ENDPOINT (.env)" },
   ];
   const NODE = Object.fromEntries(NODES.map((n) => [n.id, n]));
 
@@ -90,6 +93,7 @@
     { id: "holmes-netbox", from: "holmes", to: "netbox", kind: "ro", label: "R/O · GET", r: "dh", off: 40 },
     { id: "holmes-clickhouse", from: "holmes", to: "clickhouse", kind: "ro", label: "R/O · SELECT", r: "v", off: -10 },
     { id: "holmes-k8s", from: "holmes", to: "k8s", kind: "ro", label: "R/O · view", r: "up", off: 40, boff: -30, k8s: true },
+    { id: "vector-siem", from: "vector", to: "siem", kind: "flow", label: "kopija logova", r: "v", off: -30 },
   ];
   const EDGE = Object.fromEntries(EDGES.map((e) => [e.id, e]));
 
@@ -180,6 +184,7 @@
   function visibleNode(n, s) {
     if (n.module) return (s?.modules || []).includes(n.module);
     if (n.id === "k8s") return Boolean(s?.k8s_enabled);
+    if (n.id === "siem") return Boolean(s?.siem_enabled);
     return true;
   }
 
@@ -631,6 +636,7 @@
     ["power", "Facility Alert", /\b(pdu|ups)[-_\d]|temperatur|humidity|\bfan\b|power supply|\bpsu\b|\brack\b/],
   ];
   function incType(x) {
+    if (x.kind === "silent") return { icon: "alert", label: "Log Source Alert" };
     const t = `${x.host} ${x.name}`.toLowerCase();
     for (const [k, label, re] of TYPE_RULES) if (re.test(t)) return { icon: k, label };
     return { icon: "server", label: "Server Alert" };
@@ -650,6 +656,7 @@
     [/crc|error|discard|drop/, "Interface errors"],
   ];
   const incCause = (x) => {
+    if (x.kind === "silent") return "No logs received";
     const t = (x.name || "").toLowerCase();
     for (const [re, label] of CAUSE_RULES) if (re.test(t)) return label;
     return "Other";
@@ -819,15 +826,16 @@
     // 3) ID, vremena, ponavljanje, okruženje (+ trigger i trajanje kada je otvoren)
     const c3 = hel("div", "inc-col");
     const dl = hel("dl", "inc-meta");
-    metaRow(dl, "alert", "Event ID:", x.id || "—");
-    if (open) metaRow(dl, "alert", "Trigger ID:", x.trigger_id || "—");
-    metaRow(dl, "clock", "Last Seen:", fmtTime(x.last_ts || x.started_ts));
-    metaRow(dl, "clock", "First Seen:", fmtTime(x.started_ts));
+    const silent = x.kind === "silent";
+    metaRow(dl, "alert", "Event ID:", silent ? "— (Hydra check)" : (x.id || "—"));
+    if (open && !silent) metaRow(dl, "alert", "Trigger ID:", x.trigger_id || "—");
+    metaRow(dl, "clock", silent ? "Last Log:" : "Last Seen:", fmtTime(x.last_ts || x.started_ts));
+    metaRow(dl, "clock", silent ? "Alert Since:" : "First Seen:", fmtTime(x.started_ts));
     if (open) metaRow(dl, "clock", "Duration:", durEn(x.started_ts) || "—");
     metaRow(dl, "repeat", "Occurrences:", (x.occurrences || 1) > 1 ? `${x.occurrences}× in 30 days` : "First time (30 days)",
       (x.occurrences || 1) > 1 ? "warn" : "");
     metaRow(dl, "group", "Environment:", x.environment || "—");
-    if (open) metaRow(dl, "network", "Source:", "Zabbix → Keep");
+    if (open) metaRow(dl, "network", "Source:", silent ? "Hydra (Vector → ClickHouse)" : "Zabbix → Keep");
     c3.append(dl);
 
     // 4) analiza (najviše 6 redova, skrol)
@@ -842,6 +850,11 @@
       const t = hel("p", "ana-text", x.ai_analysis);
       t.addEventListener("click", (ev) => ev.stopPropagation());   // skrol/označavanje ne rasklapa karticu
       c4.append(ah, t);
+    } else if (x.kind === "silent") {
+      c4.append(ah, hel("p", "ana-text",
+        `This device sent logs regularly (${x.events_24h || 0} events in the last 24 h), but nothing for ${x.silent_min} min. ` +
+        "Check the device, its syslog configuration and the network path to Hydra (UDP/TCP 514). " +
+        "Under DORA/NBS rules a stopped log source must be noticed and explained."));
     } else if (x.severity === "disaster" || x.severity === "high") {
       c4.append(ah, hel("p", "ana-wait", "Investigation in progress… (usually 1–5 min)"));
     } else {
@@ -859,6 +872,10 @@
   // Raširen incident: HolmesGPT chat celom širinom. Prvo automatsko pitanje (Keep → HolmesGPT,
   // sa skill-om), zatim odgovor = analiza (sa zvezdicama za ocenu), pa dalja pitanja inženjera.
   function autoQuestion(x) {
+    if (x.kind === "silent") {
+      return { skills: [], text: `Log source check (Hydra)\n${x.host}${x.host_ip ? ` (${x.host_ip})` : ""} sent logs regularly, ` +
+        `but nothing for ${x.silent_min} min. Ask HolmesGPT below to check the device in Zabbix and NetBox and its last logs in ClickHouse.` };
+    }
     const skills = incType(x).icon === "network" ? ["l2-network-triage"] : [];
     const text = `Automatic triage (Zabbix → Keep → HolmesGPT)\n` +
       `Investigate the Zabbix alarm "${x.name}" on host ${x.host}${x.host_ip ? ` (${x.host_ip})` : ""} ` +
@@ -879,6 +896,7 @@
       const aq = autoQuestion(x);
       const seed = [{ kind: "auto", text: aq.text, skills: aq.skills }];
       if (x.ai_analysis) seed.push({ kind: "ai", text: x.ai_analysis, when: x.ai_ts, rateId: x.id });
+      else if (x.kind === "silent") seed.push({ kind: "wait", text: "No automatic AI analysis for silent log sources. Ask a question below, e.g. “Why did this device stop sending logs?”" });
       else seed.push({ kind: "wait", text: (x.severity === "disaster" || x.severity === "high")
         ? "Investigation in progress… the analysis appears here when HolmesGPT finishes (usually 1–5 min)."
         : "Automatic analysis runs only for High and Disaster. You can still ask HolmesGPT below." });
@@ -947,7 +965,7 @@
       return;
     }
     const ms = Math.round(performance.now() - t0);
-    const layoutKey = JSON.stringify([s.modules, s.k8s_enabled, Object.keys(s.urls || {})]);
+    const layoutKey = JSON.stringify([s.modules, s.k8s_enabled, s.siem_enabled, Object.keys(s.urls || {})]);
     if (layoutKey !== lastLayoutKey) { render(s); renderCards(s); lastLayoutKey = layoutKey; }
     status = s;
     const m = s.metrics || {};
@@ -990,18 +1008,18 @@
     const svc = (state, detail, latency_ms) => ({ state, detail, latency_ms });
     return {
       overall: "warn", problems: 1, age_s: 2, domain: "hydra.firma.lan",
-      modules: ["rundeck", "stackstorm"], k8s_enabled: true, netbox_mode: "local", model: "Qwen/Qwen3.6-35B-A3B",
+      modules: ["rundeck", "stackstorm"], k8s_enabled: true, siem_enabled: true, netbox_mode: "local", model: "Qwen/Qwen3.6-35B-A3B",
       urls: { zabbix: "#", keep: "#", netbox: "#", superset: "#", rundeck: "#", stackstorm: "#" },
       services: {
         zabbix: svc("ok", "Zabbix 7.0.2", 18), keep: svc("ok", "API radi", 9), holmes: svc("ok", "spreman", 4),
         vllm: svc("ok", "Qwen3.6-35B-A3B", 41), email: svc("ok", "SMTP dostupan", 3), netbox: svc("ok", "lokalni NetBox", 12),
         k8s: svc("ok", "read-only pristup"), devices: svc("ok", "340 logova/min"), vector: svc("ok", "prima logove", 1),
         clickhouse: svc("ok", "22 ms upit", 6), superset: svc("ok", "radi", 15), authelia: svc("ok", "SSO radi", 3),
-        rundeck: svc("warn", "pokreće se", 0), stackstorm: svc("ok", "radi", 11),
+        rundeck: svc("warn", "pokreće se", 0), stackstorm: svc("ok", "radi", 11), siem: svc("ok", "TLS siem.firma.lan:6514", 3),
       },
       zabbix_configured: true,
       incidents: demoIncidents(),
-      severity_counts: { "disaster": 1, "high": 1, "average": 1, "warning": 1, "information": 1, "not classified": 0 },
+      severity_counts: { "disaster": 1, "high": 1, "average": 1, "warning": 2, "information": 1, "not classified": 0 },
       metrics: {
         logs_per_min: 300 + Math.floor(Math.random() * 80), alerts_15m: 17, alerts_active: 6,
         alerts_firing_total: demo.firing, alerts_high_total: demo.high, ai_reports_today: demo.reports,
@@ -1035,6 +1053,9 @@
       { id: "48177", trigger_id: "18002", severity: "warning", name: "MSSQLSERVER service is not running", host: "kg-vb365vprx-01",
         host_ip: "10.254.251.218", environment: "production", started_ts: now - 3600 * 5, last_ts: now - 3600 * 5, occurrences: 1,
         history: [], ai_ts: 0, ai_analysis: "" },
+      { id: "silent:core-fw-02", kind: "silent", severity: "warning", name: "No logs received from core-fw-02 for 95 min",
+        host: "core-fw-02", host_ip: "10.0.0.2", environment: "", trigger_id: "", started_ts: now - 35 * 60, last_ts: now - 95 * 60,
+        occurrences: 1, history: [], ai_ts: 0, ai_analysis: "", silent_min: 95, events_24h: 18240 },
       { id: "48150", trigger_id: "17550", severity: "information", name: "Configuration changed (SNMP trap)", host: "dist-sw-03",
         host_ip: "10.20.0.3", environment: "production", started_ts: now - 3600 * 7, last_ts: now - 3600 * 7, occurrences: 2,
         history: [now - 3600 * 7, now - 9 * D], ai_ts: 0, ai_analysis: "" },

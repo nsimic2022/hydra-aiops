@@ -193,6 +193,20 @@ def probe_tcp_service(host: str, port: int, label: str) -> dict[str, Any]:
     return result("ok", label, ms) if ok else result("down", f"{host}:{port} nedostupan", ms)
 
 
+# Opcioni spoljni SIEM (kopija logova iz Vector-a). Samo TCP provera dostupnosti.
+SIEM_ENABLED = ENV("SIEM_ENABLED", "false").lower() == "true" and bool(ENV("SIEM_ENDPOINT", ""))
+
+
+def probe_siem() -> dict[str, Any]:
+    endpoint = ENV("SIEM_ENDPOINT", "")
+    host, _, port = endpoint.rpartition(":")
+    if not host or not port.isdigit():
+        return result("warn", "SIEM_ENDPOINT nije host:port")
+    ok, ms = tcp_probe(host, int(port))
+    proto = ENV("SIEM_PROTOCOL", "tcp").upper()
+    return result("ok", f"{proto} {endpoint}", ms) if ok else result("down", f"{endpoint} nedostupan (logovi čekaju u baferu)", ms)
+
+
 def probe_ldap() -> dict[str, Any]:
     url = urllib.parse.urlparse(ENV("LDAP_URL", ""))
     if not url.hostname:
@@ -379,6 +393,70 @@ def _ch_rows(base: str, auth: str, template: str, active_sql: str = "") -> list[
     return None
 
 
+# Utihnuli izvori logova: uređaj je redovno slao logove (bar 6 od poslednja 24 sata),
+# a sada ćuti duže od praga. Podaci: hydra.log_sources (Vector, PRE filtera šuma).
+# SILENT_LOG_MINUTES=0 isključuje proveru. Nova tabela ne postoji → tiho preskače.
+def _silent_minutes() -> int:
+    try:
+        return max(0, int(ENV("SILENT_LOG_MINUTES", "60") or 60))
+    except ValueError:
+        return 60
+
+
+_SILENT_SQL = """
+SELECT host,
+       any(source_ip)                               AS ip,
+       toUnixTimestamp(max(minute))                 AS last_ts,
+       dateDiff('minute', max(minute), now())       AS silent_min,
+       sum(events)                                  AS events_24h
+FROM hydra.log_sources
+WHERE minute > now() - INTERVAL 1 DAY
+GROUP BY host
+HAVING uniqExact(toStartOfHour(minute)) >= 6 AND silent_min >= %d
+ORDER BY silent_min DESC
+LIMIT 50
+FORMAT JSON
+"""
+
+
+def fetch_silent_sources(base: str, auth: str) -> list[dict[str, Any]]:
+    thr = _silent_minutes()
+    if thr == 0:
+        return []
+    query = urllib.parse.urlencode({"query": _SILENT_SQL % thr})
+    ok, _code, _ms, body = http_probe(f"{base}/?{query}", headers={"Authorization": f"Basic {auth}"})
+    if not ok:
+        return []
+    try:
+        rows = json.loads(body)["data"]
+    except (ValueError, KeyError):
+        return []
+    out = []
+    for r in rows:
+        host = str(r.get("host", ""))
+        mins = int(r.get("silent_min") or 0)
+        last = int(r.get("last_ts") or 0)
+        out.append({
+            "id": f"silent:{host}",
+            "kind": "silent",
+            "name": f"No logs received from {host} for {mins} min",
+            "host": host,
+            "host_ip": str(r.get("ip") or ""),
+            "trigger_id": "",
+            "environment": "",
+            "severity": "warning",
+            "started_ts": last + thr * 60,
+            "last_ts": last,
+            "occurrences": 1,
+            "history": [],
+            "ai_analysis": "",
+            "ai_ts": 0,
+            "silent_min": mins,
+            "events_24h": int(r.get("events_24h") or 0),
+        })
+    return out
+
+
 def fetch_incidents(base: str, auth: str) -> tuple[list[dict[str, Any]], dict[str, int]]:
     rows = _ch_rows(base, auth, _INCIDENTS_SQL)
     if rows is None:   # prošireni upit nije uspeo → osnovni prikaz (bez IP-a i ponavljanja)
@@ -407,6 +485,10 @@ def fetch_incidents(base: str, auth: str) -> tuple[list[dict[str, Any]], dict[st
     for r in _ch_rows(base, auth, _COUNTS_SQL, _ACTIVE_SQL_BASIC) or []:
         if r.get("sev") in counts:
             counts[r["sev"]] = int(r.get("n") or 0)
+    # Utihnuli izvori logova idu na kraj liste, kao Warning
+    silent = fetch_silent_sources(base, auth)
+    out.extend(silent)
+    counts["warning"] = counts.get("warning", 0) + len(silent)
     return out, counts
 
 
@@ -470,6 +552,8 @@ def collect() -> dict[str, Any]:
         probes["stackstorm"] = lambda: probe_http_service("http://st2web:80/", label="radi")
     if "rundeck" in MODULES:
         probes["rundeck"] = lambda: probe_http_service("http://rundeck:4440/", ok_codes=(200, 302, 401, 403), label="radi")
+    if SIEM_ENABLED:
+        probes["siem"] = probe_siem
 
     services: dict[str, Any] = {}
     metrics: dict[str, Any] = {}
@@ -509,6 +593,7 @@ def collect() -> dict[str, Any]:
         "domain": DOMAIN,
         "modules": sorted(MODULES),
         "k8s_enabled": K8S_ENABLED,
+        "siem_enabled": SIEM_ENABLED,
         "netbox_mode": NETBOX_MODE,
         "ai_mode": AI_MODE,
         "ai_engine": AI_ENGINE,
@@ -642,6 +727,11 @@ SETTINGS_GROUPS: list[dict[str, Any]] = [
      "keys": [("LDAP_URL", "AD / LDAP URL"), ("LDAP_BASE_DN", "Base DN"), ("LDAP_BIND_USER", "Bind user"),
               ("LDAP_USERS_GROUP", "Users group"), ("LDAP_ADMINS_GROUP", "Admins group"),
               ("HYDRA_ADMIN_USER", "Local admin (without AD)")]},
+    {"id": "siem", "title": "SIEM forwarding (optional)", "how": "sudo ./install.sh 1",
+     "keys": [("SIEM_ENABLED", "Enabled"), ("SIEM_ENDPOINT", "Endpoint (host:port)"), ("SIEM_PROTOCOL", "Protocol (tcp / tls)"),
+              ("SIEM_CA_FILE", "CA file (certs/trusted/)")]},
+    {"id": "logsrc", "title": "Log sources", "how": ".env: SILENT_LOG_MINUTES, then hydra restart portal",
+     "keys": [("SILENT_LOG_MINUTES", "Silent source alert after (min, 0 = off)")]},
     {"id": "database", "title": "PostgreSQL", "how": "sudo ./install.sh 1",
      "keys": [("PG_HOST", "Host"), ("PG_PORT", "Port")]},
 ]
@@ -651,8 +741,13 @@ def settings_view() -> dict[str, Any]:
     groups = []
     for g in SETTINGS_GROUPS:
         items = [{"key": k, "label": label, "value": ENV(k, "")} for k, label in g["keys"]]
+        configured = any(i["value"] for i in items)
+        if g["id"] == "siem":
+            configured = SIEM_ENABLED
+        elif g["id"] == "logsrc":
+            configured = _silent_minutes() > 0
         groups.append({"id": g["id"], "title": g["title"], "how": g["how"], "items": items,
-                       "configured": any(i["value"] for i in items)})
+                       "configured": configured})
     # HolmesGPT skill-ovi se prikazuju u kartici AI / LLM
     return {"read_only": True, "groups": groups, "skills": list_skills()}
 
