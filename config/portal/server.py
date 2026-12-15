@@ -582,6 +582,8 @@ def collect() -> dict[str, Any]:
     else:
         services["devices"] = result("warn", "nema syslog poruka u poslednjem minutu")
     services["k8s"] = result("ok", "read-only pristup") if K8S_ENABLED else result("disabled", "nije podešen")
+    if not SIEM_ENABLED:
+        services["siem"] = result("disabled", "nije podešen (opciono)")
 
     states = [s["state"] for s in services.values() if s["state"] != "disabled"]
     overall = "down" if "down" in states else ("warn" if "warn" in states else "ok")

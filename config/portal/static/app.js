@@ -184,7 +184,7 @@
   function visibleNode(n, s) {
     if (n.module) return (s?.modules || []).includes(n.module);
     if (n.id === "k8s") return Boolean(s?.k8s_enabled);
-    if (n.id === "siem") return Boolean(s?.siem_enabled);
+    // SIEM kocka se uvek vidi: siva ("nije podešen") dok SIEM nije uključen
     return true;
   }
 
@@ -1008,14 +1008,14 @@
     const svc = (state, detail, latency_ms) => ({ state, detail, latency_ms });
     return {
       overall: "warn", problems: 1, age_s: 2, domain: "hydra.firma.lan",
-      modules: ["rundeck", "stackstorm"], k8s_enabled: true, siem_enabled: true, netbox_mode: "local", model: "Qwen/Qwen3.6-35B-A3B",
+      modules: ["rundeck", "stackstorm"], k8s_enabled: true, siem_enabled: false, netbox_mode: "local", model: "Qwen/Qwen3.6-35B-A3B",
       urls: { zabbix: "#", keep: "#", netbox: "#", superset: "#", rundeck: "#", stackstorm: "#" },
       services: {
         zabbix: svc("ok", "Zabbix 7.0.2", 18), keep: svc("ok", "API radi", 9), holmes: svc("ok", "spreman", 4),
         vllm: svc("ok", "Qwen3.6-35B-A3B", 41), email: svc("ok", "SMTP dostupan", 3), netbox: svc("ok", "lokalni NetBox", 12),
         k8s: svc("ok", "read-only pristup"), devices: svc("ok", "340 logova/min"), vector: svc("ok", "prima logove", 1),
         clickhouse: svc("ok", "22 ms upit", 6), superset: svc("ok", "radi", 15), authelia: svc("ok", "SSO radi", 3),
-        rundeck: svc("warn", "pokreće se", 0), stackstorm: svc("ok", "radi", 11), siem: svc("ok", "TLS siem.firma.lan:6514", 3),
+        rundeck: svc("warn", "pokreće se", 0), stackstorm: svc("ok", "radi", 11), siem: svc("disabled", "nije podešen (opciono)"),
       },
       zabbix_configured: true,
       incidents: demoIncidents(),
