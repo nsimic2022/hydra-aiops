@@ -49,12 +49,17 @@
         hel("span", `set-chip${g.configured ? " ok" : ""}`, g.configured ? "CONFIGURED" : "NOT CONFIGURED"));
       const dl = hel("dl", "set-dl");
       for (const it of g.items || []) {
+        // par naziv/vrednost u jednom bloku, da se u redu slažu jedan pored drugog
+        const item = hel("div", "set-item");
         const dt = hel("dt", "", it.label);
         dt.title = it.key;
         const dd = hel("dd", it.value ? "" : "empty", it.value || "— not set");
         dd.title = it.value || "";
-        dl.append(dt, dd);
+        item.append(dt, dd);
+        dl.append(item);
       }
+      const body = hel("div", "set-body");
+      body.append(dl);
       if (g.id === "ai") {
         // HolmesGPT skill-ovi (postupci istrage i izveštaja)
         const sk = hel("div", "set-skills");
@@ -68,12 +73,11 @@
         }
         if (!(data.skills || []).length) list.append(hel("span", "empty", "— no skills"));
         sk.append(list, hel("p", "set-hint", "Add a skill: config/holmes/skills/<name>/SKILL.md, then: sudo docker compose restart holmes portal"));
-        card.append(head, dl, sk);
+        body.append(sk);
       }
       const how = hel("div", "set-how");
       how.append(hel("span", "", "Change on the server:"), hel("code", "", g.how));
-      if (g.id !== "ai") card.append(head, dl);
-      card.append(how);
+      card.append(head, body, how);
       grid.append(card);
     }
   }
