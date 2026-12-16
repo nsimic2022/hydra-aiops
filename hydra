@@ -329,13 +329,18 @@ cmd_test_zabbix() {
 #     da Apache prosleđuje token (zaglavlje Authorization) do Zabbix-a. Pravi rezervu fajla.
 ZBX_APACHE_FIX='f=$(ls /etc/apache2/conf-enabled/zabbix.conf /etc/zabbix/apache.conf 2>/dev/null | head -1)
 [ -n "$f" ] || { echo "NEMA Zabbix Apache fajla"; exit 1; }
-echo "fajl: $f"
-if grep -q CGIPassAuth "$f"; then echo "CGIPassAuth je vec ukljucen"; else
-  cp -pL "$f" "/root/zabbix-apache.conf.bak" 2>/dev/null || true
-  sed -i --follow-symlinks "/<Directory \"\/usr\/share\/zabbix\">/a\    CGIPassAuth On" "$f"
+real=$(readlink -f "$f"); bak=/root/zabbix-apache.conf.bak
+echo "fajl: $real"
+grep -n "<Directory" "$real"
+if grep -qE "CGIPassAuth|HTTP_AUTHORIZATION" "$real"; then echo "prosledjivanje tokena je vec ukljuceno"; else
+  cp -p "$real" "$bak"
+  d=$(grep -nE "^[[:space:]]*<Directory[[:space:]]+\"?/usr/share/zabbix(/ui)?/?\"?[[:space:]]*>" "$real" | head -1 | cut -d: -f1)
+  if [ -n "$d" ]; then sed -i "${d}a\    CGIPassAuth On" "$real"; echo "upisano: CGIPassAuth On (posle reda $d)"
+  else printf "\n# Hydra: prosledi token (Authorization) do PHP-a\nSetEnvIf Authorization \"(.*)\" HTTP_AUTHORIZATION=\$1\n" >> "$real"; echo "upisano: SetEnvIf Authorization (kraj fajla)"; fi
 fi
-grep -q CGIPassAuth "$f" || { echo "NIJE UPISANO: nema <Directory \"/usr/share/zabbix\"> u $f"; exit 1; }
-apache2ctl configtest && systemctl reload apache2 && echo "APACHE-OK"'
+grep -nE "CGIPassAuth|HTTP_AUTHORIZATION" "$real" || { echo "NIJE UPISANO"; exit 1; }
+if apache2ctl configtest; then systemctl reload apache2 && echo "APACHE-OK"
+else echo "Apache konfiguracija NIJE ispravna - vracam staru"; [ -f "$bak" ] && cp -p "$bak" "$real"; exit 1; fi'
 
 cmd_fix_zabbix() {
   need_env
