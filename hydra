@@ -247,13 +247,19 @@ cmd_test_zabbix() {
     ok "1. Zabbix odgovara, verzija ${ver}"
   fi
 
-  [[ -s "${tfile}" ]] && token="$(cat "${tfile}")"
+  [[ -s "${tfile}" ]] && token="$(tr -d '[:space:]' < "${tfile}")"
   if [[ -z "${token}" || "${token}" == PENDING* ]]; then
     say ""
     say "   Token još nije sačuvan u Hydri. Zalepite ga sada (neće se videti na ekranu), pa Enter:"
     read -rs token || true; say ""
-    token="${token//[[:space:]]/}"
-    [[ -n "${token}" ]] || die "Token nije unet."
+    token="$(printf '%s' "${token}" | tr -cd '0-9a-fA-F')"
+    if [[ ${#token} -ne 64 ]]; then
+      warn "Uneto ${#token} znakova, a Zabbix token ima tačno 64."
+      say "   U Ubuntu terminalu lepljenje je ${B}Ctrl+Shift+V${N} (ili desni klik → Paste), ne Ctrl+V."
+      say "   Drugi način: ${B}nano ${tfile}${N} → nalepite → Ctrl+O, Enter, Ctrl+X → pa ponovo hydra test zabbix"
+      return 1
+    fi
+    ok "   Uneto 64 znaka"
     typed=1
   fi
 
