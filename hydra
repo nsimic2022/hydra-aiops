@@ -62,6 +62,7 @@ ${B}Provera${N}
   hydra test                dokaz da radi: log sa šifrom → baza → HolmesGPT
   hydra test zabbix         Zabbix: adresa, token, hostovi, samo čitanje (pita token ako nije sačuvan)
   hydra fix zabbix [user]   na Zabbix serveru (SSH) uključi prosleđivanje tokena u Apache-u
+  hydra paste [show]        pokreni komande koje je Claude pripremio na git-u (traži potvrdu)
   hydra ps                  kontejneri i njihovo stanje
   hydra errors [servis]     samo greške iz logova (poslednjih 30 min, bez poznatog šuma)
   hydra logs <servis> [-f]  poslednjih 100 redova loga (-f = prati uživo)
@@ -356,6 +357,52 @@ cmd_fix_zabbix() {
   cmd_test_zabbix
 }
 
+# --- hydra paste: pokreće paste/cmd.sh sa git-a (pripremljene duge komande) ---
+#     Ne pomera HEAD (git fetch + git show), da "hydra update" i dalje vidi sve izmene.
+cmd_paste() {
+  need_env
+  local src="" rev="" sum ans log done_file="${HYDRA_DIR}/.paste_done" when
+  if [[ -d "${HYDRA_DIR}/.git" ]] && git -C "${HYDRA_DIR}" -c safe.directory="${HYDRA_DIR}" fetch -q origin main 2>/dev/null; then
+    src="$(git -C "${HYDRA_DIR}" -c safe.directory="${HYDRA_DIR}" show FETCH_HEAD:paste/cmd.sh 2>/dev/null || true)"
+    rev="$(git -C "${HYDRA_DIR}" -c safe.directory="${HYDRA_DIR}" log -1 --format='%h %cd' --date=format:'%d.%m. %H:%M' FETCH_HEAD -- paste/cmd.sh 2>/dev/null || true)"
+  else
+    warn "Nema veze sa git-om — koristim lokalni paste/cmd.sh"
+    [[ -f "${HYDRA_DIR}/paste/cmd.sh" ]] && src="$(cat "${HYDRA_DIR}/paste/cmd.sh")"
+  fi
+  [[ -n "${src}" ]] || die "Nema pripremljenih komandi (paste/cmd.sh)."
+
+  say ""
+  say "${B}hydra paste${N}   ${D}${rev}${N}"
+  say ""
+  grep -E '^# OPIS:' <<< "${src}" | sed -E 's/^# OPIS:[[:space:]]*/  • /' || true
+  say ""
+  if [[ "${1:-}" == "show" ]]; then
+    say "${D}--- komande ---${N}"; grep -vE '^#|^[[:space:]]*$' <<< "${src}" | sed 's/^/  /'; return 0
+  fi
+  sum="$(printf '%s' "${src}" | sha256sum | cut -c1-16)"
+  if when="$(grep -E "^${sum} " "${done_file}" 2>/dev/null | tail -1 | cut -d' ' -f2-)" && [[ -n "${when}" ]]; then
+    warn "Ove komande su već pokrenute: ${when}"
+  fi
+  read -r -p "Pokrenuti? (show = prikaži komande) [d/N] " ans || true
+  if [[ "${ans}" == "show" ]]; then
+    grep -vE '^#|^[[:space:]]*$' <<< "${src}" | sed 's/^/  /'
+    read -r -p "Pokrenuti? [d/N] " ans || true
+  fi
+  [[ "${ans}" =~ ^[dDyY] ]] || { say "Ništa nije pokrenuto."; return 0; }
+
+  mkdir -p "${HYDRA_DIR}/diag"
+  log="${HYDRA_DIR}/diag/paste-$(date +%Y%m%d-%H%M%S).log"
+  say ""
+  set +e
+  HYDRA="${SELF}" bash -c "${src}" 2>&1 | tee "${log}"
+  local rc=${PIPESTATUS[0]}
+  set -e
+  printf '%s %s (izlaz %s)\n' "${sum}" "$(date '+%Y-%m-%d %H:%M')" "${rc}" >> "${done_file}"
+  say ""
+  if [[ "${rc}" -eq 0 ]]; then ok "Završeno. Izlaz je sačuvan: ${log}"
+  else warn "Završeno sa greškom (izlaz ${rc}). Izlaz je sačuvan: ${log}"; fi
+}
+
 main() {
   local cmd="${1:-help}"
   [[ $# -gt 0 ]] && shift
@@ -381,6 +428,7 @@ main() {
     restart)        cmd_restart "$@" ;;
     stop|down)      cmd_stop ;;
     urls|url)       cmd_urls ;;
+    paste)          cmd_paste "$@" ;;
     fix)            if [[ "${1:-}" == "zabbix" ]]; then shift; cmd_fix_zabbix "$@"; else warn "Poznato: hydra fix zabbix [korisnik]"; exit 2; fi ;;
     move)           cmd_move "$@" ;;
     *) warn "Nepoznata komanda: ${cmd}"; usage; exit 2 ;;

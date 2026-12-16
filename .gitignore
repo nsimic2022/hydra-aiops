@@ -40,3 +40,4 @@ models/
 
 # Izveštaji dijagnostike (diag.sh)
 diag/
+.paste_done
