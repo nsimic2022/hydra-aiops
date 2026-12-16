@@ -61,6 +61,7 @@ ${B}Provera${N}
   hydra diag [quick|logs]   puna dijagnostika sa izveštajem u diag/
   hydra test                dokaz da radi: log sa šifrom → baza → HolmesGPT
   hydra test zabbix         Zabbix: adresa, token, hostovi, samo čitanje (pita token ako nije sačuvan)
+  hydra fix zabbix [user]   na Zabbix serveru (SSH) uključi prosleđivanje tokena u Apache-u
   hydra ps                  kontejneri i njihovo stanje
   hydra errors [servis]     samo greške iz logova (poslednjih 30 min, bez poznatog šuma)
   hydra logs <servis> [-f]  poslednjih 100 redova loga (-f = prati uživo)
@@ -323,6 +324,38 @@ cmd_test_zabbix() {
   fi
 }
 
+# --- hydra fix zabbix [korisnik]: na Zabbix serveru (preko SSH-a) uključi CGIPassAuth u Apache-u,
+#     da Apache prosleđuje token (zaglavlje Authorization) do Zabbix-a. Pravi rezervu fajla.
+ZBX_APACHE_FIX='f=$(ls /etc/apache2/conf-enabled/zabbix.conf /etc/zabbix/apache.conf 2>/dev/null | head -1)
+[ -n "$f" ] || { echo "NEMA Zabbix Apache fajla"; exit 1; }
+echo "fajl: $f"
+if grep -q CGIPassAuth "$f"; then echo "CGIPassAuth je vec ukljucen"; else
+  cp -pL "$f" "/root/zabbix-apache.conf.bak" 2>/dev/null || true
+  sed -i --follow-symlinks "/<Directory \"\/usr\/share\/zabbix\">/a\    CGIPassAuth On" "$f"
+fi
+grep -q CGIPassAuth "$f" || { echo "NIJE UPISANO: nema <Directory \"/usr/share/zabbix\"> u $f"; exit 1; }
+apache2ctl configtest && systemctl reload apache2 && echo "APACHE-OK"'
+
+cmd_fix_zabbix() {
+  need_env
+  local origin host user="${1:-root}"
+  origin="$(env_val ZABBIX_ORIGIN)"; host="${origin#*://}"; host="${host%%[:/]*}"
+  [[ -n "${host}" ]] || die "Zabbix adresa nije uneta (hydra install)."
+  command -v ssh >/dev/null 2>&1 || die "Nema ssh klijenta: apt install openssh-client"
+  say ""
+  say "${B}Ispravka Apache-a na Zabbix serveru${N} (${user}@${host})"
+  say "Traži lozinku za ${user} na ${host}."
+  say ""
+  if [[ "${user}" == "root" ]]; then
+    ssh -o ConnectTimeout=10 "root@${host}" bash -s <<< "${ZBX_APACHE_FIX}" || { warn "Nije uspelo. Ako root ne sme preko SSH-a: hydra fix zabbix <vaš-korisnik>"; return 1; }
+  else
+    ssh -t -o ConnectTimeout=10 "${user}@${host}" "sudo bash -c $(printf '%q' "${ZBX_APACHE_FIX}")" || { warn "Nije uspelo."; return 1; }
+  fi
+  say ""
+  ok "Sada proveravam Zabbix:"
+  cmd_test_zabbix
+}
+
 main() {
   local cmd="${1:-help}"
   [[ $# -gt 0 ]] && shift
@@ -348,6 +381,7 @@ main() {
     restart)        cmd_restart "$@" ;;
     stop|down)      cmd_stop ;;
     urls|url)       cmd_urls ;;
+    fix)            if [[ "${1:-}" == "zabbix" ]]; then shift; cmd_fix_zabbix "$@"; else warn "Poznato: hydra fix zabbix [korisnik]"; exit 2; fi ;;
     move)           cmd_move "$@" ;;
     *) warn "Nepoznata komanda: ${cmd}"; usage; exit 2 ;;
   esac
