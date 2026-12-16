@@ -267,7 +267,21 @@ cmd_test_zabbix() {
   cnt="$(grep -oE '"result":[[:space:]]*"[0-9]+"' <<< "${r}" | cut -d'"' -f4 || true)"
   if [[ -z "${cnt}" ]]; then
     warn "2. Token NE radi: $(grep -oE '"(message|data)":[[:space:]]*"[^"]*"' <<< "${r}" | cut -d'"' -f4 | paste -sd' ' -)"
-    say "   Napravite novi token u Zabbix-u: Users → API tokens (korisnik hydra-read)."
+    say "   Token ima ${#token} znakova (treba 64)."
+    # Da li je problem token ili web server koji ne prosleđuje zaglavlje "Authorization"?
+    local chk
+    chk="$(zbx_call user.checkAuthentication "{\"token\":\"${token}\"}")"
+    if grep -qE '"userid"' <<< "${chk}"; then
+      ok "   Sam token JE ispravan (korisnik: $(grep -oE '"username":[[:space:]]*"[^"]*"' <<< "${chk}" | cut -d'"' -f4))."
+      warn "   Web server na Zabbix-u ne prosleđuje zaglavlje Authorization do PHP-a (Apache + PHP-FPM)."
+      say  "   Na Zabbix serveru, u Apache konfiguraciju Zabbix-a, u blok <Directory \"/usr/share/zabbix\"> dodajte red:"
+      say  "       ${B}CGIPassAuth On${N}"
+      say  "   pa: ${B}systemctl reload apache2${N}   (fajl: /etc/apache2/conf-enabled/zabbix.conf ili /etc/zabbix/apache.conf)"
+    else
+      say "   Zabbix kaže da ni sam token nije ispravan: $(grep -oE '"data":[[:space:]]*"[^"]*"' <<< "${chk}" | cut -d'"' -f4)"
+      say "   Napravite novi token (Users → API tokens, korisnik hydra-read) i upišite ga:"
+      say "   ${B}nano ${tfile}${N} → Ctrl+Shift+V → Ctrl+O, Enter, Ctrl+X"
+    fi
     return 1
   fi
   ok "2. Token radi"
