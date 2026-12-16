@@ -983,6 +983,20 @@ generate_secrets() {
   ok "$(t "Generisano novih tajni:" "New secrets generated:") ${created} ($(t "postojeće su sačuvane" "existing ones kept"))"
 }
 
+# Zabbix web je uvek u istom folderu kao api_jsonrpc.php (npr. http://10.223.9.80/zabbix),
+# pa se web adresa izvodi iz API adrese — da link u portalu i email-u ne vodi na pogrešnu stranu.
+_zbx_web_fix() {
+  local api="${ZABBIX_API_URL:-}" web
+  [[ "${api}" == */api_jsonrpc.php ]] || return 0
+  web="${api%/api_jsonrpc.php}"
+  if [[ "${web}" != "${ZABBIX_WEB_URL:-}" ]]; then
+    ZABBIX_WEB_URL="${web}"
+    info "$(t "Web adresa Zabbix-a (iz API adrese):" "Zabbix web URL (from the API URL):") ${web}"
+    return 1
+  fi
+  return 0
+}
+
 collect_configuration() {
   title "$(t "Podešavanja okruženja (.env)" "Environment settings (.env)")"
   hint "$(t "Enter = prihvati ponuđenu vrednost · Esc/Ctrl+C = prekid" "Enter = accept the suggested value · Esc/Ctrl+C = abort")"
@@ -1147,6 +1161,7 @@ collect_configuration() {
     skipped "Zabbix"
   else
   ask ZABBIX_API_URL "$(t "Puna adresa Zabbix API-ja" "Full Zabbix API URL")" "$(env_get ZABBIX_API_URL "${ZABBIX_WEB_URL}/api_jsonrpc.php")" "${re_url}"
+  _zbx_web_fix || true
   ZABBIX_ORIGIN="$(printf '%s' "${ZABBIX_API_URL}" | sed -E 's#^(https?://[^/]+).*#\1#')"
   ZABBIX_API_PATH="/$(printf '%s' "${ZABBIX_API_URL}" | sed -E 's#^https?://[^/]+/?##')"
   choose ZABBIX_VERIFY_SSL "$(t "Provera Zabbix TLS sertifikata" "Zabbix TLS certificate verification")" "$(env_get ZABBIX_VERIFY_SSL true)" \
@@ -2102,6 +2117,11 @@ option_update() {
   _env_add_missing SIEM_CA_FILE ""
   _env_add_missing SILENT_LOG_MINUTES "60" "Uređaj koji je redovno slao logove, a ćuti ovoliko minuta → kartica u INCIDENTS (0 = isključeno)"
   _env_add_missing HYDRA_DOCKER_NET "192.168.252" "Docker mreže: prva tri okteta SLOBODNE /24 u firmi (Docker inače uzima 172.17–172.31)"
+  if ! _zbx_web_fix; then
+    sed -i "s|^ZABBIX_WEB_URL=.*|ZABBIX_WEB_URL=$(sed_escape "${ZABBIX_WEB_URL}")|" "${ENV_FILE}"
+    ok ".env: ZABBIX_WEB_URL=${ZABBIX_WEB_URL}"
+    UPD_ENV_ADDED=1
+  fi
   [[ "${UPD_ENV_ADDED}" -eq 0 ]] && ok "$(t ".env: sva podešavanja postoje" ".env: all settings present")"
   load_env
   PG_LOCAL="false"; [[ "${PG_HOST:-postgres}" == "postgres" ]] && PG_LOCAL="true"
