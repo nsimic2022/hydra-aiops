@@ -339,16 +339,24 @@ apache2ctl configtest && systemctl reload apache2 && echo "APACHE-OK"'
 
 cmd_fix_zabbix() {
   need_env
-  local origin host user="${1:-root}"
+  local origin host user="${1:-}" ufile="${HYDRA_DIR}/.zabbix_ssh_user" def="root" ans=""
   origin="$(env_val ZABBIX_ORIGIN)"; host="${origin#*://}"; host="${host%%[:/]*}"
+  if [[ -z "${user}" ]]; then
+    [[ -s "${ufile}" ]] && def="$(cat "${ufile}")"
+    read -r -p "Korisničko ime na Zabbix serveru ${host} [${def}]: " ans || true
+    user="${ans:-${def}}"
+  fi
+  [[ "${user}" =~ ^[A-Za-z0-9._-]+$ ]] || die "Neispravno korisničko ime: ${user}"
+  printf '%s\n' "${user}" > "${ufile}"
   [[ -n "${host}" ]] || die "Zabbix adresa nije uneta (hydra install)."
   command -v ssh >/dev/null 2>&1 || die "Nema ssh klijenta: apt install openssh-client"
   say ""
   say "${B}Ispravka Apache-a na Zabbix serveru${N} (${user}@${host})"
-  say "Traži lozinku za ${user} na ${host}."
+  if [[ "${user}" == "root" ]]; then say "Traži lozinku za root na ${host}."
+  else say "Traži lozinku za ${user} na ${host} dva puta: prvo za prijavu (SSH), pa za sudo."; fi
   say ""
   if [[ "${user}" == "root" ]]; then
-    ssh -o ConnectTimeout=10 "root@${host}" bash -s <<< "${ZBX_APACHE_FIX}" || { warn "Nije uspelo. Ako root ne sme preko SSH-a: hydra fix zabbix <vaš-korisnik>"; return 1; }
+    ssh -o ConnectTimeout=10 "root@${host}" bash -s <<< "${ZBX_APACHE_FIX}" || { warn "Nije uspelo. Ako root ne sme preko SSH-a, pokrenite ponovo i upišite svoje korisničko ime."; return 1; }
   else
     ssh -t -o ConnectTimeout=10 "${user}@${host}" "sudo bash -c $(printf '%q' "${ZBX_APACHE_FIX}")" || { warn "Nije uspelo."; return 1; }
   fi
