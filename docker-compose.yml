@@ -1007,23 +1007,39 @@ services:
 # -----------------------------------------------------------------------------
 # Mreže
 # -----------------------------------------------------------------------------
+# Fiksni opsezi (HYDRA_DOCKER_NET = prva tri okteta jedne SLOBODNE /24 u firmi), da se
+# Docker mreže ne bi preklapale sa firmskom (podrazumevani Docker 172.17–172.31 često je zauzet):
+#   .0/26 edge | .64/27 internal | .96/27 automation | .128/27 data
+#   .160/27 docker0 i .192/26 ostale Docker mreže → /etc/docker/daemon.json (install.sh)
 networks:
   hydra_edge:
     name: hydra_edge
     driver: bridge
+    ipam:
+      config:
+        - subnet: ${HYDRA_DOCKER_NET:-192.168.252}.0/26
   hydra_internal:
     name: hydra_internal
     driver: bridge
     internal: true
+    ipam:
+      config:
+        - subnet: ${HYDRA_DOCKER_NET:-192.168.252}.64/27
   hydra_automation:
     name: hydra_automation
     driver: bridge
     internal: true
+    ipam:
+      config:
+        - subnet: ${HYDRA_DOCKER_NET:-192.168.252}.96/27
   # Lokalni ClickHouse i lokalni LLM (bez izlaza van hosta)
   hydra_data:
     name: hydra_data
     driver: bridge
     internal: true
+    ipam:
+      config:
+        - subnet: ${HYDRA_DOCKER_NET:-192.168.252}.128/27
 
 # -----------------------------------------------------------------------------
 # Trajni podaci

@@ -1300,6 +1300,20 @@ collect_configuration() {
     K8S_ENABLED="false"
   fi
 
+  section "$(t "Docker mreže" "Docker networks")"
+  hint "$(t "Jedna SLOBODNA /24 u firmi (pitajte mrežni tim). Docker inače uzima 172.17–172.31, pa mašine iz tih opsega postaju nedostupne sa Hydre." \
+            "One FREE /24 in your company (ask the network team). Otherwise Docker takes 172.17–172.31 and hosts in those ranges become unreachable from Hydra.")"
+  while true; do
+    ask HYDRA_DOCKER_NET "$(t "Prva tri okteta (npr. 192.168.252 → 192.168.252.0/24)" "First three octets (e.g. 192.168.252 → 192.168.252.0/24)")" \
+      "$(env_get HYDRA_DOCKER_NET 192.168.252)" '^[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}$'
+    valid_net24 "${HYDRA_DOCKER_NET}" || { warn "$(t "Neispravna adresa." "Invalid address.")"; continue; }
+    if ip -4 -o addr show 2>/dev/null | grep -vE ' (docker0|br-[0-9a-f]+) ' | grep -q " ${HYDRA_DOCKER_NET//./\\.}\."; then
+      warn "$(t "Ovaj server već ima adresu u ${HYDRA_DOCKER_NET}.0/24 — izaberite drugi opseg." "This server already has an address in ${HYDRA_DOCKER_NET}.0/24 — choose another range.")"
+      continue
+    fi
+    break
+  done
+
   section "$(t "SIEM — kopija logova bezbednosnom timu (opciono)" "SIEM — copy of logs for the security team (optional)")"
   hint "$(t "Vector šalje kopiju svih logova (JSON po redu) na SIEM. Od SIEM-a ništa ne zavisi: ako je nedostupan, Hydra radi normalno." \
             "Vector sends a copy of all logs (JSON lines) to the SIEM. Nothing depends on it: if it is down, Hydra keeps working.")"
@@ -1373,6 +1387,7 @@ review_configuration() {
     "PostgreSQL|$([[ "${PG_LOCAL}" == "true" ]] && t "kontejner" "container" || printf '%s:%s' "${PG_HOST}" "${PG_PORT}")"
     "NetBox|$([[ "${NETBOX_MODE}" == "local" ]] && t "kontejner" "container" || printf '%s' "${NETBOX_URL}")"
     "Kubernetes|$([[ "${K8S_ENABLED}" == "true" ]] && t "da (read-only)" "yes (read-only)" || t "ne" "no")"
+    "$(t "Docker mreže" "Docker networks")|${HYDRA_DOCKER_NET}.0/24"
     "SIEM|$([[ "${SIEM_ENABLED}" == "true" ]] && printf '%s (%s)' "${SIEM_ENDPOINT}" "${SIEM_PROTOCOL}" || printf '%s' "${sk}")"
     "$(t "Automatizacija" "Automation")|${HYDRA_MODULES:-$(t "nema" "none")}"
   )
@@ -1471,6 +1486,9 @@ SIEM_CA_FILE=${SIEM_CA_FILE:-}
 
 # Uređaj koji je redovno slao logove, a ćuti ovoliko minuta → kartica u INCIDENTS (0 = isključeno)
 SILENT_LOG_MINUTES=${silent_min}
+
+# Docker mreže: prva tri okteta SLOBODNE /24 u firmi (Docker inače uzima 172.17–172.31)
+HYDRA_DOCKER_NET=${HYDRA_DOCKER_NET:-192.168.252}
 
 # Active Directory
 LDAP_URL=${LDAP_URL}
@@ -1811,6 +1829,94 @@ EOSQL
   rm -f -- "${sqlfile:?}"
 }
 
+# =============================================================================
+#  Docker mreže u fiksnom opsegu (HYDRA_DOCKER_NET = prva tri okteta slobodne /24)
+#    .0/26 hydra_edge | .64/27 hydra_internal | .96/27 hydra_automation | .128/27 hydra_data
+#    .160/27 docker0 (bip) | .192/26 rezerva za ostale Docker mreže (default-address-pools)
+#  Bez ovoga Docker uzima 172.17–172.31, pa mašine iz tih opsega u firmi postaju
+#  nedostupne sa Hydre (ruta ka njima vodi u Docker bridge).
+# =============================================================================
+HYDRA_NETS=(hydra_edge:0/26 hydra_internal:64/27 hydra_automation:96/27 hydra_data:128/27)
+DOCKER_DAEMON_JSON="${DOCKER_DAEMON_JSON:-/etc/docker/daemon.json}"
+
+valid_net24() {
+  [[ "$1" =~ ^([0-9]{1,3})\.([0-9]{1,3})\.([0-9]{1,3})$ ]] || return 1
+  (( BASH_REMATCH[1] <= 255 && BASH_REMATCH[2] <= 255 && BASH_REMATCH[3] <= 255 ))
+}
+
+# Da li daemon.json već ima naš docker0 i rezervu
+_daemon_net_ok() {
+  local b="$1" f="${DOCKER_DAEMON_JSON}"
+  [[ -f "${f}" ]] || return 1
+  grep -qE "\"bip\"[[:space:]]*:[[:space:]]*\"${b//./\\.}\.161/27\"" "${f}" \
+    && grep -qE "\"base\"[[:space:]]*:[[:space:]]*\"${b//./\\.}\.192/26\"" "${f}"
+}
+
+# Upisuje bip i default-address-pools; ostala podešavanja u daemon.json ostaju
+_daemon_net_write() {
+  local b="$1" f="${DOCKER_DAEMON_JSON}"
+  mkdir -p "$(dirname "${f}")"
+  if [[ ! -s "${f}" ]] || [[ -z "$(tr -d '[:space:]{}' < "${f}")" ]]; then
+    printf '{\n  "bip": "%s.161/27",\n  "default-address-pools": [ { "base": "%s.192/26", "size": 28 } ]\n}\n' "${b}" "${b}" > "${f}"
+    return 0
+  fi
+  command -v python3 >/dev/null 2>&1 || return 1
+  cp -p "${f}" "${f}.bak"
+  python3 - "${f}" "${b}" <<'PY'
+import json, sys
+f, b = sys.argv[1], sys.argv[2]
+with open(f) as fh:
+    d = json.load(fh)
+d["bip"] = b + ".161/27"
+d["default-address-pools"] = [{"base": b + ".192/26", "size": 28}]
+with open(f, "w") as fh:
+    json.dump(d, fh, indent=2)
+    fh.write("\n")
+PY
+}
+
+docker_networks_apply() {
+  local b="${HYDRA_DOCKER_NET:-}" entry n want cur need_down=0 daemon_fix=0 i
+  [[ -n "${b}" ]] || return 0
+  valid_net24 "${b}" || die "$(t "HYDRA_DOCKER_NET u .env nije ispravan (očekuje se npr. 192.168.252):" "HYDRA_DOCKER_NET in .env is invalid (expected e.g. 192.168.252):") ${b}"
+  for entry in "${HYDRA_NETS[@]}"; do
+    n="${entry%%:*}"; want="${b}.${entry#*:}"
+    cur="$(docker network inspect -f '{{range .IPAM.Config}}{{.Subnet}}{{end}}' "${n}" 2>/dev/null || true)"
+    [[ -n "${cur}" && "${cur}" != "${want}" ]] && need_down=1
+  done
+  _daemon_net_ok "${b}" || daemon_fix=1
+  if [[ "${need_down}" -eq 0 && "${daemon_fix}" -eq 0 ]]; then
+    ok "$(t "Docker mreže:" "Docker networks:") ${b}.0/24"
+    return 0
+  fi
+
+  title "$(t "Docker mreže → ${b}.0/24" "Docker networks → ${b}.0/24")"
+  hint "$(t "Kratko zaustavljanje Hydre (2–3 min). Podaci, lozinke i podešavanja ostaju." \
+            "Short Hydra stop (2–3 min). Data, passwords and settings are kept.")"
+  if [[ -n "$(docker compose --env-file "${ENV_FILE}" ps -aq 2>/dev/null)" ]]; then
+    run_step "$(t "Zaustavljam Hydru" "Stopping Hydra")" \
+      docker compose --env-file "${ENV_FILE}" down --remove-orphans \
+      || die "$(t "Zaustavljanje nije uspelo." "Stopping failed.")"
+  fi
+  for entry in "${HYDRA_NETS[@]}"; do
+    docker network rm "${entry%%:*}" >/dev/null 2>&1 || true
+  done
+
+  if [[ "${daemon_fix}" -eq 1 ]]; then
+    _daemon_net_write "${b}" || die "$(t "Ne mogu da izmenim ${DOCKER_DAEMON_JSON} (nema python3). Dodajte ručno:" "Cannot edit ${DOCKER_DAEMON_JSON} (no python3). Add manually:") \"bip\": \"${b}.161/27\", \"default-address-pools\": [{\"base\": \"${b}.192/26\", \"size\": 28}]"
+    ok "${DOCKER_DAEMON_JSON}: docker0 = ${b}.161/27, $(t "ostale mreže" "other networks") = ${b}.192/26"
+    if command -v systemctl >/dev/null 2>&1; then
+      run_step "$(t "Restartujem Docker servis" "Restarting the Docker service")" systemctl restart docker \
+        || die "$(t "Docker se nije podigao — proverite: journalctl -u docker -n 50 (rezerva: ${DOCKER_DAEMON_JSON}.bak)" "Docker did not start — check: journalctl -u docker -n 50 (backup: ${DOCKER_DAEMON_JSON}.bak)")"
+      for i in $(seq 1 30); do docker info >/dev/null 2>&1 && break; sleep 2; done
+      docker info >/dev/null 2>&1 || die "$(t "Docker ne odgovara posle restarta." "Docker does not respond after restart.")"
+    else
+      die "$(t "Restartujte Docker ručno, pa pokrenite ponovo." "Restart Docker manually, then rerun.")"
+    fi
+  fi
+  ok "$(t "Mreže se prave u novom opsegu pri pokretanju." "Networks are created in the new range on start.")"
+}
+
 option_install() {
   title "$(t "Opcija 1: Instalacija i pokretanje" "Option 1: Install and start")"
   check_prerequisites
@@ -1825,6 +1931,7 @@ option_install() {
   write_env_file
   generate_certificates
   render_templates
+  docker_networks_apply
 
   title "$(t "Docker slike" "Docker images")"
   load_offline_bundle_if_needed
@@ -1994,6 +2101,7 @@ option_update() {
   _env_add_missing SIEM_PROTOCOL "tcp"
   _env_add_missing SIEM_CA_FILE ""
   _env_add_missing SILENT_LOG_MINUTES "60" "Uređaj koji je redovno slao logove, a ćuti ovoliko minuta → kartica u INCIDENTS (0 = isključeno)"
+  _env_add_missing HYDRA_DOCKER_NET "192.168.252" "Docker mreže: prva tri okteta SLOBODNE /24 u firmi (Docker inače uzima 172.17–172.31)"
   [[ "${UPD_ENV_ADDED}" -eq 0 ]] && ok "$(t ".env: sva podešavanja postoje" ".env: all settings present")"
   load_env
   PG_LOCAL="false"; [[ "${PG_HOST:-postgres}" == "postgres" ]] && PG_LOCAL="true"
@@ -2007,6 +2115,8 @@ option_update() {
     while read -r f; do [[ -n "${f}" ]] && changed+=("${f#"${SCRIPT_DIR}/"}"); done < <(
       { diff <(printf '%s\n' "${before_rt}") <(printf '%s\n' "${after_rt}") || true; } | sed -n 's/^[<>] [0-9a-f]*  //p' | sort -u)
   fi
+
+  docker_networks_apply
 
   # --- 4) Docker slike (nove verzije iz versions.env, Superset ako mu se promenio Dockerfile) ---
   title "$(t "Docker slike" "Docker images")"

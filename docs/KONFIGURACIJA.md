@@ -166,6 +166,12 @@ Piše ga Opcija 1, a pri ponovnom pokretanju nudi postojeće vrednosti. U `.env`
 | `SIEM_CA_FILE` | — | ime CA fajla u `certs/trusted/` (prazno = sistemski CA) |
 | `SILENT_LOG_MINUTES` | `60` | uređaj koji je redovno slao logove (bar 6 od 24 h), a ćuti ovoliko minuta → *Log Source Alert* u INCIDENTS; `0` = isključeno |
 
+### Docker mreže
+
+| Promenljiva | Podrazumevano | Opis |
+|---|---|---|
+| `HYDRA_DOCKER_NET` | `192.168.252` | prva tri okteta jedne **slobodne /24** u firmi. Iz nje: `.0/26` hydra_edge, `.64/27` hydra_internal, `.96/27` hydra_automation, `.128/27` hydra_data, `.160/27` docker0, `.192/26` ostale Docker mreže (`/etc/docker/daemon.json`). Bez ovoga Docker uzima 172.17–172.31 i mašine iz tih opsega u firmi postaju nedostupne sa Hydre. Promena → `hydra update` (kratko zaustavljanje, podaci ostaju). |
+
 Format prema SIEM-u: jedan JSON objekat po redu (`timestamp`, `host`, `source_ip`, `app`,
 `facility`, `severity`, `severity_name`, `message`, `source_type`). Splunk (TCP/TLS input,
 `_json`), Wazuh/OpenSearch, QRadar (JSON DSM) i Graylog (Raw/JSON TCP) ga primaju bez

@@ -490,3 +490,23 @@ posle ispravke i javlja se pri svakom učitavanju Keep strane. Ona je bezopasna:
 Keep UI uz svaki zahtev šalje i `Authorization: Bearer …`, Keep prvo pokuša da ga
 proveri kao API ključ, to ne uspe i zabeleži se, a zatim prijavi korisnika preko
 Authelia zaglavlja i zahtev prođe. `diag.sh` ovu poruku ne broji kao grešku.
+
+### 23. Mašine iz 172.17–172.31 su nedostupne sa Hydre
+
+**Simptom:** Hydra ne može da dođe do servera ili uređaja u nekom 172.x opsegu (Zabbix, NetBox,
+SIEM), ili se Hydra portal / TCP syslog ne otvara sa tih mašina. `ip route get 172.17.X.Y`
+na Hydri pokazuje `dev docker0` ili `dev br-…`.
+
+**Uzrok:** Docker podrazumevano uzima 172.17–172.31 za svoje mreže; ruta ka tim opsezima
+tada vodi u Docker bridge, a ne u firmsku mrežu.
+
+**Rešenje:** u `.env` upišite slobodnu /24 (dodeljuje mrežni tim), pa `hydra update`:
+
+```
+HYDRA_DOCKER_NET=192.168.252
+```
+
+`hydra update` zaustavi Hydru, upiše `bip` i `default-address-pools` u `/etc/docker/daemon.json`
+(rezerva: `daemon.json.bak`), restartuje Docker i podigne Hydrine mreže u novom opsegu.
+Podaci, lozinke i podešavanja ostaju. Provera: `hydra diag` → „Docker mreže: 192.168.252.0/24“.
+

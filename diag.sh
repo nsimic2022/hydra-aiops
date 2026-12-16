@@ -181,6 +181,21 @@ if command -v chronyc >/dev/null 2>&1; then
     if [[ "${ntp_off#-}" -gt 50 ]]; then warn "odstupanje sata: ${ntp_off} ms (više od 50 ms)"; else ok "odstupanje sata: ${ntp_off} ms"; fi
   fi
 fi
+# Docker mreže ne smeju da se preklapaju sa firmskom mrežom (HYDRA_DOCKER_NET)
+dnet="$(env_get HYDRA_DOCKER_NET)"
+if [[ -z "$dnet" ]]; then
+  warn "HYDRA_DOCKER_NET nije podešen → Docker koristi 172.17–172.31 (mašine u tim opsezima su nedostupne) → hydra update"
+else
+  net_bad=""
+  for e in hydra_edge:0/26 hydra_internal:64/27 hydra_automation:96/27 hydra_data:128/27; do
+    cur="$(docker network inspect -f '{{range .IPAM.Config}}{{.Subnet}}{{end}}' "${e%%:*}" 2>/dev/null)"
+    [[ -n "$cur" && "$cur" != "${dnet}.${e#*:}" ]] && net_bad+=" ${e%%:*}=${cur}"
+  done
+  d0="$(ip -4 -o addr show docker0 2>/dev/null | awk '{print $4}')"
+  [[ -n "$d0" && "$d0" != "${dnet}.161/27" ]] && net_bad+=" docker0=${d0}"
+  if [[ -n "$net_bad" ]]; then bad "Docker mreže nisu u ${dnet}.0/24:${net_bad} → hydra update"
+  else ok "Docker mreže: ${dnet}.0/24"; fi
+fi
 if [[ "$(stat -c '%a' secrets 2>/dev/null)" == "700" ]]; then ok "secrets/: chmod 700"
 else bad "secrets/: prava $(stat -c '%a' secrets 2>/dev/null) → sudo chmod 700 secrets && sudo chmod 644 secrets/*"; fi
 
