@@ -107,6 +107,13 @@ cmd_errors() {
     total=$((total + n))
     printf '\n%s%s%s  (%s)\n' "${B}" "${s}" "${N}" "${n}"
     printf '%s\n' "${lines}" | tail -n 5 | cut -c1-220 | sed 's/^/    /'
+    if grep -q 'Traceback' <<< "${lines}"; then
+      printf '    %s-- poslednja Python greška u celosti --%s\n' "${D}" "${N}"
+      dc logs --no-color --no-log-prefix --since 30m "${s}" 2>/dev/null | awk '
+        /Traceback \(most recent call last\)/ { buf = $0; on = 1; next }
+        on { buf = buf "\n" $0; if ($0 !~ /^[[:space:]]/ && $0 !~ /^During handling/ && $0 != "") { last = buf; on = 0 } }
+        END { if (on) last = buf; print last }' | tail -n 25 | cut -c1-220 | sed 's/^/    /'
+    fi
   done
   if [[ "${total}" -eq 0 ]]; then ok "Nema grešaka u poslednjih 30 minuta."; else printf '\n'; warn "Ukupno grešaka: ${total} (prikazano poslednjih 5 po servisu)"; fi
 }
@@ -205,11 +212,39 @@ cmd_test_zabbix() {
 
   r="$(zbx_call apiinfo.version '{}')"
   ver="$(grep -oE '"result":[[:space:]]*"[^"]+"' <<< "${r}" | cut -d'"' -f4 || true)"
-  if [[ -n "${ver}" ]]; then ok "1. Zabbix odgovara, verzija ${ver}"
+  if [[ -z "${ver}" ]]; then
+    # Najčešća greška: /zabbix u putanji (Apache paket) — probaj drugu varijantu
+    local alt="" orig="${ZBX_URL}"
+    if [[ "${ZBX_URL}" == */zabbix/api_jsonrpc.php ]]; then alt="${ZBX_URL%/zabbix/api_jsonrpc.php}/api_jsonrpc.php"
+    elif [[ "${ZBX_URL}" == */api_jsonrpc.php ]]; then alt="${ZBX_URL%/api_jsonrpc.php}/zabbix/api_jsonrpc.php"; fi
+    if [[ -n "${alt}" ]]; then
+      ZBX_URL="${alt}"
+      r="$(zbx_call apiinfo.version '{}')"
+      ver="$(grep -oE '"result":[[:space:]]*"[^"]+"' <<< "${r}" | cut -d'"' -f4 || true)"
+    fi
+    if [[ -n "${ver}" ]]; then
+      warn "1. Adresa u Hydri je pogrešna: ${orig}"
+      ok   "   Ispravna adresa je: ${ZBX_URL}  (Zabbix ${ver})"
+      local fix=""
+      read -r -p "   Ispraviti adresu u Hydri? [d/N] " fix || true
+      if [[ "${fix}" =~ ^[dDyY] ]]; then
+        local web="${ZBX_URL%/api_jsonrpc.php}" path="/${ZBX_URL#*://*/}"
+        cp -p "${ENV_FILE}" "${ENV_FILE}.bak"
+        sed -i -e "s|^ZABBIX_API_URL=.*|ZABBIX_API_URL=${ZBX_URL}|" -e "s|^ZABBIX_WEB_URL=.*|ZABBIX_WEB_URL=${web}|" \
+               -e "s|^ZABBIX_API_PATH=.*|ZABBIX_API_PATH=${path}|" "${ENV_FILE}"
+        ok "   .env ispravljen (rezerva: .env.bak) — primenjujem na kraju provere"
+        ZBX_FIXED=1
+      else
+        ZBX_URL="${orig}"; return 1
+      fi
+    else
+      ZBX_URL="${orig}"
+      warn "1. Zabbix NE odgovara: $(head -c 200 <<< "${r}")"
+      say "   Proverite adresu (hydra install) i firewall na Zabbix serveru (port 80/443 za ${B}$(env_val HYDRA_SERVER_IP)${N})."
+      return 1
+    fi
   else
-    warn "1. Zabbix NE odgovara: $(head -c 200 <<< "${r}")"
-    say "   Proverite adresu (hydra install) i firewall na Zabbix serveru (port 80/443 za ${B}$(env_val HYDRA_SERVER_IP)${N})."
-    return 1
+    ok "1. Zabbix odgovara, verzija ${ver}"
   fi
 
   [[ -s "${tfile}" ]] && token="$(cat "${tfile}")"
@@ -262,6 +297,10 @@ cmd_test_zabbix() {
     fi
   fi
   [[ "${fails}" -eq 0 ]] && ok "Zabbix je spreman za Hydru." || warn "Ispravite stavke označene sa ! pa pokrenite ponovo: hydra test zabbix"
+  if [[ "${ZBX_FIXED:-0}" -eq 1 ]]; then
+    say ""; ok "Primenjujem ispravljenu adresu (hydra update)…"
+    exec "${HYDRA_DIR}/install.sh" update
+  fi
 }
 
 main() {
