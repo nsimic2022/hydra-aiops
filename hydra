@@ -60,6 +60,7 @@ ${B}Provera${N}
   hydra status              provera zdravlja svih komponenti (Opcija 3)
   hydra diag [quick|logs]   puna dijagnostika sa izveštajem u diag/
   hydra test                dokaz da radi: log sa šifrom → baza → HolmesGPT
+  hydra test zabbix         Zabbix: adresa, token, hostovi, samo čitanje (pita token ako nije sačuvan)
   hydra ps                  kontejneri i njihovo stanje
   hydra errors [servis]     samo greške iz logova (poslednjih 30 min, bez poznatog šuma)
   hydra logs <servis> [-f]  poslednjih 100 redova loga (-f = prati uživo)
@@ -185,6 +186,84 @@ cmd_move() {
   say "Od sada:  cd ${target}   (komanda hydra radi iz bilo kog foldera)"
 }
 
+# --- hydra test zabbix: adresa, token, vidljivi hostovi i da li je token zaista samo za čitanje ---
+zbx_call() {  # zbx_call METOD PARAMS_JSON [TOKEN]
+  local args=(-sS -m 10 -X POST -H 'Content-Type: application/json-rpc')
+  [[ "$(env_val ZABBIX_VERIFY_SSL)" == "false" ]] && args+=(-k)
+  [[ -n "${3:-}" ]] && args+=(-H "Authorization: Bearer $3")
+  curl "${args[@]}" --data "{\"jsonrpc\":\"2.0\",\"method\":\"$1\",\"params\":$2,\"id\":1}" "${ZBX_URL}" 2>&1 || true
+}
+
+cmd_test_zabbix() {
+  need_env
+  ZBX_URL="$(env_val ZABBIX_API_URL)"
+  [[ -n "${ZBX_URL}" ]] || die "Zabbix adresa nije uneta — pokrenite: hydra install (deo Zabbix 7.0)"
+  local tfile="${HYDRA_DIR}/secrets/zabbix_api_token" token="" r ver cnt names fails=0 typed=0
+  say ""
+  say "${B}Provera Zabbix-a${N}   ${ZBX_URL}"
+  say ""
+
+  r="$(zbx_call apiinfo.version '{}')"
+  ver="$(grep -oE '"result":[[:space:]]*"[^"]+"' <<< "${r}" | cut -d'"' -f4 || true)"
+  if [[ -n "${ver}" ]]; then ok "1. Zabbix odgovara, verzija ${ver}"
+  else
+    warn "1. Zabbix NE odgovara: $(head -c 200 <<< "${r}")"
+    say "   Proverite adresu (hydra install) i firewall na Zabbix serveru (port 80/443 za ${B}$(env_val HYDRA_SERVER_IP)${N})."
+    return 1
+  fi
+
+  [[ -s "${tfile}" ]] && token="$(cat "${tfile}")"
+  if [[ -z "${token}" || "${token}" == PENDING* ]]; then
+    say ""
+    say "   Token još nije sačuvan u Hydri. Zalepite ga sada (neće se videti na ekranu), pa Enter:"
+    read -rs token || true; say ""
+    token="${token//[[:space:]]/}"
+    [[ -n "${token}" ]] || die "Token nije unet."
+    typed=1
+  fi
+
+  r="$(zbx_call host.get '{"countOutput":true}' "${token}")"
+  cnt="$(grep -oE '"result":[[:space:]]*"[0-9]+"' <<< "${r}" | cut -d'"' -f4 || true)"
+  if [[ -z "${cnt}" ]]; then
+    warn "2. Token NE radi: $(grep -oE '"(message|data)":[[:space:]]*"[^"]*"' <<< "${r}" | cut -d'"' -f4 | paste -sd' ' -)"
+    say "   Napravite novi token u Zabbix-u: Users → API tokens (korisnik hydra-read)."
+    return 1
+  fi
+  ok "2. Token radi"
+  if [[ "${cnt}" -gt 0 ]]; then
+    names="$(zbx_call host.get '{"output":["host"],"limit":10,"sortfield":"host"}' "${token}" | grep -oE '"host":[[:space:]]*"[^"]+"' | cut -d'"' -f4 | paste -sd',' - | sed 's/,/, /g')"
+    ok "3. Vidi ${cnt} hostova: ${names}$([[ "${cnt}" -gt 10 ]] && printf ' …')"
+  else
+    warn "3. Vidi 0 hostova — u Zabbix-u: Users → User groups → (grupa korisnika) → Host permissions → Read"
+    fails=1
+  fi
+
+  # Pokušaj upisa sa NEISPRAVNIM parametrom (prazno ime): ni kada bi bio dozvoljen, ništa ne bi napravio.
+  r="$(zbx_call hostgroup.create '{"name":""}' "${token}")"
+  if grep -q 'No permissions to call' <<< "${r}"; then
+    ok "4. Samo čitanje: Zabbix odbija svaku izmenu (API lista *.get)"
+  elif grep -q '"result"' <<< "${r}"; then
+    warn "4. OPASNO: token sme da menja Zabbix — obrišite ga i proverite ulogu (API methods: Allow list *.get)"; fails=1
+  else
+    warn "4. Izmena je odbijena, ali API nije ograničen na *.get — u ulozi: API methods → Allow list → *.get"; fails=1
+  fi
+  say ""
+
+  if [[ "${typed}" -eq 1 ]]; then
+    local ans=""
+    read -r -p "Sačuvati ovaj token u Hydru (HolmesGPT ga koristi)? [d/N] " ans || true
+    if [[ "${ans}" =~ ^[dDyY] ]]; then
+      mkdir -p "${HYDRA_DIR}/secrets"; chmod 700 "${HYDRA_DIR}/secrets"
+      ( umask 077; printf '%s' "${token}" > "${tfile}" ); chmod 644 "${tfile}"
+      ok "Sačuvan u secrets/zabbix_api_token"
+      if [[ -n "$(dc ps -q holmes 2>/dev/null)" ]]; then
+        dc up -d --force-recreate --no-deps holmes >/dev/null 2>&1 && ok "HolmesGPT ponovo pokrenut sa novim tokenom"
+      fi
+    fi
+  fi
+  [[ "${fails}" -eq 0 ]] && ok "Zabbix je spreman za Hydru." || warn "Ispravite stavke označene sa ! pa pokrenite ponovo: hydra test zabbix"
+}
+
 main() {
   local cmd="${1:-help}"
   [[ $# -gt 0 ]] && shift
@@ -202,7 +281,7 @@ main() {
     setup|post)     exec "${HYDRA_DIR}/install.sh" 4 ;;
     menu)           exec "${HYDRA_DIR}/install.sh" ;;
     diag)           exec "${HYDRA_DIR}/diag.sh" "$@" ;;
-    test|proba)     exec "${HYDRA_DIR}/diag.sh" proba ;;
+    test|proba)     if [[ "${1:-}" == "zabbix" ]]; then cmd_test_zabbix; else exec "${HYDRA_DIR}/diag.sh" proba; fi ;;
     ps)             cmd_ps ;;
     logs|log)       cmd_logs "$@" ;;
     errors|err)     cmd_errors "$@" ;;
