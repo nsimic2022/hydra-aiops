@@ -69,6 +69,8 @@ GENERATED_SECRETS=(
   ch_admin_password
   authelia_local_admin_password
   holmes_api_key
+  st2_rabbitmq_password
+  st2_redis_password
 )
 
 # Tajne koje unosi administrator (prazne dok se ne unesu)
@@ -1642,6 +1644,15 @@ EOF_USERS
   printf 'st2admin:%s\n' "${st2_hash}" > "${RUNTIME_DIR}/stackstorm/htpasswd"
   chmod 644 "${RUNTIME_DIR}/stackstorm/htpasswd"
   ok "runtime/stackstorm/htpasswd"
+  # --- StackStorm: interne lozinke (RabbitMQ, Redis) iz secrets/ u st2.docker.conf ---
+  ( umask 077
+    sed -e "s|__ST2_RABBITMQ_PASSWORD__|$(sed_escape "$(cat "${SECRETS_DIR}/st2_rabbitmq_password" 2>/dev/null || true)")|g" \
+        -e "s|__ST2_REDIS_PASSWORD__|$(sed_escape "$(cat "${SECRETS_DIR}/st2_redis_password" 2>/dev/null || true)")|g" \
+        "${SCRIPT_DIR}/config/stackstorm/st2.docker.conf" > "${RUNTIME_DIR}/stackstorm/st2.docker.conf" )
+  # Fajl čitaju StackStorm kontejneri (bind mount fajla), a folder je zatvoren za ostale korisnike na hostu
+  chmod 644 "${RUNTIME_DIR}/stackstorm/st2.docker.conf"
+  chmod 700 "${RUNTIME_DIR}/stackstorm"
+  ok "runtime/stackstorm/st2.docker.conf"
 
   # --- Keep workflow-i ---
   local wf

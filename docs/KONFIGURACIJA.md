@@ -226,6 +226,7 @@ Opcija 1 (preuzima nove slike dok ste online) i Opcija 2 (novi offline paket).
 | `keep_nextauth_secret` | keep-ui, keep-api | |
 | `keep_zabbix_api_key` | keep-api, Zabbix media type | ključ u parametru `keepApiKey` |
 | `holmes_api_key` | holmes, portal, Keep workflow, diag | HolmesGPT odgovara samo uz ovaj ključ (`X-API-Key`); generiše se sam |
+| `st2_rabbitmq_password`, `st2_redis_password` | st2-rabbitmq, st2-redis, svi st2 servisi | interni RabbitMQ (korisnik `hydra`, bez `guest`) i Redis za StackStorm; upisuju se u `runtime/stackstorm/st2.docker.conf` |
 | `authelia_jwt_secret`, `authelia_session_secret`, `authelia_storage_encryption_key` | authelia | promena ključa za skladište briše TOTP registracije |
 | `ch_ro_password` | holmes, superset, portal | ClickHouse `hydra_ro` |
 | `ch_writer_password` | vector | ClickHouse `hydra_writer` |

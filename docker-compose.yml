@@ -183,7 +183,7 @@ x-st2: &st2-base
     st2-redis:
       condition: service_healthy
   volumes:
-    - ./config/stackstorm/st2.docker.conf:/etc/st2/st2.docker.conf:ro
+    - ./runtime/stackstorm/st2.docker.conf:/etc/st2/st2.docker.conf:ro
     - ./config/stackstorm/st2.user.conf:/etc/st2/st2.user.conf:ro
   networks:
     - hydra_automation
@@ -634,7 +634,7 @@ services:
       st2makesecrets:
         condition: service_completed_successfully
     volumes:
-      - ./config/stackstorm/st2.docker.conf:/etc/st2/st2.docker.conf:ro
+      - ./runtime/stackstorm/st2.docker.conf:/etc/st2/st2.docker.conf:ro
       - ./config/stackstorm/st2.user.conf:/etc/st2/st2.user.conf:ro
       - stackstorm_keys:/etc/st2/keys:ro
       - stackstorm_packs_configs:/opt/stackstorm/configs:rw
@@ -647,7 +647,7 @@ services:
     depends_on:
       - st2api
     volumes:
-      - ./config/stackstorm/st2.docker.conf:/etc/st2/st2.docker.conf:ro
+      - ./runtime/stackstorm/st2.docker.conf:/etc/st2/st2.docker.conf:ro
       - ./config/stackstorm/st2.user.conf:/etc/st2/st2.user.conf:ro
       # Renderuje install.sh (samo bcrypt/apr1 heš lozinke, ne sama lozinka)
       - ./runtime/stackstorm/htpasswd:/etc/st2/htpasswd:ro
@@ -670,7 +670,7 @@ services:
     depends_on:
       - st2api
     volumes:
-      - ./config/stackstorm/st2.docker.conf:/etc/st2/st2.docker.conf:ro
+      - ./runtime/stackstorm/st2.docker.conf:/etc/st2/st2.docker.conf:ro
       - ./config/stackstorm/st2.user.conf:/etc/st2/st2.user.conf:ro
       - stackstorm_keys:/etc/st2/keys:ro
 
@@ -680,7 +680,7 @@ services:
     depends_on:
       - st2api
     volumes:
-      - ./config/stackstorm/st2.docker.conf:/etc/st2/st2.docker.conf:ro
+      - ./runtime/stackstorm/st2.docker.conf:/etc/st2/st2.docker.conf:ro
       - ./config/stackstorm/st2.user.conf:/etc/st2/st2.user.conf:ro
       - stackstorm_keys:/etc/st2/keys:ro
       - stackstorm_packs_configs:/opt/stackstorm/configs:rw
@@ -717,7 +717,7 @@ services:
     depends_on:
       - st2api
     volumes:
-      - ./config/stackstorm/st2.docker.conf:/etc/st2/st2.docker.conf:ro
+      - ./runtime/stackstorm/st2.docker.conf:/etc/st2/st2.docker.conf:ro
       - ./config/stackstorm/st2.user.conf:/etc/st2/st2.user.conf:ro
       - stackstorm_virtualenvs:/opt/stackstorm/virtualenvs:ro
       - stackstorm_packs:/opt/stackstorm/packs:ro
@@ -771,8 +771,15 @@ services:
     <<: *hardening
     image: ${ST2_RABBITMQ_IMAGE}
     profiles: ["stackstorm"]
+    # Fiksno ime čvora (rabbit@st2-rabbitmq) — podaci i korisnik ostaju posle ponovnog kreiranja
+    hostname: st2-rabbitmq
+    # Korisnik "hydra" sa generisanom lozinkom umesto podrazumevanog "guest"
+    entrypoint: ["/bin/sh", "/hydra/rabbitmq-entrypoint.sh"]
+    secrets:
+      - st2_rabbitmq_password
     volumes:
       - stackstorm_rabbitmq:/var/lib/rabbitmq
+      - ./config/stackstorm/rabbitmq-entrypoint.sh:/hydra/rabbitmq-entrypoint.sh:ro
     healthcheck:
       test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
       interval: 20s
@@ -786,10 +793,20 @@ services:
     <<: *hardening
     image: ${REDIS_IMAGE}
     profiles: ["stackstorm"]
+    # Lozinka se upisuje u privremeni konfiguracioni fajl (ne vidi se u "ps")
+    command:
+      - /bin/sh
+      - -c
+      - |
+        umask 077
+        printf 'requirepass %s\ndir /data\n' "$$(cat /run/secrets/st2_redis_password)" > /tmp/redis.conf
+        exec redis-server /tmp/redis.conf
+    secrets:
+      - st2_redis_password
     volumes:
       - stackstorm_redis:/data
     healthcheck:
-      test: ["CMD", "redis-cli", "ping"]
+      test: ["CMD-SHELL", "REDISCLI_AUTH=\"$$(cat /run/secrets/st2_redis_password)\" redis-cli ping | grep -q PONG"]
       interval: 10s
       timeout: 5s
       retries: 10
@@ -1120,6 +1137,11 @@ secrets:
   # Administrator lokalnog ClickHouse-a (samo profil "localch")
   ch_admin_password:
     file: ./secrets/ch_admin_password
+  # StackStorm interni servisi (RabbitMQ, Redis) — generišu se sami
+  st2_rabbitmq_password:
+    file: ./secrets/st2_rabbitmq_password
+  st2_redis_password:
+    file: ./secrets/st2_redis_password
   # Portal, Keep i diag → HolmesGPT (X-API-Key); generiše se sam
   holmes_api_key:
     file: ./secrets/holmes_api_key
