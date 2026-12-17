@@ -68,6 +68,7 @@ GENERATED_SECRETS=(
   st2_admin_password
   ch_admin_password
   authelia_local_admin_password
+  holmes_api_key
 )
 
 # Tajne koje unosi administrator (prazne dok se ne unesu)
@@ -1651,6 +1652,7 @@ EOF_USERS
         -e "s|__HYDRA_DOMAIN__|$(sed_escape "${HYDRA_DOMAIN}")|g" \
         -e "s|__HYDRA_ZABBIX_WEB_URL__|$(sed_escape "${ZABBIX_WEB_URL}")|g" \
         -e "s|__HYDRA_AI_MODEL__|$(sed_escape "${AI_LLM_MODEL}")|g" \
+        -e "s|__HYDRA_HOLMES_API_KEY__|$(sed_escape "$(cat "${SECRETS_DIR}/holmes_api_key" 2>/dev/null || true)")|g" \
         "${wf}" > "${RUNTIME_DIR}/keep/workflows/$(basename "${wf}")"
     chmod 644 "${RUNTIME_DIR}/keep/workflows/$(basename "${wf}")"
     ok "runtime/keep/workflows/$(basename "${wf}")"

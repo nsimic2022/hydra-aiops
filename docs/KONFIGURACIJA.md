@@ -225,6 +225,7 @@ Opcija 1 (preuzima nove slike dok ste online) i Opcija 2 (novi offline paket).
 | `superset_secret_key` | superset | ne menjati: šifruje lozinke izvora podataka |
 | `keep_nextauth_secret` | keep-ui, keep-api | |
 | `keep_zabbix_api_key` | keep-api, Zabbix media type | ključ u parametru `keepApiKey` |
+| `holmes_api_key` | holmes, portal, Keep workflow, diag | HolmesGPT odgovara samo uz ovaj ključ (`X-API-Key`); generiše se sam |
 | `authelia_jwt_secret`, `authelia_session_secret`, `authelia_storage_encryption_key` | authelia | promena ključa za skladište briše TOTP registracije |
 | `ch_ro_password` | holmes, superset, portal | ClickHouse `hydra_ro` |
 | `ch_writer_password` | vector | ClickHouse `hydra_writer` |
@@ -803,3 +804,18 @@ sudo docker compose logs --tail 200 -f <servis>
 sudo ./install.sh 3
 curl -sk https://portal.hydra.firma.lan/api/status   # (zahteva prijavu; lakše iz pregledača)
 ```
+
+## Chat sa HolmesGPT-om (INVESTIGATION)
+
+Portal pita HolmesGPT preko `POST /api/ask/stream` (NDJSON, jedan događaj po redu) i prikazuje
+korake istrage uživo: koji alat radi, tačan upit i skraćeni rezultat (klik „UPIT I REZULTAT“).
+
+| Šta | Kako |
+|---|---|
+| **Red čekanja** | lokalni CPU model radi jedno pitanje u isto vreme (`OLLAMA_NUM_PARALLEL`); ostala čekaju u redu i to piše u chat-u i u naslovu (HOLMESGPT RADI · N min · K ČEKA). Ručno: `HOLMES_PORTAL_PARALLEL` u `.env`. |
+| **PREKINI** | zatvara vezu; portal odmah prekida i HolmesGPT (posle tekućeg koraka modela). |
+| **REŽIM: BRZO / DETALJNO** | `behavior_controls`: Brzo = bez faze planiranja; Detaljno = HolmesGPT prvo napravi plan. Pamti se u pregledaču. |
+| **Prikaz odgovora** | Markdown (naslovi, liste, tabele, kod) gradi se samo DOM-om, bez `innerHTML`; dugmad KOPIRAJ. |
+| **Starija verzija HolmesGPT-a** | ako ne šalje događaje (nema SSE), portal prikaže ceo odgovor odjednom. |
+| **Odobravanje akcija** | ne postoji: HolmesGPT je samo za čitanje; ako bi ikad tražio odobrenje, istraga se prekida. |
+

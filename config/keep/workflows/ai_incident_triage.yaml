@@ -82,6 +82,8 @@ workflow:
           timeout: 900
           headers:
             Content-Type: "application/json"
+            # Ključ upisuje install.sh iz secrets/holmes_api_key (runtime/ kopija, nije na git-u)
+            X-API-Key: "__HYDRA_HOLMES_API_KEY__"
           body:
             ask: |
               Ti si L2/L3 SRE asistent u zatvorenom (air-gapped) data centru.

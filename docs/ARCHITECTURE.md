@@ -274,7 +274,7 @@ flowchart LR
 | StackStorm *(opciono)* | 🐳 ~16 kontejnera | Hydra server (profil `stackstorm`) | 80 (st2web) | preko Traefika (`st2.`), samo admini | MongoDB/RabbitMQ/Redis na mreži `hydra_automation` |
 | Keep UI | 🐳 kontejner | Hydra server | 3000 | preko Traefika (`keep.`) | ne |
 | Keep API | 🐳 kontejner | Hydra server | 8080 | preko Traefika (`keep-api.`, samo webhook) | u PostgreSQL |
-| HolmesGPT | 🐳 kontejner | Hydra server | 5050 | ❌ **nikad** (nema autentifikaciju) | ne |
+| HolmesGPT | 🐳 kontejner | Hydra server | 5050 | ❌ **nikad** (samo interno, uz API ključ `holmes_api_key`) | ne |
 | NetBox + worker | 🐳 2 kontejnera **ili postojeći NetBox** | Hydra server (profil `localnetbox`) ili NetBox server | 8080 / 443 | lokalno preko Traefika (`netbox.`); spoljni ima svoju adresu | u PostgreSQL + media volume |
 | Superset + init | 🐳 2 kontejnera | Hydra server | 8088 | preko Traefika (`superset.`) | u PostgreSQL |
 | Vector | 🐳 kontejner | Hydra server | 514, 8687, 8686 (API) | ✅ 514 i 8687 na hostu (za logove) | disk buffer (volume) |

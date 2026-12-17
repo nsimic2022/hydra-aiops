@@ -42,6 +42,10 @@ fi
 OPENAI_API_KEY="$(read_secret llm_api_key)"
 export OPENAI_API_KEY="${OPENAI_API_KEY:-none}"
 
+# --- API ključ: HolmesGPT odgovara samo onima koji ga znaju (portal, Keep, diag) ---
+HOLMES_API_KEY="$(read_secret holmes_api_key)"
+if [ -n "${HOLMES_API_KEY}" ]; then export HOLMES_API_KEY; else unset HOLMES_API_KEY; fi
+
 # --- Zabbix -------------------------------------------------------------------
 ZABBIX_TOKEN="$(read_secret zabbix_api_token)"
 export ZABBIX_TOKEN

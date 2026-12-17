@@ -116,9 +116,13 @@ q = ("Pronađi u ClickHouse tabeli hydra.logs log čija poruka sadrži šifru %s
      "WHERE message LIKE '%%%s%%' AND received_at > now() - INTERVAL 1 HOUR LIMIT 5 . "
      "Odgovori kratko na srpskom: vreme, host, app i ceo tekst poruke. "
      "Ako upit ne vrati nijedan red, napiši da ga nema." % (code, code))
+hdr = {"Content-Type": "application/json"}
+try:
+    hdr["X-API-Key"] = open("/run/secrets/holmes_api_key").read().strip()
+except OSError:
+    pass
 req = urllib.request.Request("http://127.0.0.1:5050/api/chat",
-                             data=json.dumps({"ask": q}).encode(),
-                             headers={"Content-Type": "application/json"})
+                             data=json.dumps({"ask": q}).encode(), headers=hdr)
 try:
     d = json.load(urllib.request.urlopen(req, timeout=900))
 except Exception as e:
@@ -327,6 +331,21 @@ step "9. HolmesGPT i LLM (${AI_ENGINE:-vllm}, ${AI_MODE:-external})"
 if running holmes; then
   if dc exec -T holmes python3 -c 'import urllib.request; urllib.request.urlopen("http://127.0.0.1:5050/healthz", timeout=5)' >/dev/null 2>&1; then
     ok "HolmesGPT radi"
+    # Zahtev BEZ ključa mora biti odbijen (401) — inače svaki kontejner u mreži može da ga koristi
+    auth_code="$(dc exec -T holmes python3 -c '
+import urllib.request, urllib.error
+r = urllib.request.Request("http://127.0.0.1:5050/api/chat", data=b"{}", headers={"Content-Type": "application/json"})
+try:
+    urllib.request.urlopen(r, timeout=10); print(200)
+except urllib.error.HTTPError as e:
+    print(e.code)
+except Exception:
+    print(0)' 2>/dev/null | tr -dc '0-9')"
+    case "${auth_code}" in
+      401|403) ok "HolmesGPT API traži ključ (holmes_api_key)" ;;
+      0|"")    warn "Ne mogu da proverim zaštitu HolmesGPT API-ja" ;;
+      *)       warn "HolmesGPT API ne traži ključ (odgovor ${auth_code}) — ova verzija možda ne podržava HOLMES_API_KEY; posle hydra update: hydra restart holmes" ;;
+    esac
   else
     bad "HolmesGPT ne odgovara → sudo docker compose logs holmes --tail 40"
   fi

@@ -641,12 +641,65 @@ def refresher() -> None:
 # Zaštita: samo zahtevi sa sopstvene strane (Origin), ograničena veličina, najviše
 # HOLMES_MAX_PARALLEL istovremenih pitanja; ispred svega je Authelia prijava.
 HOLMES_URL = ENV("HOLMES_URL", "http://holmes:5050").rstrip("/")
-HOLMES_TIMEOUT = 600            # istraga sa više alata ume da traje nekoliko minuta
-HOLMES_MAX_PARALLEL = 2
+HOLMES_TIMEOUT = 600            # najduža tišina između dva događaja (jedan korak modela na CPU-u)
 ASK_MAX_CHARS = 4000
 ASK_MAX_BODY = 2 * 1024 * 1024  # istorija razgovora (sa rezultatima alata) ume da bude velika
+ASK_QUEUE_MAX_S = 900           # najduže čekanje u redu pre odustajanja
 SKILLS_DIR = "/hydra/skills"
-_HOLMES_SLOTS = threading.BoundedSemaphore(HOLMES_MAX_PARALLEL)
+
+
+def _holmes_parallel() -> int:
+    """Koliko pitanja iz portala sme istovremeno. Lokalni CPU model radi jedno po jedno
+    (OLLAMA_NUM_PARALLEL), pa portal ostala pitanja drži u redu i to jasno prikazuje."""
+    raw = ENV("HOLMES_PORTAL_PARALLEL", "")
+    if not raw and AI_MODE == "local" and AI_ENGINE == "ollama":
+        raw = ENV("OLLAMA_NUM_PARALLEL", "1")
+    try:
+        return max(1, min(4, int(raw or "2")))
+    except ValueError:
+        return 2
+
+
+HOLMES_MAX_PARALLEL = _holmes_parallel()
+_HOLMES_SLOTS = threading.Semaphore(HOLMES_MAX_PARALLEL)
+_ASK_LOCK = threading.Lock()
+_ASK_ACTIVE: dict[int, float] = {}    # id pitanja → početak (samo trajanje, bez sadržaja)
+_ASK_WAITING: dict[int, float] = {}
+_ASK_SEQ = [0]
+
+
+def _holmes_api_key() -> str:
+    try:
+        with open("/run/secrets/holmes_api_key", encoding="utf-8") as handle:
+            return handle.read().strip()
+    except OSError:
+        return ""
+
+
+def _holmes_headers() -> dict[str, str]:
+    headers = {"Content-Type": "application/json"}
+    key = _holmes_api_key()
+    if key:
+        headers["X-API-Key"] = key
+    return headers
+
+
+def ask_queue_state() -> dict[str, Any]:
+    now = time.time()
+    with _ASK_LOCK:
+        active = list(_ASK_ACTIVE.values())
+        waiting = len(_ASK_WAITING)
+    return {"slots": HOLMES_MAX_PARALLEL, "active": len(active), "waiting": waiting,
+            "oldest_s": int(now - min(active)) if active else 0}
+
+
+def behavior_for(mode: str) -> dict[str, bool] | None:
+    """Brzo = bez faze planiranja (TodoWrite); Detaljno = sa planiranjem."""
+    if mode == "fast":
+        return {"todowrite_instructions": False, "todowrite_reminder": False}
+    if mode == "deep":
+        return {"todowrite_instructions": True, "todowrite_reminder": True}
+    return None
 
 
 def list_skills() -> list[dict[str, str]]:
@@ -677,7 +730,7 @@ def ask_holmes(question: str, history: list[Any] | None) -> tuple[int, dict[str,
     if history:
         payload["conversation_history"] = history
     req = urllib.request.Request(f"{HOLMES_URL}/api/chat", data=json.dumps(payload).encode(),
-                                 headers={"Content-Type": "application/json"}, method="POST")
+                                 headers=_holmes_headers(), method="POST")
     try:
         with urllib.request.urlopen(req, timeout=HOLMES_TIMEOUT) as resp:
             data = json.loads(resp.read().decode("utf-8", "replace"))
@@ -697,6 +750,143 @@ def ask_holmes(question: str, history: list[Any] | None) -> tuple[int, dict[str,
         "conversation_history": data.get("conversation_history") or [],
         "tool_calls": tools,
     }
+
+
+class ClientGone(Exception):
+    """Korisnik je prekinuo (dugme PREKINI ili zatvorena stranica)."""
+
+
+def _short(value: Any, limit: int) -> str:
+    if value is None:
+        return ""
+    text = value if isinstance(value, str) else json.dumps(value, ensure_ascii=False, default=str)
+    return text if len(text) <= limit else text[:limit] + " …"
+
+
+def _sse_events(resp: Any):
+    """Čita SSE (event:/data:) liniju po liniju i vraća (ime, podaci)."""
+    event, data = "message", []
+    while True:
+        raw = resp.readline()
+        if not raw:
+            break
+        line = raw.decode("utf-8", "replace").rstrip("\r\n")
+        if line == "":
+            if data:
+                payload = "\n".join(data)
+                try:
+                    yield event, json.loads(payload)
+                except ValueError:
+                    yield event, {"raw": payload}
+            event, data = "message", []
+        elif line.startswith("event:"):
+            event = line[6:].strip()
+        elif line.startswith("data:"):
+            data.append(line[5:].lstrip())
+    if data:
+        try:
+            yield event, json.loads("\n".join(data))
+        except ValueError:
+            pass
+
+
+def _shutdown_resp(resp: Any) -> None:
+    """Prekida čitanje odgovora iz druge niti (korisnik je kliknuo PREKINI)."""
+    try:
+        sock = resp.fp.raw._sock  # noqa: SLF001 — http.client nema javni pristup soketu
+        sock.shutdown(socket.SHUT_RDWR)
+    except Exception:  # noqa: BLE001
+        pass
+
+
+def ask_holmes_stream(question: str, history: list[Any] | None, mode: str, emit, ctl: dict[str, Any] | None = None) -> None:
+    """Pitanje HolmesGPT-u sa stream=true; događaje prevodi u kratke JSON redove za portal."""
+    payload: dict[str, Any] = {"ask": question, "stream": True}
+    if history:
+        payload["conversation_history"] = history
+    controls = behavior_for(mode)
+    if controls:
+        payload["behavior_controls"] = controls
+    req = urllib.request.Request(f"{HOLMES_URL}/api/chat", data=json.dumps(payload).encode(),
+                                 headers=_holmes_headers(), method="POST")
+    t0 = time.time()
+    tools: list[dict[str, str]] = []
+    names: dict[str, str] = {}
+    try:
+        resp = urllib.request.urlopen(req, timeout=HOLMES_TIMEOUT)
+    except urllib.error.HTTPError as exc:
+        detail = exc.read().decode("utf-8", "replace")[:400]
+        msg = "HolmesGPT odbija API ključ (secrets/holmes_api_key)" if exc.code == 401 else f"HolmesGPT je vratio HTTP {exc.code}"
+        emit({"type": "error", "error": msg, "detail": detail})
+        return
+    except (urllib.error.URLError, TimeoutError, OSError) as exc:
+        emit({"type": "error", "error": "HolmesGPT nije dostupan", "detail": str(exc)[:300]})
+        return
+    if ctl is not None:
+        ctl["resp"] = resp
+        if ctl["gone"].is_set():
+            resp.close()
+            return
+    meta = {"model": ENV("AI_LLM_MODEL", ""), "mode": mode or "default"}
+    try:
+        ctype = resp.headers.get("Content-Type", "")
+        if "event-stream" not in ctype:
+            # Starija verzija bez streaming-a: ceo odgovor odjednom
+            try:
+                data = json.loads(resp.read().decode("utf-8", "replace"))
+            except ValueError:
+                emit({"type": "error", "error": "HolmesGPT je vratio neočekivan odgovor"})
+                return
+            for t in data.get("tool_calls") or []:
+                if isinstance(t, dict):
+                    tools.append({"tool": str(t.get("tool_name", "")), "description": _short(t.get("description"), 300)})
+            meta["duration_s"] = int(time.time() - t0)
+            meta["streamed"] = False
+            emit({"type": "done", "analysis": str(data.get("analysis") or ""),
+                  "conversation_history": data.get("conversation_history") or [], "tool_calls": tools, "meta": meta})
+            return
+        for name, d in _sse_events(resp):
+            if not isinstance(d, dict):
+                continue
+            if name == "start_tool_calling":
+                tid = str(d.get("id", ""))
+                names[tid] = str(d.get("tool_name", ""))
+                emit({"type": "tool_start", "id": tid, "tool": names[tid]})
+            elif name == "tool_calling_result":
+                tid = str(d.get("tool_call_id", ""))
+                res = d.get("result") if isinstance(d.get("result"), dict) else {}
+                tool = str(d.get("name") or names.get(tid, ""))
+                desc = _short(d.get("description"), 300)
+                status = str(res.get("status", ""))
+                body = res.get("error") if res.get("error") else res.get("data")
+                tools.append({"tool": tool, "description": desc})
+                emit({"type": "tool_end", "id": tid, "tool": tool, "description": desc, "status": status,
+                      "params": _short(res.get("params"), 600), "preview": _short(body, 3000)})
+            elif name == "ai_message":
+                text = str(d.get("content") or d.get("reasoning") or "").strip()
+                if text:
+                    emit({"type": "thought", "content": _short(text, 2000)})
+            elif name == "conversation_history_compaction_start":
+                emit({"type": "info", "text": "Sažimam dugu istoriju razgovora…"})
+            elif name == "approval_required":
+                emit({"type": "error", "error": "HolmesGPT je tražio odobrenje za akciju — Hydra je samo za čitanje, istraga je prekinuta."})
+                return
+            elif name == "error":
+                emit({"type": "error", "error": str(d.get("msg") or d.get("description") or "greška u HolmesGPT-u")[:500]})
+                return
+            elif name == "ai_answer_end":
+                meta["duration_s"] = int(time.time() - t0)
+                meta["streamed"] = True
+                emit({"type": "done", "analysis": str(d.get("analysis") or ""),
+                      "conversation_history": d.get("conversation_history") or [], "tool_calls": tools, "meta": meta})
+                return
+        emit({"type": "error", "error": "HolmesGPT je prekinuo odgovor pre kraja"})
+    except (TimeoutError, OSError) as exc:
+        if ctl is not None and ctl["gone"].is_set():
+            raise ClientGone() from exc
+        emit({"type": "error", "error": "HolmesGPT predugo ne odgovara", "detail": str(exc)[:200]})
+    finally:
+        resp.close()
 
 
 # -----------------------------------------------------------------------------
@@ -812,6 +1002,7 @@ class Handler(BaseHTTPRequestHandler):
             with _LOCK:
                 snap = dict(_SNAPSHOT)
             snap["age_s"] = max(0, int(time.time()) - int(snap.get("generated_at", 0)))
+            snap["holmes_queue"] = ask_queue_state()
             self._send(200, json.dumps(snap, ensure_ascii=False).encode(), "application/json; charset=utf-8")
             return
         if path in STATIC_FILES:
@@ -838,36 +1029,53 @@ class Handler(BaseHTTPRequestHandler):
             origin = "{0.scheme}://{0.netloc}".format(urllib.parse.urlparse(referer)) if referer else ""
         return bool(host) and urllib.parse.urlparse(origin).netloc == host
 
-    def do_POST(self) -> None:  # noqa: N802
-        path = urllib.parse.urlparse(self.path).path
-        if path != "/api/ask":
-            self._send(int(HTTPStatus.METHOD_NOT_ALLOWED), b"method not allowed\n", "text/plain")
-            return
+    def _read_ask(self) -> tuple[str, list[Any] | None, str] | None:
+        """Zajednička provera za /api/ask i /api/ask/stream; None = odgovor je već poslat."""
         if not self._same_origin():
             self._json(403, {"error": "zahtev nije sa Hydra portala"})
-            return
+            return None
         if not (self.headers.get("Content-Type") or "").startswith("application/json"):
             self._json(415, {"error": "očekuje se application/json"})
-            return
+            return None
         try:
             length = int(self.headers.get("Content-Length") or 0)
         except ValueError:
             length = 0
         if length <= 0 or length > ASK_MAX_BODY:
             self._json(413, {"error": "zahtev je prazan ili prevelik"})
-            return
+            return None
         try:
             body = json.loads(self.rfile.read(length).decode("utf-8"))
         except (ValueError, UnicodeDecodeError):
             self._json(400, {"error": "neispravan JSON"})
-            return
+            return None
+        if not isinstance(body, dict):
+            self._json(400, {"error": "neispravan JSON"})
+            return None
         question = str(body.get("ask") or "").strip()
         history = body.get("history")
+        mode = str(body.get("mode") or "")
+        if mode not in ("fast", "deep"):
+            mode = ""
         if not question or len(question) > ASK_MAX_CHARS:
             self._json(400, {"error": f"pitanje mora imati 1–{ASK_MAX_CHARS} znakova"})
-            return
+            return None
         if history is not None and not isinstance(history, list):
             history = None
+        return question, history, mode
+
+    def do_POST(self) -> None:  # noqa: N802
+        path = urllib.parse.urlparse(self.path).path
+        if path == "/api/ask/stream":
+            self._ask_stream()
+            return
+        if path != "/api/ask":
+            self._send(int(HTTPStatus.METHOD_NOT_ALLOWED), b"method not allowed\n", "text/plain")
+            return
+        parsed = self._read_ask()
+        if parsed is None:
+            return
+        question, history, _mode = parsed
         if not _HOLMES_SLOTS.acquire(blocking=False):
             self._json(429, {"error": "HolmesGPT već odgovara na druga pitanja — pokušajte za minut"})
             return
@@ -876,6 +1084,80 @@ class Handler(BaseHTTPRequestHandler):
         finally:
             _HOLMES_SLOTS.release()
         self._json(code, result)
+
+    def _ask_stream(self) -> None:
+        """NDJSON: jedan JSON objekat po redu (queue, tool_start, tool_end, thought, info, done, error)."""
+        parsed = self._read_ask()
+        if parsed is None:
+            return
+        question, history, mode = parsed
+        self.send_response(200)
+        self.send_header("Content-Type", "application/x-ndjson; charset=utf-8")
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("X-Accel-Buffering", "no")
+        self.send_header("Connection", "close")
+        for key, value in SECURITY_HEADERS.items():
+            self.send_header(key, value)
+        self.end_headers()
+        self.close_connection = True
+
+        ctl: dict[str, Any] = {"resp": None, "gone": threading.Event(), "done": threading.Event(),
+                               "last": time.time(), "wlock": threading.Lock()}
+
+        def emit(obj: dict[str, Any]) -> None:
+            if ctl["gone"].is_set():
+                raise ClientGone()
+            try:
+                with ctl["wlock"]:
+                    self.wfile.write((json.dumps(obj, ensure_ascii=False) + "\n").encode("utf-8"))
+                    self.wfile.flush()
+                    ctl["last"] = time.time()
+            except (BrokenPipeError, ConnectionResetError, OSError) as exc:
+                ctl["gone"].set()
+                raise ClientGone() from exc
+
+        def guard() -> None:
+            """Svakih 15 s tišine pošalje "tick"; ako korisnik više nije tu, prekida HolmesGPT."""
+            while not ctl["done"].wait(1):
+                if time.time() - ctl["last"] < 15:
+                    continue
+                try:
+                    emit({"type": "tick"})
+                except ClientGone:
+                    if ctl["resp"] is not None:
+                        _shutdown_resp(ctl["resp"])
+                    return
+
+        threading.Thread(target=guard, name="ask-guard", daemon=True).start()
+
+        with _ASK_LOCK:
+            _ASK_SEQ[0] += 1
+            me = _ASK_SEQ[0]
+            _ASK_WAITING[me] = time.time()
+        got = False
+        try:
+            t_wait = time.time()
+            while not _HOLMES_SLOTS.acquire(timeout=3):
+                waited = int(time.time() - t_wait)
+                if waited > ASK_QUEUE_MAX_S:
+                    emit({"type": "error", "error": "HolmesGPT je predugo zauzet — pokušajte kasnije"})
+                    return
+                emit({"type": "queue", "waited_s": waited, **ask_queue_state()})
+            got = True
+            with _ASK_LOCK:
+                _ASK_WAITING.pop(me, None)
+                _ASK_ACTIVE[me] = time.time()
+            emit({"type": "start", "slots": HOLMES_MAX_PARALLEL})
+            ask_holmes_stream(question, history, mode, emit, ctl)
+        except ClientGone:
+            pass  # korisnik je prekinuo; veza ka HolmesGPT-u se zatvara u ask_holmes_stream
+        finally:
+            ctl["done"].set()
+            with _ASK_LOCK:
+                _ASK_WAITING.pop(me, None)
+                _ASK_ACTIVE.pop(me, None)
+            if got:
+                _HOLMES_SLOTS.release()
 
     def _method_not_allowed(self) -> None:
         self._send(int(HTTPStatus.METHOD_NOT_ALLOWED), b"method not allowed\n", "text/plain")

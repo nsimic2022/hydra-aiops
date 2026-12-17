@@ -317,6 +317,7 @@ services:
     secrets:
       - ch_ro_password
       - llm_api_key
+      - holmes_api_key
     volumes:
       - ./config/portal:/app:ro
       - ./certs/trusted:/hydra/trusted:ro
@@ -478,6 +479,7 @@ services:
       - ch_ro_password
       - llm_api_key
       - kubeconfig
+      - holmes_api_key
     volumes:
       - ./config/holmes/holmes-entrypoint.sh:/hydra/holmes-entrypoint.sh:ro
       - ./config/holmes/config.yaml:/etc/holmes/config.yaml:ro
@@ -1118,6 +1120,9 @@ secrets:
   # Administrator lokalnog ClickHouse-a (samo profil "localch")
   ch_admin_password:
     file: ./secrets/ch_admin_password
+  # Portal, Keep i diag → HolmesGPT (X-API-Key); generiše se sam
+  holmes_api_key:
+    file: ./secrets/holmes_api_key
   # Uneti ručno tokom instalacije
   zabbix_api_token:
     file: ./secrets/zabbix_api_token

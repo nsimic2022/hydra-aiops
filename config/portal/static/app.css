@@ -328,6 +328,62 @@ a { color: inherit; }
 .ask-send:disabled { opacity: .5; cursor: wait; }
 .ask-new { border: 1px solid var(--line-d); background: var(--card-3); color: var(--text); }
 .ask-new:hover { border-color: #8a94a6; }
+.ask-mode { padding: 0 16px; min-height: 24px; flex: 1; border-radius: 10px; cursor: pointer; font-size: 11px; letter-spacing: .1em; font-weight: 700;
+  border: 1px solid var(--line-d); background: var(--card-3); color: var(--text-2); }
+.ask-mode.deep { color: var(--accent-2); border-color: var(--accent-line); }
+.ask-mode:hover { border-color: #8a94a6; color: var(--text); }
+.ask-stop { padding: 0 16px; min-height: 24px; flex: 1; border-radius: 10px; cursor: pointer; font-size: 12px; letter-spacing: .12em; font-weight: 700;
+  border: 1px solid #a14848; background: #3a1c1c; color: #ffd6d6; }
+.ask-stop:hover { background: #4d2323; }
+.ask-stop[hidden] { display: none; }
+
+/* --- Odgovor HolmesGPT-a: Markdown, koraci istrage, kopiranje --- */
+.msg .md { white-space: normal; }
+.md-p { margin: 0 0 10px; }
+.md-p:last-child { margin-bottom: 0; }
+.md-h { font-weight: 700; color: var(--text); margin: 12px 0 6px; letter-spacing: .02em; }
+.md-h:first-child { margin-top: 0; }
+.md-h1 { font-size: 17px; } .md-h2 { font-size: 16px; } .md-h3, .md-h4 { font-size: 15px; color: var(--accent-2); }
+.md-list { margin: 4px 0 10px; padding-left: 22px; }
+.md-list li { margin: 3px 0; }
+.md-code { font-family: var(--mono); font-size: .92em; background: var(--card-2); border: 1px solid var(--line-c); border-radius: 5px; padding: 1px 5px; }
+.md-pre { position: relative; margin: 6px 0 10px; }
+.md-pre pre, .st-more pre { margin: 0; white-space: pre-wrap; word-break: break-word; font-family: var(--mono); font-size: 12.5px; line-height: 1.5;
+  background: var(--card-2); border: 1px solid var(--line-c); border-radius: 8px; padding: 10px 12px; max-height: 340px; overflow: auto; }
+.md-pre .copy-btn { position: absolute; top: 6px; right: 6px; }
+.md-table-wrap { overflow-x: auto; margin: 6px 0 10px; }
+.md-table { border-collapse: collapse; font-size: 13.5px; min-width: 50%; }
+.md-table th, .md-table td { border: 1px solid var(--line-c); padding: 5px 10px; text-align: left; vertical-align: top; }
+.md-table th { background: var(--card-2); color: var(--accent-2); font-weight: 700; }
+.copy-btn { font-size: 10.5px; letter-spacing: .1em; font-weight: 700; padding: 3px 8px; border-radius: 6px; cursor: pointer;
+  border: 1px solid var(--line-d); background: var(--card-3); color: var(--text-2); }
+.copy-btn:hover { color: var(--text); border-color: #8a94a6; }
+.msg-meta { display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap; margin-top: 10px;
+  padding-top: 8px; border-top: 1px solid var(--line-c); font-size: 11.5px; color: var(--text-3); white-space: normal; }
+.msg-note { margin-top: 8px; font-size: 12px; color: var(--text-3); letter-spacing: .08em; }
+.msg.live .thinking { margin-bottom: 8px; }
+.steps { margin-top: 10px; white-space: normal; }
+.steps > summary { font-size: 11.5px; letter-spacing: .12em; color: var(--accent-2); cursor: pointer; }
+.step-list { display: flex; flex-direction: column; gap: 5px; margin-top: 8px; }
+.step { border: 1px solid var(--line-c); border-radius: 8px; padding: 6px 10px; background: var(--card-2); font-size: 13px; }
+.step-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 8px; }
+.st-ic { width: 14px; text-align: center; font-weight: 700; }
+.step.run .st-ic { color: var(--c-ai); animation: pulse 1.2s ease-in-out infinite; }
+.step.ok .st-ic { color: #4cc38a; }
+.step.bad { border-color: #7a2e2e; }
+.step.bad .st-ic { color: #ff7b7b; }
+.st-name { font-size: 12px; color: var(--text); font-weight: 700; }
+.st-desc { color: var(--text-2); }
+.st-desc.dim { color: var(--text-3); }
+.step.thought { color: var(--text-2); font-style: italic; border-style: dashed; }
+.step.info { color: var(--text-3); border-style: dashed; }
+.st-more { margin-top: 6px; }
+.st-more > summary { font-size: 10.5px; letter-spacing: .12em; color: var(--text-3); cursor: pointer; }
+.st-more > summary:hover { color: var(--accent-2); }
+.st-lbl { display: flex; align-items: center; gap: 8px; font-size: 10.5px; letter-spacing: .12em; color: var(--text-3); margin: 8px 0 4px; }
+.busy-pill { font-size: 10.5px; letter-spacing: .12em; padding: 2px 9px; border-radius: 999px; border: 1px solid var(--line-d); white-space: nowrap; }
+.busy-pill.free { color: var(--text-3); }
+.busy-pill.run { color: #e9dcff; border-color: var(--c-ai); background: #2b2050; }
 /* Skill-ovi: ista širina kao desni panel Incidents */
 .ask-skills { padding: 14px 14px; background: var(--card-3); border-left: 1px solid var(--line-2); max-height: 420px; overflow-y: auto; }
 .ask-skills::-webkit-scrollbar, .ask-log::-webkit-scrollbar { width: 7px; }

@@ -970,6 +970,7 @@
     status = s;
     const m = s.metrics || {};
     updateHolmesBusy(m);
+    updateAskBusy(s.holmes_queue);
     applyStatus(s);
     renderIncidents(s);
     if (openDetailId) openDrawer(openDetailId, true);   // osveži detalje ako su otvoreni
@@ -1068,6 +1069,190 @@
   let SKILLS = [];                 // učitani skill-ovi (zajednički za sve chat-ove)
   const chats = [];                // svi chat-ovi (glavni + po incidentu)
 
+  // ---------------------------------------------------------------------------
+  // Chat pomoćnici: bezbedan Markdown (samo DOM, bez innerHTML), kopiranje,
+  // koraci istrage uživo, režim Brzo/Detaljno, stanje reda HolmesGPT-a
+  // ---------------------------------------------------------------------------
+  function durShort(s) {
+    s = Math.max(0, Math.round(s || 0));
+    if (s < 60) return `${s} s`;
+    if (s < 3600) return `${Math.floor(s / 60)} min ${String(s % 60).padStart(2, "0")} s`;
+    return `${Math.floor(s / 3600)} h ${Math.round((s % 3600) / 60)} min`;
+  }
+
+  function mdInline(parent, text) {
+    const re = /(`[^`\n]+`|\*\*[^*\n]+\*\*)/g;
+    let last = 0, m;
+    while ((m = re.exec(text))) {
+      if (m.index > last) parent.append(document.createTextNode(text.slice(last, m.index)));
+      const tok = m[0];
+      parent.append(tok[0] === "`" ? hel("code", "md-code", tok.slice(1, -1)) : hel("strong", "", tok.slice(2, -2)));
+      last = m.index + tok.length;
+    }
+    if (last < text.length) parent.append(document.createTextNode(text.slice(last)));
+  }
+
+  async function copyText(text, btn) {
+    let ok = false;
+    try {
+      if (navigator.clipboard && window.isSecureContext) { await navigator.clipboard.writeText(text); ok = true; }
+    } catch (err) { ok = false; }
+    if (!ok) {
+      const ta = hel("textarea"); ta.value = text; ta.setAttribute("readonly", "");
+      ta.style.position = "fixed"; ta.style.opacity = "0"; document.body.append(ta); ta.select();
+      try { ok = document.execCommand("copy"); } catch (err) { ok = false; }
+      ta.remove();
+    }
+    const old = btn.textContent;
+    btn.textContent = ok ? "KOPIRANO ✓" : "NIJE USPELO";
+    setTimeout(() => { btn.textContent = old; }, 1500);
+  }
+  function copyBtn(getText, label = "KOPIRAJ") {
+    const b = hel("button", "copy-btn mono", label);
+    b.type = "button";
+    b.addEventListener("click", (ev) => { ev.stopPropagation(); copyText(getText(), b); });
+    return b;
+  }
+
+  const MD_SPECIAL = /^\s*(```|#{1,4}\s|[-*•]\s+|\d+[.)]\s+)/;
+  const mdIsSep = (l) => /^\s*\|?\s*:?-{2,}:?\s*(\|\s*:?-{2,}:?\s*)*\|?\s*$/.test(l || "");
+  const mdCells = (l) => l.trim().replace(/^\|/, "").replace(/\|$/, "").split("|").map((c) => c.trim());
+  function renderMd(text) {
+    const box = hel("div", "md");
+    const lines = String(text || "").replace(/\r/g, "").split("\n");
+    let i = 0;
+    const isTable = (k) => lines[k].includes("|") && k + 1 < lines.length && mdIsSep(lines[k + 1]);
+    while (i < lines.length) {
+      const l = lines[i];
+      if (/^\s*```/.test(l)) {
+        const buf = [];
+        i++;
+        while (i < lines.length && !/^\s*```/.test(lines[i])) buf.push(lines[i++]);
+        i++;
+        const code = buf.join("\n");
+        const wrap = hel("div", "md-pre");
+        wrap.append(copyBtn(() => code), hel("pre", "", code));
+        box.append(wrap);
+        continue;
+      }
+      const h = l.match(/^\s*(#{1,4})\s+(.*)$/);
+      if (h) { const el = hel("div", `md-h md-h${h[1].length}`); mdInline(el, h[2]); box.append(el); i++; continue; }
+      if (isTable(i)) {
+        const tbl = hel("table", "md-table");
+        const tr = hel("tr");
+        for (const c of mdCells(l)) { const th = hel("th"); mdInline(th, c); tr.append(th); }
+        tbl.append(tr);
+        i += 2;
+        while (i < lines.length && lines[i].includes("|") && lines[i].trim()) {
+          const r = hel("tr");
+          for (const c of mdCells(lines[i])) { const td = hel("td"); mdInline(td, c); r.append(td); }
+          tbl.append(r);
+          i++;
+        }
+        const wrap = hel("div", "md-table-wrap");
+        wrap.append(tbl);
+        box.append(wrap);
+        continue;
+      }
+      if (/^\s*[-*•]\s+/.test(l) || /^\s*\d+[.)]\s+/.test(l)) {
+        const ordered = /^\s*\d+[.)]\s+/.test(l);
+        const re = ordered ? /^\s*\d+[.)]\s+/ : /^\s*[-*•]\s+/;
+        const list = hel(ordered ? "ol" : "ul", "md-list");
+        while (i < lines.length && re.test(lines[i])) {
+          const li = hel("li");
+          mdInline(li, lines[i].replace(re, ""));
+          list.append(li);
+          i++;
+        }
+        box.append(list);
+        continue;
+      }
+      if (!l.trim()) { i++; continue; }
+      const p = hel("p", "md-p");
+      let first = true;
+      while (i < lines.length && lines[i].trim() && !MD_SPECIAL.test(lines[i]) && !isTable(i)) {
+        if (!first) p.append(hel("br"));
+        mdInline(p, lines[i++]);
+        first = false;
+      }
+      box.append(p);
+    }
+    return box;
+  }
+
+  // Koraci istrage: alat → ✓/✗ → klik otvara tačan upit i (skraćeni) rezultat
+  function stepsBox(open) {
+    const d = hel("details", "steps");
+    d.open = open;
+    const sum = hel("summary", "mono", "KORACI ISTRAGE");
+    const list = hel("div", "step-list");
+    d.append(sum, list);
+    const rows = new Map();
+    const count = () => {
+      const all = [...rows.values()];
+      sum.textContent = `KORACI ISTRAGE · ${all.filter((r) => r.done).length}/${all.length} ${all.length === 1 ? "alat" : "alata"}`;
+    };
+    function start(id, tool) {
+      const row = hel("div", "step run");
+      const head = hel("div", "step-head");
+      head.append(hel("span", "st-ic", "…"), hel("span", "st-name mono", tool || "alat"));
+      row.append(head);
+      list.append(row);
+      rows.set(id, { row, head, done: false });
+      count();
+    }
+    function end(ev) {
+      if (!rows.has(ev.id)) start(ev.id, ev.tool);
+      const r = rows.get(ev.id);
+      r.done = true;
+      const bad = ev.status === "error" || ev.status === "failed";
+      const empty = ev.status === "no_data";
+      r.row.className = `step ${bad ? "bad" : "ok"}`;
+      r.head.querySelector(".st-ic").textContent = bad ? "✗" : (empty ? "○" : "✓");
+      if (ev.description) r.head.append(hel("span", "st-desc", ev.description));
+      if (empty) r.head.append(hel("span", "st-desc dim", "(nema podataka)"));
+      if (ev.params || ev.preview) {
+        const more = hel("details", "st-more");
+        more.append(hel("summary", "mono", "UPIT I REZULTAT"));
+        if (ev.params) {
+          const lb = hel("div", "st-lbl mono", "UPIT ");
+          lb.append(copyBtn(() => ev.params));
+          more.append(lb, hel("pre", "", ev.params));
+        }
+        if (ev.preview) {
+          const lb = hel("div", "st-lbl mono", bad ? "GREŠKA " : "REZULTAT (skraćeno) ");
+          lb.append(copyBtn(() => ev.preview));
+          more.append(lb, hel("pre", "", ev.preview));
+        }
+        r.row.append(more);
+      }
+      count();
+    }
+    const note = (cls, text) => list.append(hel("div", `step ${cls}`, text));
+    return { el: d, start, end, thought: (t) => note("thought", t), info: (t) => note("info", t), size: () => rows.size };
+  }
+
+  // Režim odgovora: Brzo (bez faze planiranja) ili Detaljno (sa planiranjem) — zajednički za sve chat-ove
+  const ASK_MODES = { fast: "BRZO", deep: "DETALJNO" };
+  function askMode() {
+    try { const m = localStorage.getItem("hydra.askMode"); if (m in ASK_MODES) return m; } catch (err) { /* privatni režim */ }
+    return "fast";
+  }
+  function setAskMode(m) {
+    try { localStorage.setItem("hydra.askMode", m); } catch (err) { /* privatni režim */ }
+    for (const c of chats) c.syncMode();
+  }
+
+  // Stanje reda u naslovu INVESTIGATION (iz /api/status)
+  function updateAskBusy(q) {
+    const pill = document.getElementById("holmes-busy");
+    if (!pill) return;
+    if (!q || !q.active) { pill.hidden = false; pill.className = "busy-pill free mono"; pill.textContent = "HOLMESGPT SLOBODAN"; return; }
+    pill.hidden = false;
+    pill.className = "busy-pill run mono";
+    pill.textContent = `HOLMESGPT RADI · ${durShort(q.oldest_s)}${q.waiting ? ` · ${q.waiting} ČEKA` : ""}`;
+  }
+
   function createChat({ context = "", placeholder = "", seed = [], seedKey = null } = {}) {
     const root = hel("div", "chat");
     const main = hel("div", "chat-main");
@@ -1082,9 +1267,22 @@
       "Pitajte HolmesGPT, npr. „Zašto je switch X port Y down?“ (Enter = pošalji, Shift+Enter = novi red)";
     const acts = hel("div", "ask-actions");
     const newB = hel("button", "ask-new mono", "NOVI RAZGOVOR");
+    const modeB = hel("button", "ask-mode mono");
     const sendB = hel("button", "ask-send mono", "POŠALJI ↵");
-    newB.type = "button"; sendB.type = "submit";
-    acts.append(newB, sendB);
+    const stopB = hel("button", "ask-stop mono", "PREKINI ■");
+    newB.type = "button"; modeB.type = "button"; sendB.type = "submit"; stopB.type = "button";
+    stopB.hidden = true;
+    acts.append(newB, modeB, sendB, stopB);
+    function syncMode() {
+      const m = askMode();
+      modeB.textContent = `REŽIM: ${ASK_MODES[m]}`;
+      modeB.title = m === "fast"
+        ? "Brzo: HolmesGPT odmah traži odgovor (za jednostavna pitanja). Klik = Detaljno."
+        : "Detaljno: HolmesGPT prvo napravi plan istrage (sporije, temeljnije). Klik = Brzo.";
+      modeB.classList.toggle("deep", m === "deep");
+    }
+    modeB.addEventListener("click", () => setAskMode(askMode() === "fast" ? "deep" : "fast"));
+    syncMode();
     form.append(input, acts);
     main.append(log, form);
     const side = hel("div", "ask-skills");
@@ -1106,7 +1304,8 @@
         for (const sk of extra.skills) tags.append(hel("span", "skill-tag", `skill: ${sk}`));
         m.append(tags);
       }
-      m.append(document.createTextNode(text));
+      if (kind === "ai" || kind === "auto") m.append(renderMd(text));
+      else m.append(document.createTextNode(text));
       if (extra.rateId) m.append(starRow(extra.rateId));
       if (tools && tools.length) {
         const d = hel("details");
@@ -1126,49 +1325,131 @@
       st.busy = true;
       st.asked = true;
       sendB.disabled = true;
+      stopB.hidden = false;
       addMsg("user", question);
-      const wait = hel("div", "msg ai");
-      const th = hel("span", "thinking");
+
+      // Živi odgovor: stanje, koraci alata dok rade, pa odgovor na kraju
+      const live = hel("div", "msg ai live");
+      live.append(hel("span", "who", "HOLMESGPT"));
+      const th = hel("div", "thinking");
       const lbl = hel("span");
       th.append(hel("span", "dot"), lbl);
-      wait.append(th);
-      log.append(wait);
+      const steps = stepsBox(true);
+      live.append(th, steps.el);
+      log.append(live);
       log.scrollTop = log.scrollHeight;
+
       const t0 = Date.now();
-      const tick = () => { lbl.textContent = `HolmesGPT istražuje… ${Math.round((Date.now() - t0) / 1000)} s`; };
+      let phase = "Šaljem pitanje…", queued = null, done = null, failed = "";
+      const tick = () => {
+        const s0 = (Date.now() - t0) / 1000;
+        lbl.textContent = queued
+          ? `Čeka u redu: HolmesGPT odgovara na drugo pitanje (radi već ${durShort(queued.oldest_s)}${queued.waiting > 1 ? `, ispred vas još ${queued.waiting - 1}` : ""}) · ${durShort(s0)}`
+          : `${phase} · ${durShort(s0)}`;
+      };
       tick();
       const timer = setInterval(tick, 1000);
+      const ctrl = new AbortController();
+      st.ctrl = ctrl;
+      const mode = askMode();
+      const handle = (ev) => {
+        switch (ev.type) {
+          case "queue": queued = ev; break;
+          case "start": queued = null; phase = "HolmesGPT istražuje…"; break;
+          case "tool_start": phase = `Koristi alat: ${ev.tool}`; steps.start(ev.id, ev.tool); break;
+          case "tool_end": phase = "HolmesGPT razmišlja…"; steps.end(ev); break;
+          case "thought": steps.thought(ev.content); break;
+          case "info": steps.info(ev.text); break;
+          case "done": done = ev; break;
+          case "error": failed = `${ev.error}${ev.detail ? ` — ${ev.detail}` : ""}`; break;
+          default: break;
+        }
+        tick();
+        log.scrollTop = log.scrollHeight;
+      };
+
       // Kontekst (incident) ide samo uz prvo pitanje u razgovoru
       const full = (!st.history && context ? context + question : question).slice(0, 4000);
       try {
-        let data;
         if (DEMO) {
-          await new Promise((r) => setTimeout(r, 1500));
-          data = { analysis: "DEMO odgovor. U pravom sistemu HolmesGPT ovde proveri Zabbix, NetBox i logove i odgovori sa dokazima.",
-            tool_calls: [{ tool: "zabbix_problems", description: "aktivni problemi za host" }, { tool: "netbox_interface", description: "povezanost porta" }],
-            conversation_history: [{ role: "demo" }] };
+          const wait = (ms) => new Promise((r, j) => { const t = setTimeout(r, ms); ctrl.signal.addEventListener("abort", () => { clearTimeout(t); j(new DOMException("x", "AbortError")); }); });
+          handle({ type: "start" });
+          await wait(700); handle({ type: "thought", content: "Proveravam stanje hosta u Zabbix-u i poslednje logove." });
+          await wait(500); handle({ type: "tool_start", id: "1", tool: "zabbix_problem_get" });
+          await wait(1200); handle({ type: "tool_end", id: "1", tool: "zabbix_problem_get", description: "Aktivni problemi za host core-sw-01", status: "success",
+            params: '{"hostids": ["10501"], "recent": true}', preview: '[{"eventid": "48211", "name": "Interface Gi1/0/24: Link down", "severity": "4"}]' });
+          await wait(400); handle({ type: "tool_start", id: "2", tool: "clickhouse_query" });
+          await wait(1100); handle({ type: "tool_end", id: "2", tool: "clickhouse_query", description: "Syslog za core-sw-01, poslednjih 60 min", status: "success",
+            params: "SELECT timestamp, message FROM hydra.logs WHERE host = 'core-sw-01' ORDER BY timestamp DESC LIMIT 50", preview: "07:41:12  %LINK-3-UPDOWN: Interface GigabitEthernet1/0/24, changed state to down" });
+          await wait(900);
+          handle({ type: "done", analysis: "## Najverovatniji uzrok\n\nFizički prekid na uplink portu **Gi1/0/24**.\n\n| Izvor | Nalaz |\n|---|---|\n| Zabbix | Link down u 07:41 |\n| Syslog | `%LINK-3-UPDOWN` bez CRC grešaka pre toga |\n\n- Proverite SFP i kabl u rack-u R14\n- Redundantni uplink Gi1/0/23 radi\n\n```\nshow interfaces Gi1/0/24 transceiver\n```",
+            conversation_history: [{ role: "demo" }], tool_calls: [], meta: { model: "demo", duration_s: Math.round((Date.now() - t0) / 1000), mode } });
         } else {
-          const resp = await fetch("/api/ask", {
-            method: "POST", credentials: "same-origin",
+          const resp = await fetch("/api/ask/stream", {
+            method: "POST", credentials: "same-origin", signal: ctrl.signal,
             headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ ask: full, history: st.history }),
+            body: JSON.stringify({ ask: full, history: st.history, mode }),
           });
-          data = await resp.json().catch(() => ({ error: `HTTP ${resp.status}` }));
-          if (!resp.ok) throw new Error(data.error ? `${data.error}${data.detail ? ` — ${data.detail}` : ""}` : `HTTP ${resp.status}`);
+          if (!resp.ok || !resp.body) {
+            const data = await resp.json().catch(() => ({ error: `HTTP ${resp.status}` }));
+            throw new Error(data.error ? `${data.error}${data.detail ? ` — ${data.detail}` : ""}` : `HTTP ${resp.status}`);
+          }
+          const reader = resp.body.getReader();
+          const dec = new TextDecoder();
+          let buf = "";
+          for (;;) {
+            const { value, done: eof } = await reader.read();
+            if (eof) break;
+            buf += dec.decode(value, { stream: true });
+            let nl;
+            while ((nl = buf.indexOf("\n")) >= 0) {
+              const line = buf.slice(0, nl).trim();
+              buf = buf.slice(nl + 1);
+              if (!line) continue;
+              try { handle(JSON.parse(line)); } catch (err) { /* nepotpun red */ }
+            }
+          }
+          if (!done && !failed) failed = "veza sa portalom je prekinuta pre kraja odgovora";
         }
-        wait.remove();
-        st.history = Array.isArray(data.conversation_history) && data.conversation_history.length ? data.conversation_history : st.history;
-        addMsg("ai", data.analysis || "(prazan odgovor)", data.tool_calls);
       } catch (err) {
-        wait.remove();
-        addMsg("err", `Pitanje nije obrađeno: ${err.message || err}`);
+        failed = err && err.name === "AbortError" ? "__abort" : (err.message || String(err));
       } finally {
         clearInterval(timer);
+        th.remove();
+        live.classList.remove("live");
+        if (done) {
+          st.history = Array.isArray(done.conversation_history) && done.conversation_history.length ? done.conversation_history : st.history;
+          const answer = done.analysis || "(prazan odgovor)";
+          live.insertBefore(renderMd(answer), steps.el);
+          if (!steps.size() && Array.isArray(done.tool_calls)) {
+            done.tool_calls.forEach((t, k) => steps.end({ id: `t${k}`, tool: t.tool, description: t.description, status: "success" }));
+          }
+          steps.el.open = false;
+          if (!steps.size()) steps.el.remove();
+          const meta = done.meta || {};
+          const foot = hel("div", "msg-meta mono");
+          const parts = [meta.model, meta.duration_s !== undefined ? durShort(meta.duration_s) : "", ASK_MODES[meta.mode] ? `režim ${ASK_MODES[meta.mode].toLowerCase()}` : ""].filter(Boolean);
+          foot.append(hel("span", "", parts.join(" · ")), copyBtn(() => answer, "KOPIRAJ ODGOVOR"));
+          live.append(foot);
+        } else if (failed === "__abort") {
+          steps.el.open = false;
+          if (!steps.size()) steps.el.remove();
+          live.append(hel("div", "msg-note mono", `PREKINUTO posle ${durShort((Date.now() - t0) / 1000)}`));
+        } else {
+          live.className = "msg err";
+          live.append(document.createTextNode(`Pitanje nije obrađeno: ${failed || "nepoznata greška"}`));
+          steps.el.open = false;
+          if (!steps.size()) steps.el.remove();
+        }
+        log.scrollTop = log.scrollHeight;
         st.busy = false;
+        st.ctrl = null;
         sendB.disabled = false;
+        stopB.hidden = true;
         input.focus();
       }
     }
+    stopB.addEventListener("click", () => { if (st.ctrl) st.ctrl.abort(); });
 
     form.addEventListener("submit", (ev) => {
       ev.preventDefault();
@@ -1214,7 +1495,7 @@
       }
     }
     renderSkills();
-    const api = { root, input, renderSkills, seedKey, started: () => st.asked };
+    const api = { root, input, renderSkills, syncMode, seedKey, started: () => st.asked };
     chats.push(api);
     return api;
   }
