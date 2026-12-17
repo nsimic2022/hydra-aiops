@@ -19,7 +19,7 @@
     document.getElementById("demo-flag").hidden = false;
     const g = (id, title, how, items) => ({ id, title, how, configured: items.some((i) => i[1]),
       items: items.map(([label, value, key]) => ({ label, value, key: key || label })) });
-    return { read_only: true, skills: [
+    return { read_only: true, webhook: { url: "https://keep-api.hydra.firma.lan/alerts/event/zabbix", admin: true, key_set: true, script: true }, skills: [
       { name: "hydra-reports", description: "Reports from the Hydra archive (ClickHouse) — alerts per day, noisiest devices, MTTR; SQL for Superset." },
       { name: "l2-network-triage", description: "L2/L3 triage of network alerts (link down, flapping, CRC, STP, VLAN, LACP, BGP/OSPF)." }],
       groups: [
@@ -121,6 +121,43 @@
     return card;
   }
 
+
+  // Zabbix → Hydra: gotov media type za import + koraci (bez lepljenja skripte)
+  function webhookCard(w) {
+    w = w || {};
+    const card = hel("section", "set-card");
+    const head = hel("div", "set-head");
+    head.append(hel("h2", "set-title", "Zabbix → Hydra alerts"),
+      hel("span", `set-chip${w.admin ? " ok" : ""}`, w.admin ? "WEBHOOK" : "ADMINS ONLY"));
+    const body = hel("div", "set-body");
+    const url = hel("div", "wh-url");
+    url.append(hel("span", "wh-lbl", "Webhook URL"), hel("code", "", w.url || "—"));
+    body.append(url);
+    if (w.admin && w.key_set && w.script) {
+      const a = hel("a", "wh-dl", "⬇ DOWNLOAD MEDIA TYPE FOR ZABBIX");
+      a.href = "/downloads/zabbix-hydra-keep.yaml";
+      a.setAttribute("download", "zabbix_mediatype_hydra_keep.yaml");
+      body.append(a, hel("p", "set-hint", "The file already contains this Hydra's URL and API key — nothing to type in Zabbix. Delete the file after the import."));
+    } else if (!w.admin) {
+      body.append(hel("p", "set-hint", "Only administrators can download the file (it contains the API key)."));
+    } else {
+      body.append(hel("p", "set-hint", "Not ready: the webhook key or script is missing on the server (hydra update)."));
+    }
+    const ol = hel("ol", "wh-steps");
+    for (const t of [
+      "Zabbix: Alerts → Media types → Import → choose the file → Import. Then click Test on “Hydra Keep” (keep the defaults) — expect “Media type test successful”.",
+      "Users → Users → the user who receives alerts (e.g. Admin) → Media → Add: Type “Hydra Keep”, Send to “hydra”, all severities → Add → Update.",
+      "Alerts → Actions → Trigger actions → Create action “Hydra AI triage”. Conditions: Host equals hydra (one test host first) AND Trigger severity is greater than or equals High.",
+      "Operations: Send to users → that user, Send only to → Hydra Keep. Recovery operations: Notify all involved. → Add.",
+      "Check on the Hydra server: hydra test links. Later, widen the action from one host to more host groups.",
+    ]) ol.append(hel("li", "", t));
+    body.append(ol);
+    const how = hel("div", "set-how");
+    how.append(hel("span", "", "Off at any time in Zabbix:"), hel("code", "", "Alerts → Actions → Hydra AI triage → Disable"));
+    card.append(head, body, how);
+    return card;
+  }
+
   async function load() {
     const grid = document.getElementById("set-grid");
     let data;
@@ -168,6 +205,10 @@
       how.append(hel("span", "", "Change on the server:"), hel("code", "", g.how));
       card.append(head, body, how);
       grid.append(card);
+      if (g.id === "zabbix") {
+        try { grid.append(webhookCard(data.webhook)); }
+        catch (err) { console.error("[hydra] Webhook:", err); }
+      }
       if (g.id === "general") {
         // Greška u kartici Theme ne sme da sakrije ostala podešavanja
         try { grid.append(themeCard()); }

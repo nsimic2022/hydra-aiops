@@ -650,3 +650,14 @@ body { zoom: var(--ui-zoom, 1); }
 
 /* WEB ispod INVESTIGATION: isti razmak kao između ostalih sekcija */
 .web-wrap { margin-top: 30px; }
+
+/* Settings: Zabbix → Hydra webhook */
+.wh-url { display: flex; gap: 10px; align-items: baseline; flex-wrap: wrap; margin-bottom: 10px; }
+.wh-lbl { font-size: 11px; letter-spacing: .1em; color: var(--text-3); text-transform: uppercase; }
+.wh-url code { font-family: var(--mono); font-size: 13px; color: var(--text); word-break: break-all; }
+.wh-dl { display: inline-block; margin: 4px 0 6px; padding: 9px 16px; border-radius: 10px; font-family: var(--mono);
+  font-size: 12px; letter-spacing: .1em; font-weight: 700; color: var(--text); text-decoration: none;
+  border: 1px solid var(--c-ai); background: #3b2a6e; }
+.wh-dl:hover { background: #4b378a; }
+.wh-steps { margin: 10px 0 0; padding-left: 20px; font-size: 13.5px; line-height: 1.55; color: var(--text-2); }
+.wh-steps li { margin: 4px 0; }

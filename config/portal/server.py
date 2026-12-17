@@ -929,7 +929,74 @@ SETTINGS_GROUPS: list[dict[str, Any]] = [
 ]
 
 
-def settings_view() -> dict[str, Any]:
+# -----------------------------------------------------------------------------
+# Zabbix: gotov media type "Hydra Keep" za import (Alerts → Media types → Import)
+# -----------------------------------------------------------------------------
+# Fajl se pravi za OVU Hydru: adresa i API ključ su već upisani, pa u Zabbix-u ništa
+# ne treba kucati ni lepiti. Zato ga dobijaju samo administratori (sadrži ključ).
+ZBX_SCRIPT_PATH = "/hydra/zabbix/keep-webhook-mediatype.js"
+ZBX_PARAMS = [
+    ("description", "{TRIGGER.DESCRIPTION}"), ("event_ack", "{EVENT.ACK.STATUS}"),
+    ("hostIp", "{HOST.IP}"), ("hostName", "{HOST.NAME}"), ("HTTPProxy", ""),
+    ("id", "{EVENT.ID}"), ("lastReceived", "{DATE} {TIME}"), ("message", "{ALERT.MESSAGE}"),
+    ("name", "{EVENT.NAME}"), ("service", "{HOST.HOST}"), ("severity", "{EVENT.SEVERITY}"),
+    ("status", "{EVENT.STATUS}"), ("tags", "{EVENT.TAGSJSON}"), ("time", "{EVENT.TIME}"),
+    ("triggerId", "{TRIGGER.ID}"), ("update_action", "{EVENT.UPDATE.ACTION}"),
+    ("url", "{$ZABBIX.URL}"), ("value", "{EVENT.VALUE}"),
+]
+
+
+def keep_webhook_url() -> str:
+    return f"https://keep-api.{DOMAIN}/alerts/event/zabbix"
+
+
+def is_admin(headers: Any) -> bool:
+    """Authelia (preko Traefik-a) šalje grupe korisnika; klijent ih ne može podmetnuti."""
+    admins = ENV("LDAP_ADMINS_GROUP", "") or "Hydra-Admins"
+    groups = [g.strip().lower() for g in (headers.get("Remote-Groups") or "").split(",") if g.strip()]
+    return admins.lower() in groups
+
+
+def zabbix_mediatype_yaml() -> str:
+    def q(v: str) -> str:
+        return "'" + v.replace("'", "''") + "'"
+    with open(ZBX_SCRIPT_PATH, encoding="utf-8") as handle:
+        script = handle.read().replace("\t", "  ").rstrip("\n")
+    params = ZBX_PARAMS + [("keepApiKey", read_secret("keep_zabbix_api_key")), ("keepApiUrl", keep_webhook_url())]
+    out = [
+        "# Hydra AIOps — Zabbix media type \"Hydra Keep\" for " + DOMAIN,
+        "# CONTAINS THE API KEY: import it, then delete this file.",
+        "# Zabbix: Alerts -> Media types -> Import -> select this file -> Import",
+        "zabbix_export:",
+        "  version: '7.0'",
+        "  media_types:",
+        "    - name: 'Hydra Keep'",
+        "      type: WEBHOOK",
+        "      parameters:",
+    ]
+    for k, v in sorted(params, key=lambda kv: kv[0].lower()):
+        out += [f"        - name: {q(k)}", f"          value: {q(v)}"]
+    out += ["      max_sessions: '5'", "      attempts: '3'", "      attempt_interval: 10s",
+            "      script: |"]
+    out += [("        " + line) if line else "" for line in script.split("\n")]
+    out += [
+        "      timeout: 10s",
+        "      description: " + q("Sends Zabbix problems and recoveries to Hydra AIOps (Keep). Only one HTTPS request; changes nothing."),
+        "      message_templates:",
+        "        - event_source: TRIGGERS",
+        "          operation_mode: PROBLEM",
+        "          subject: " + q("Problem: {EVENT.NAME}"),
+        "          message: " + q("{EVENT.NAME} on {HOST.NAME} ({EVENT.SEVERITY})"),
+        "        - event_source: TRIGGERS",
+        "          operation_mode: RECOVERY",
+        "          subject: " + q("Resolved: {EVENT.NAME}"),
+        "          message: " + q("Resolved: {EVENT.NAME} on {HOST.NAME}"),
+        "",
+    ]
+    return "\n".join(out)
+
+
+def settings_view(admin: bool = False) -> dict[str, Any]:
     groups = []
     for g in SETTINGS_GROUPS:
         items = [{"key": k, "label": label, "value": ENV(k, "")} for k, label in g["keys"]]
@@ -941,7 +1008,9 @@ def settings_view() -> dict[str, Any]:
         groups.append({"id": g["id"], "title": g["title"], "how": g["how"], "items": items,
                        "configured": configured})
     # HolmesGPT skill-ovi se prikazuju u kartici AI / LLM
-    return {"read_only": True, "groups": groups, "skills": list_skills()}
+    webhook = {"url": keep_webhook_url(), "admin": admin,
+               "key_set": bool(read_secret("keep_zabbix_api_key")), "script": os.path.exists(ZBX_SCRIPT_PATH)}
+    return {"read_only": True, "groups": groups, "skills": list_skills(), "webhook": webhook}
 
 
 STATIC_FILES = {
@@ -993,7 +1062,27 @@ class Handler(BaseHTTPRequestHandler):
             self._send(200, b"ok\n", "text/plain")
             return
         if path == "/api/settings":
-            self._json(200, settings_view())
+            self._json(200, settings_view(is_admin(self.headers)))
+            return
+        if path == "/downloads/zabbix-hydra-keep.yaml":
+            if not is_admin(self.headers):
+                self._json(403, {"error": "administrators only (the file contains the API key)"})
+                return
+            try:
+                body = zabbix_mediatype_yaml().encode("utf-8")
+            except OSError:
+                self._send(404, b"webhook script not found\n", "text/plain")
+                return
+            self.send_response(200)
+            self.send_header("Content-Type", "application/x-yaml; charset=utf-8")
+            self.send_header("Content-Disposition", 'attachment; filename="zabbix_mediatype_hydra_keep.yaml"')
+            self.send_header("Content-Length", str(len(body)))
+            self.send_header("Cache-Control", "no-store")
+            for key, value in SECURITY_HEADERS.items():
+                self.send_header(key, value)
+            self.end_headers()
+            if self.command != "HEAD":
+                self.wfile.write(body)
             return
         if path == "/api/skills":
             self._json(200, {"skills": list_skills()})

@@ -318,8 +318,11 @@ services:
       - ch_ro_password
       - llm_api_key
       - holmes_api_key
+      - keep_zabbix_api_key
     volumes:
       - ./config/portal:/app:ro
+      # Zabbix webhook skripta → gotov media type za import (Settings, samo administratori)
+      - ./config/zabbix:/hydra/zabbix:ro
       - ./certs/trusted:/hydra/trusted:ro
       # Spisak HolmesGPT skill-ova za panel na portalu (samo čitanje)
       - ./config/holmes/skills:/hydra/skills:ro
