@@ -178,7 +178,7 @@ SELECT
     zabbix_event_id,
     argMax(rating, rated_at)    AS rating,
     argMax(rated_by, rated_at)  AS rated_by,
-    max(rated_at)               AS rated_at,
+    max(rated_at)               AS last_rated_at,
     any(host)                   AS host,
     any(alert_name)             AS alert_name,
     argMax(comment, rated_at)   AS comment

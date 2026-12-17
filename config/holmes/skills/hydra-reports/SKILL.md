@@ -20,7 +20,7 @@ database `hydra` and give the **SQL query** the engineer can paste into Superset
 - `ai_reports` — HolmesGPT analyses: `created_at`, `zabbix_event_id`,
   `alert_name`, `host`, `ai_analysis`, `ai_model`.
 - `v_ai_ratings` — engineers' ratings of AI analyses (portal stars 1–5, latest per event):
-  `zabbix_event_id`, `rating`, `rated_by`, `rated_at`, `host`, `alert_name`.
+  `zabbix_event_id`, `rating`, `rated_by`, `last_rated_at`, `host`, `alert_name`.
 - `logs` — syslog: `timestamp`, `host`, `app`, `severity_name`, `message`
   (always filter by time, and preferably by `host`).
 
