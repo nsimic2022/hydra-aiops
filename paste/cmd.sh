@@ -2,13 +2,28 @@
 # =============================================================================
 #  hydra paste — komande koje Claude pripremi na git-u, a korisnik samo pokrene
 # =============================================================================
-# OPIS: Runs hydra diag quick and shows only the FAILED checks (lines with x),
-# OPIS: plus the last line (number of failed checks and warnings). Changes nothing.
+# OPIS: Shows what uses the disk (Docker images, volumes, build cache, Hydra folders,
+# OPIS: system logs). Read-only: deletes and changes NOTHING.
 
-out="$("$HYDRA" diag quick 2>&1 | sed 's/\x1b\[[0-9;]*m//g')"
+echo "== Disk =="
+df -h / /var/lib/docker 2>/dev/null | awk 'NR==1 || !seen[$1]++'
 echo
-echo "== Failed checks =="
-fails="$(grep -E '^ +x ' <<< "${out}" || true)"
-if [[ -n "${fails}" ]]; then printf '%s\n' "${fails}"; else echo "  none — all checks passed"; fi
+echo "== Docker (RECLAIMABLE = what could be freed) =="
+docker system df
 echo
-grep -E '^Done:' <<< "${out}" || true
+echo "== Unused images (not used by any container) =="
+docker images --filter dangling=true -q | wc -l | xargs echo "  dangling (<none>) images:"
+docker image ls --format '{{.Repository}}:{{.Tag}} {{.Size}}' | sort > /tmp/hydra-imgs.$$
+docker ps -a --format '{{.Image}}' | sort -u > /tmp/hydra-used.$$
+grep -vFf /tmp/hydra-used.$$ /tmp/hydra-imgs.$$ | grep -v '<none>' | sed 's/^/  /' | head -20
+rm -f /tmp/hydra-imgs.$$ /tmp/hydra-used.$$
+echo
+echo "== Hydra folder (largest) =="
+du -sh ./* ./.git 2>/dev/null | sort -rh | head -8
+echo
+echo "== Largest Docker volumes =="
+du -sh /var/lib/docker/volumes/* 2>/dev/null | sort -rh | head -8
+echo
+echo "== System logs =="
+journalctl --disk-usage 2>/dev/null
+du -sh /var/log 2>/dev/null
