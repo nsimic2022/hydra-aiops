@@ -1,6 +1,6 @@
 ---
 name: l2-network-triage
-description: L2/L3 trijaža mrežnih alarma (interfejs/link down, flapping, CRC/greške na portu, STP promene, VLAN/trunk problemi, port-channel/LACP, BGP/OSPF sesije) na switch-evima, ruterima i firewall-ima u data centru. Koristi Zabbix, NetBox i syslog iz ClickHouse-a, isključivo read-only.
+description: L2/L3 triage of network alerts (interface/link down, flapping, CRC/port errors, STP changes, VLAN/trunk issues, port-channel/LACP, BGP/OSPF sessions) on data center switches, routers and firewalls. Uses Zabbix, NetBox and syslog from ClickHouse, strictly read-only.
 ---
 
 # L2/L3 mrežna trijaža (Hydra AIOps)

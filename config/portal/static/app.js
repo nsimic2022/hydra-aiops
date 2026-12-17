@@ -31,47 +31,47 @@
   const LANE = 54;        // "traka" iznad prvog reda za veze HolmesGPT → Zabbix / Kubernetes
   const NODES = [
     { id: "zabbix", code: "H/01", name: "Zabbix", group: "src", x: C0, y: RA,
-      role: "Monitoring mreže, servera i Kubernetes-a. Kada otkrije problem, šalje alarm Keep-u preko webhook-a.",
-      where: "Zaseban server (postoji)", ports: "443 (web, API)" },
+      role: "Monitors network, servers and Kubernetes. When it detects a problem, it sends an alert to Keep via webhook.",
+      where: "Separate server (existing)", ports: "443 (web, API)" },
     { id: "keep", code: "H/02", name: "Keep", group: "alert", x: C1, y: RA,
-      role: "Centrala za alarme: spaja duplikate, grupiše povezane alarme u incident i pokreće workflow — AI istragu, email i arhivu.",
-      where: "Hydra server (kontejner)", ports: "8080 API, 3000 UI" },
+      role: "Alert hub: merges duplicates, groups related alerts into incidents and runs workflows — AI investigation, email and archive.",
+      where: "Hydra server (container)", ports: "8080 API, 3000 UI" },
     { id: "holmes", code: "H/03", name: "HolmesGPT", group: "ai", x: C2, y: RA,
-      role: "AI detektiv. Za svaki High/Disaster alarm samo ČITA Zabbix, NetBox, ClickHouse i Kubernetes i traži najverovatniji uzrok. Nikada ništa ne menja. Nema svoj web interfejs: radi u pozadini, a njegove analize su u panelu „Incidents“ desno, u emailu i u Superset-u.",
-      where: "Hydra server (kontejner, bez rute spolja)", ports: "5050 (samo interno)" },
+      role: "AI investigator. For every High/Disaster alert it only READS Zabbix, NetBox, ClickHouse and Kubernetes and looks for the most likely root cause. It never changes anything. No web UI of its own: it runs in the background, and its analyses appear under INCIDENTS, in email and in Superset.",
+      where: "Hydra server (container, no external route)", ports: "5050 (internal only)" },
     { id: "vllm", code: "H/04", name: "vLLM", group: "ai", x: C3, y: RA,
-      role: "Jezički model (vLLM ili Ollama). HolmesGPT ga pita šta da proveri i kako da protumači podatke. Nema web interfejs (samo API za HolmesGPT).",
+      role: "Language model (vLLM or Ollama). HolmesGPT asks it what to check and how to interpret the data. No web UI (API for HolmesGPT only).",
       where: "AI server", ports: "8000 (/v1)" },
     { id: "email", code: "H/05", name: "Email L2/L3", group: "alert", x: C0, y: RB,
-      role: "Keep šalje alarm i gotovu AI analizu dežurnim inženjerima preko internog SMTP servera. Nema web interfejs — to je samo izlaz ka vašem mail serveru.",
-      where: "Interni SMTP (postoji)", ports: "587 / 25" },
+      role: "Keep sends the alert and the finished AI analysis to on-call engineers via the internal SMTP server. No web UI — just an output to your mail server.",
+      where: "Internal SMTP (existing)", ports: "587 / 25" },
     { id: "netbox", code: "H/06", name: "NetBox", group: "data", x: C3, y: RB,
-      role: "Mapa mreže (Source of Truth): uređaji, portovi, kablovi, VLAN-ovi, IP adrese i rekovi. HolmesGPT ga čita samo GET zahtevima.",
+      role: "Network map (source of truth): devices, ports, cables, VLANs, IP addresses and racks. HolmesGPT reads it with GET requests only.",
       where: "", ports: "" },
     { id: "k8s", code: "H/07", name: "Kubernetes", group: "src", x: C4, y: RA,
-      role: "Klaster koji HolmesGPT može da pregleda kroz ServiceAccount sa ClusterRole „view“ (bez pristupa tajnama).",
-      where: "Kubernetes API (postoji)", ports: "6443" },
+      role: "Cluster HolmesGPT can inspect through a ServiceAccount with ClusterRole \"view\" (no access to secrets).",
+      where: "Kubernetes API (existing)", ports: "6443" },
     { id: "devices", code: "H/08", name: "Syslog", group: "src", x: C0, y: RC,
-      role: "Uređaji koji ŠALJU logove (syslog): switch-evi, ruteri, firewall-i, serveri. Nije isto što i NetBox: NetBox je spisak i opis opreme, a ovo su sami uređaji i njihovi logovi koji stižu u Vector na portu 514.",
-      where: "Data centar", ports: "514 udp/tcp → Hydra" },
+      role: "Devices that SEND logs (syslog): switches, routers, firewalls, servers. Not the same as NetBox: NetBox is the inventory, these are the devices themselves and their logs arriving at Vector on port 514.",
+      where: "Data center", ports: "514 udp/tcp → Hydra" },
     { id: "vector", code: "H/09", name: "Vector", group: "data", x: C1, y: RC,
-      role: "Prima logove, odbacuje šum (INFO/DEBUG), čuva ih u disk baferu i u paketima upisuje u ClickHouse. Beleži i koji je uređaj kada slao logove (za otkrivanje utihnulih izvora). Prima i AI izveštaje iz Keep-a. Nema web interfejs (radi u pozadini).",
-      where: "Hydra server (kontejner)", ports: "514, 8687 (spolja) · 8688/8689 (interno)" },
+      role: "Receives logs, drops noise (INFO/DEBUG), buffers them on disk and writes them to ClickHouse in batches. Also records which device sent logs when (to detect silent sources) and receives AI reports from Keep. No web UI (runs in the background).",
+      where: "Hydra server (container)", ports: "514, 8687 (external) · 8688/8689 (internal)" },
     { id: "clickhouse", code: "H/10", name: "ClickHouse", group: "data", x: C2, y: RC,
-      role: "Arhiva: logovi (90 dana), AI izveštaji i istorija alarma (2 godine). Stari podaci se brišu automatski. Nema svoj web interfejs: podaci se pregledaju u Superset-u (SQL Lab, dashboard-i).",
+      role: "Archive: logs (90 days), AI reports and alert history (2 years). Old data is deleted automatically. No web UI of its own: data is explored in Superset (SQL Lab, dashboards).",
       where: "Storage server", ports: "8123 HTTP, 9000 native" },
     { id: "superset", code: "H/11", name: "Superset", group: "data", x: C3, y: RC,
-      role: "Izveštaji i grafikoni: trendovi kvarova, MTTR, „bučni“ uređaji i arhiva AI analiza.",
-      where: "Hydra server (kontejner)", ports: "8088 (preko Traefik-a)" },
+      role: "Reports and charts: failure trends, MTTR, noisy devices and the AI analysis archive.",
+      where: "Hydra server (container)", ports: "8088 (via Traefik)" },
     { id: "rundeck", code: "H/12", name: "Rundeck", group: "auto", x: C4, y: RB, module: "rundeck",
-      role: "Runbook-ovi na dugme: administrator napravi job, L2/L3 ga svesno pokreće, sve se beleži (ko, kada, šta).",
-      where: "Hydra server (opcioni modul)", ports: "4440 (preko Traefik-a)" },
+      role: "Push-button runbooks: an admin creates a job, L2/L3 run it deliberately, everything is logged (who, when, what).",
+      where: "Hydra server (optional module)", ports: "4440 (via Traefik)" },
     { id: "stackstorm", code: "H/13", name: "StackStorm", group: "auto", x: C4, y: RC, module: "stackstorm",
-      role: "Event-driven automatizacija (pravila, workflow-i, pack-ovi). Radnje na infrastrukturi samo uz ljudsko odobrenje.",
-      where: "Hydra server (opcioni modul)", ports: "80 st2web (preko Traefik-a)" },
+      role: "Event-driven automation (rules, workflows, packs). Infrastructure actions only with human approval.",
+      where: "Hydra server (optional module)", ports: "80 st2web (via Traefik)" },
     { id: "siem", code: "H/14", name: "SIEM", group: "data", x: C1, y: RD,
-      role: "Opciono: Vector šalje kopiju svih logova (pre filtera šuma) spoljnom SIEM-u bezbednosnog tima (JSON po redu, TCP ili TLS). Od njega ništa u Hydri ne zavisi: ako je nedostupan, kopije čekaju u posebnom baferu, a kada se on napuni, najnovije se odbacuju.",
-      where: "SIEM bezbednosnog tima (postoji)", ports: "SIEM_ENDPOINT (.env)" },
+      role: "Optional: Vector sends a copy of all logs (before the noise filter) to the security team's SIEM (one JSON per line, TCP or TLS). Nothing in Hydra depends on it: if it is unreachable, copies wait in a separate buffer, and when that fills up the newest are dropped.",
+      where: "Security team SIEM (existing)", ports: "SIEM_ENDPOINT (.env)" },
   ];
   const NODE = Object.fromEntries(NODES.map((n) => [n.id, n]));
 
@@ -84,8 +84,8 @@
     { id: "zabbix-keep", from: "zabbix", to: "keep", kind: "flow", label: "webhook", r: "h" },
     { id: "keep-holmes", from: "keep", to: "holmes", kind: "flow", label: "/api/chat", r: "h" },
     { id: "holmes-vllm", from: "holmes", to: "vllm", kind: "flow", label: "LLM", r: "h" },
-    { id: "keep-email", from: "keep", to: "email", kind: "flow", label: "izveštaj", r: "dh", off: -40 },
-    { id: "keep-vector", from: "keep", to: "vector", kind: "flow", label: "arhiva", r: "v", off: 30 },
+    { id: "keep-email", from: "keep", to: "email", kind: "flow", label: "report", r: "dh", off: -40 },
+    { id: "keep-vector", from: "keep", to: "vector", kind: "flow", label: "archive", r: "v", off: 30 },
     { id: "devices-vector", from: "devices", to: "vector", kind: "flow", label: "syslog :514", r: "h" },
     { id: "vector-clickhouse", from: "vector", to: "clickhouse", kind: "flow", label: "batch 10 s", r: "h" },
     { id: "clickhouse-superset", from: "clickhouse", to: "superset", kind: "flow", label: "SELECT", r: "h" },
@@ -93,7 +93,7 @@
     { id: "holmes-netbox", from: "holmes", to: "netbox", kind: "ro", label: "R/O · GET", r: "dh", off: 40 },
     { id: "holmes-clickhouse", from: "holmes", to: "clickhouse", kind: "ro", label: "R/O · SELECT", r: "v", off: -10 },
     { id: "holmes-k8s", from: "holmes", to: "k8s", kind: "ro", label: "R/O · view", r: "up", off: 40, boff: -30, k8s: true },
-    { id: "vector-siem", from: "vector", to: "siem", kind: "flow", label: "kopija logova", r: "v", off: -30 },
+    { id: "vector-siem", from: "vector", to: "siem", kind: "flow", label: "log copy", r: "v", off: -30 },
   ];
   const EDGE = Object.fromEntries(EDGES.map((e) => [e.id, e]));
 
@@ -109,12 +109,12 @@
     stackstorm: '<path d="M13 2L4 14h7l-1 8 9-12h-7z"/>',
   };
   const CARDS = [
-    { id: "zabbix", code: "H/01", name: "ZABBIX", desc: "Monitoring mreže i servera", color: COLORS.src },
-    { id: "keep", code: "H/02", name: "KEEP", desc: "Alarmi, incidenti, AI trijaža", color: COLORS.alert },
-    { id: "netbox", code: "H/06", name: "NETBOX", desc: "Portovi, kablovi, VLAN, IP", color: COLORS.data },
-    { id: "rundeck", code: "H/12", name: "RUNDECK", desc: "Runbook-ovi na dugme", color: COLORS.auto, module: "rundeck" },
-    { id: "stackstorm", code: "H/13", name: "STACKSTORM", desc: "Automatizacija uz odobrenje", color: COLORS.auto, module: "stackstorm" },
-    { id: "superset", code: "H/11", name: "SUPERSET", desc: "Trendovi, MTTR, AI arhiva", color: COLORS.data },
+    { id: "zabbix", code: "H/01", name: "ZABBIX", desc: "Network & server monitoring", color: COLORS.src },
+    { id: "keep", code: "H/02", name: "KEEP", desc: "Alerts, incidents, AI triage", color: COLORS.alert },
+    { id: "netbox", code: "H/06", name: "NETBOX", desc: "Ports, cables, VLANs, IPs", color: COLORS.data },
+    { id: "rundeck", code: "H/12", name: "RUNDECK", desc: "Push-button runbooks", color: COLORS.auto, module: "rundeck" },
+    { id: "stackstorm", code: "H/13", name: "STACKSTORM", desc: "Automation with approval", color: COLORS.auto, module: "stackstorm" },
+    { id: "superset", code: "H/11", name: "SUPERSET", desc: "Trends, MTTR, AI archive", color: COLORS.data },
   ];
 
   // ---------------------------------------------------------------------------
@@ -208,7 +208,7 @@
     svg.setAttribute("viewBox", `0 0 ${MAP_W} ${Math.round(bottom)}`);
 
     // Natpisi kolona
-    const cols = [[C0, "IZVORI"], [C1, "PRIJEM"], [C2, "AI ISTRAGA"], [C3, "MODEL · PODACI"], [C4, "PROŠIRENJA"]];
+    const cols = [[C0, "SOURCES"], [C1, "INTAKE"], [C2, "AI INVESTIGATION"], [C3, "MODEL · DATA"], [C4, "EXTENSIONS"]];
     for (const [x, label] of cols) el("text", { x, y: 18, "text-anchor": "middle", class: "col-label" }, svg).textContent = label;
 
     // Okvir za opcione module
@@ -217,7 +217,7 @@
       const ys = autos.map((n) => n.y);
       const top = Math.min(...ys) - H / 2 - 30, bottom = Math.max(...ys) + H / 2 + 10;
       el("rect", { x: C4 - W / 2 - 12, y: top, width: W + 24, height: bottom - top, rx: 12, class: "group-frame" }, svg);
-      el("text", { x: C4, y: top + 17, "text-anchor": "middle", class: "group-label" }, svg).textContent = "OPCIONO · RUČNO";
+      el("text", { x: C4, y: top + 17, "text-anchor": "middle", class: "group-label" }, svg).textContent = "OPTIONAL · MANUAL";
     }
 
     // Veze
@@ -381,28 +381,28 @@
   // ---------------------------------------------------------------------------
   // Prikaz stanja
   // ---------------------------------------------------------------------------
-  const STATE_TEXT = { ok: "radi", warn: "upozorenje", down: "ne radi", disabled: "isključeno", unknown: "nepoznato" };
+  const STATE_TEXT = { ok: "running", warn: "warning", down: "down", disabled: "disabled", unknown: "unknown" };
   const fmt = (n) => (n === undefined || n === null ? "—" : Number(n).toLocaleString("sr-RS"));
 
   function ago(ts) {
     if (!ts) return "—";
     const s = Math.max(0, Math.round(Date.now() / 1000 - ts));
-    if (s < 60) return `pre ${s} s`;
-    if (s < 3600) return `pre ${Math.round(s / 60)} min`;
-    if (s < 86400) return `pre ${Math.round(s / 3600)} h`;
-    return `pre ${Math.round(s / 86400)} d`;
+    if (s < 60) return `${s} s ago`;
+    if (s < 3600) return `${Math.round(s / 60)} min ago`;
+    if (s < 86400) return `${Math.round(s / 3600)} h ago`;
+    return `${Math.round(s / 86400)} d ago`;
   }
 
   function nodeSubtitle(id, svc, m) {
     switch (id) {
-      case "zabbix": return m.alerts_15m !== undefined ? `${fmt(m.alerts_15m)} alarma / 15 min` : svc?.detail;
-      case "keep": return m.alerts_active !== undefined ? `${fmt(m.alerts_active)} aktivnih alarma` : svc?.detail;
+      case "zabbix": return m.alerts_15m !== undefined ? `${fmt(m.alerts_15m)} alerts / 15 min` : svc?.detail;
+      case "keep": return m.alerts_active !== undefined ? `${fmt(m.alerts_active)} active alerts` : svc?.detail;
       case "holmes":
-        if (nodeEls.holmes?.classList.contains("busy")) return "istraga u toku…";
-        return m.ai_reports_today !== undefined ? `${fmt(m.ai_reports_today)} analiza danas` : svc?.detail;
+        if (nodeEls.holmes?.classList.contains("busy")) return "investigating…";
+        return m.ai_reports_today !== undefined ? `${fmt(m.ai_reports_today)} analyses today` : svc?.detail;
       case "vllm": return svc?.state === "ok" ? `${svc.detail} · ${svc.latency_ms} ms` : svc?.detail;
-      case "devices": case "vector": return m.logs_per_min !== undefined ? `${fmt(m.logs_per_min)} logova/min` : svc?.detail;
-      case "clickhouse": return svc?.state === "ok" ? `upit ${svc.latency_ms} ms` : svc?.detail;
+      case "devices": case "vector": return m.logs_per_min !== undefined ? `${fmt(m.logs_per_min)} logs/min` : svc?.detail;
+      case "clickhouse": return svc?.state === "ok" ? `query ${svc.latency_ms} ms` : svc?.detail;
       default: return svc?.detail || "";
     }
   }
@@ -420,13 +420,13 @@
     for (const n of NODES) {
       const g = nodeEls[n.id];
       if (!g) continue;
-      const svc = s.services?.[n.id] || { state: "unknown", detail: "nema podataka" };
+      const svc = s.services?.[n.id] || { state: "unknown", detail: "no data" };
       g.classList.toggle("disabled", svc.state === "disabled");
       const dot = g.querySelector(".status");
       dot.setAttribute("class", `status ${svc.state}`);
       const url = s.urls?.[n.id];
       g.querySelector(".ext").textContent = url ? "↗" : "ⓘ";
-      g.setAttribute("aria-label", `${nodeName(n)}: ${STATE_TEXT[svc.state] || svc.state}. ${url ? "Otvara alat u novom tabu." : "Prikazuje detalje."}`);
+      g.setAttribute("aria-label", `${nodeName(n)}: ${STATE_TEXT[svc.state] || svc.state}. ${url ? "Opens the tool in a new tab." : "Shows details."}`);
       const sub = nodeSubtitle(n.id, svc, m) || "";
       g.querySelector("[data-sub]").textContent = sub.length > 25 ? `${sub.slice(0, 24)}…` : sub;
     }
@@ -436,10 +436,10 @@
     const dot = document.getElementById("overall-dot");
     const text = document.getElementById("overall-text");
     pill.classList.remove("warn", "down");
-    if (s.overall === "ok") { dot.className = "dot ok"; text.textContent = "SISTEM RADI"; }
-    else if (s.overall === "warn") { pill.classList.add("warn"); dot.className = "dot warn"; text.textContent = `${s.problems} UPOZORENJ${s.problems === 1 ? "E" : "A"}`; }
-    else if (s.overall === "down") { pill.classList.add("down"); dot.className = "dot down"; text.textContent = `${s.problems} PROBLEM${s.problems === 1 ? "" : "A"}`; }
-    else { dot.className = "dot"; text.textContent = "NEPOZNATO"; }
+    if (s.overall === "ok") { dot.className = "dot ok"; text.textContent = "SYSTEM OK"; }
+    else if (s.overall === "warn") { pill.classList.add("warn"); dot.className = "dot warn"; text.textContent = `${s.problems} WARNING${s.problems === 1 ? "" : "S"}`; }
+    else if (s.overall === "down") { pill.classList.add("down"); dot.className = "dot down"; text.textContent = `${s.problems} PROBLEM${s.problems === 1 ? "" : "S"}`; }
+    else { dot.className = "dot"; text.textContent = "UNKNOWN"; }
 
     // Statusna traka
     renderSevBar(s);
@@ -495,7 +495,7 @@
   function setPipe(open) {
     pipe.classList.toggle("collapsed", !open);
     pipeToggle.setAttribute("aria-expanded", open ? "true" : "false");
-    pipeToggle.title = open ? "Skupi mapu" : "Prikaži mapu sistema";
+    pipeToggle.title = open ? "Collapse map" : "Show system map";
   }
   pipeToggle.addEventListener("click", () => setPipe(pipe.classList.contains("collapsed")));
   setPipe(false);
@@ -508,7 +508,7 @@
 
   function openDrawer(id, refresh = false) {
     const n = NODE[id];
-    const svc = status?.services?.[id] || { state: "unknown", detail: "nema podataka" };
+    const svc = status?.services?.[id] || { state: "unknown", detail: "no data" };
     document.getElementById("drawer-code").textContent = `${n.code.replace("/", " / ")} · ${groupName(n.group)}`;
     document.getElementById("drawer-title").textContent = nodeName(n);
     document.getElementById("drawer-role").textContent = n.role;
@@ -519,21 +519,21 @@
     let where = n.where, ports = n.ports;
     if (id === "netbox") {
       const ext = status?.netbox_mode === "external";
-      where = ext ? "Postojeći NetBox (van Docker-a)" : "Hydra server (kontejner)";
+      where = ext ? "Existing NetBox (outside Docker)" : "Hydra server (container)";
       ports = ext ? "443 (API)" : "8080 (preko Traefik-a)";
     }
     if (id === "vllm") {
       const ollama = status?.ai_engine === "ollama";
       const local = status?.ai_mode === "local";
       where = local
-        ? `Hydra server (kontejner${ollama && status?.ai_gpu === false ? ", samo CPU" : ", GPU"}, bez izlaza na mrežu)`
+        ? `Hydra server (container${ollama && status?.ai_gpu === false ? ", CPU only" : ", GPU"}, no network egress)`
         : "AI server (zaseban)";
       ports = ollama ? "11434 (/v1)" : "8000 (/v1)";
-      if (local) ports += " · samo interno";
+      if (local) ports += " · internal only";
     }
     if (id === "clickhouse" && status?.clickhouse_mode === "local") {
-      where = "Hydra server (kontejner, izolovana mreža)";
-      ports = "8123 HTTP (samo interno)";
+      where = "Hydra server (container, isolated network)";
+      ports = "8123 HTTP (internal only)";
     }
     document.getElementById("drawer-where").textContent = where || "—";
     document.getElementById("drawer-ports").textContent = ports || "—";
@@ -605,7 +605,7 @@
       sevTiles[k].el.classList.toggle("zero", n === 0);
       sevTiles[k].el.classList.toggle("active", sevFilter === k);
       sevTiles[k].el.setAttribute("aria-pressed", sevFilter === k ? "true" : "false");
-      sevTiles[k].el.title = sevFilter === k ? "Prikaži sve incidente" : `Prikaži samo ${SEV[k].label}`;
+      sevTiles[k].el.title = sevFilter === k ? "Show all incidents" : `Show only ${SEV[k].label}`;
     }
   }
 
@@ -697,7 +697,7 @@
   function setInc(open) {
     incSec.classList.toggle("collapsed", !open);
     incToggle.setAttribute("aria-expanded", open ? "true" : "false");
-    incToggle.title = open ? "Skupi incidente" : "Prikaži incidente";
+    incToggle.title = open ? "Collapse incidents" : "Show incidents";
   }
   incToggle.addEventListener("click", () => setInc(incSec.classList.contains("collapsed")));
   setInc(true);
@@ -901,7 +901,7 @@
         ? "Investigation in progress… the analysis appears here when HolmesGPT finishes (usually 1–5 min)."
         : "Automatic analysis runs only for High and Disaster. You can still ask HolmesGPT below." });
       chat = createChat({ context: ctx, seed, seedKey: x.ai_ts,
-        placeholder: `Ask HolmesGPT about this incident (${x.host})… Enter = send, Shift+Enter = new line` });
+        placeholder: `e.g. Why is ${x.host} affected?   (Enter = send, Shift+Enter = new line)` });
       incChats.set(x.id, chat);
     } else if (x.ai_analysis && chat.seedKey !== x.ai_ts && !chat.started()) {
       // analiza je stigla (ili je nova) dok je chat bio otvoren: ponovo napravi uvodne poruke
@@ -948,7 +948,7 @@
     return box;
   }
 
-  const groupName = (g) => ({ src: "IZVOR", alert: "ALARMI", ai: "AI", data: "PODACI", auto: "AUTOMATIZACIJA" }[g] || g);
+  const groupName = (g) => ({ src: "SOURCE", alert: "ALERTS", ai: "AI", data: "DATA", auto: "AUTOMATION" }[g] || g);
 
   // ---------------------------------------------------------------------------
   // Čitanje statusa
@@ -977,7 +977,7 @@
     onNewData(m);
     updateLogStream(m.logs_per_min);
     const stale = (s.age_s || 0) > 60;
-    setLive(!stale, stale ? `ZASTARELO · ${s.age_s} s` : `ONLINE · ${ms} ms`);
+    setLive(!stale, stale ? `STALE · ${s.age_s} s` : `ONLINE · ${ms} ms`);
   }
 
   function setLive(ok, text) {
@@ -1012,11 +1012,11 @@
       modules: ["rundeck", "stackstorm"], k8s_enabled: true, siem_enabled: false, netbox_mode: "local", model: "Qwen/Qwen3.6-35B-A3B",
       urls: { zabbix: "#", keep: "#", netbox: "#", superset: "#", rundeck: "#", stackstorm: "#" },
       services: {
-        zabbix: svc("ok", "Zabbix 7.0.2", 18), keep: svc("ok", "API radi", 9), holmes: svc("ok", "spreman", 4),
-        vllm: svc("ok", "Qwen3.6-35B-A3B", 41), email: svc("ok", "SMTP dostupan", 3), netbox: svc("ok", "lokalni NetBox", 12),
-        k8s: svc("ok", "read-only pristup"), devices: svc("ok", "340 logova/min"), vector: svc("ok", "prima logove", 1),
-        clickhouse: svc("ok", "22 ms upit", 6), superset: svc("ok", "radi", 15), authelia: svc("ok", "SSO radi", 3),
-        rundeck: svc("warn", "pokreće se", 0), stackstorm: svc("ok", "radi", 11), siem: svc("disabled", "nije podešen (opciono)"),
+        zabbix: svc("ok", "Zabbix 7.0.2", 18), keep: svc("ok", "API running", 9), holmes: svc("ok", "ready", 4),
+        vllm: svc("ok", "Qwen3.6-35B-A3B", 41), email: svc("ok", "SMTP reachable", 3), netbox: svc("ok", "local NetBox", 12),
+        k8s: svc("ok", "read-only access"), devices: svc("ok", "340 logs/min"), vector: svc("ok", "receiving logs", 1),
+        clickhouse: svc("ok", "22 ms query", 6), superset: svc("ok", "running", 15), authelia: svc("ok", "SSO running", 3),
+        rundeck: svc("warn", "starting", 0), stackstorm: svc("ok", "running", 11), siem: svc("disabled", "not configured (optional)"),
       },
       zabbix_configured: true,
       incidents: demoIncidents(),
@@ -1104,10 +1104,10 @@
       ta.remove();
     }
     const old = btn.textContent;
-    btn.textContent = ok ? "KOPIRANO ✓" : "NIJE USPELO";
+    btn.textContent = ok ? "COPIED ✓" : "FAILED";
     setTimeout(() => { btn.textContent = old; }, 1500);
   }
-  function copyBtn(getText, label = "KOPIRAJ") {
+  function copyBtn(getText, label = "COPY") {
     const b = hel("button", "copy-btn mono", label);
     b.type = "button";
     b.addEventListener("click", (ev) => { ev.stopPropagation(); copyText(getText(), b); });
@@ -1184,18 +1184,18 @@
   function stepsBox(open) {
     const d = hel("details", "steps");
     d.open = open;
-    const sum = hel("summary", "mono", "KORACI ISTRAGE");
+    const sum = hel("summary", "mono", "INVESTIGATION STEPS");
     const list = hel("div", "step-list");
     d.append(sum, list);
     const rows = new Map();
     const count = () => {
       const all = [...rows.values()];
-      sum.textContent = `KORACI ISTRAGE · ${all.filter((r) => r.done).length}/${all.length} ${all.length === 1 ? "alat" : "alata"}`;
+      sum.textContent = `INVESTIGATION STEPS · ${all.filter((r) => r.done).length}/${all.length} ${all.length === 1 ? "tool" : "tools"}`;
     };
     function start(id, tool) {
       const row = hel("div", "step run");
       const head = hel("div", "step-head");
-      head.append(hel("span", "st-ic", "…"), hel("span", "st-name mono", tool || "alat"));
+      head.append(hel("span", "st-ic", "…"), hel("span", "st-name mono", tool || "tool"));
       row.append(head);
       list.append(row);
       rows.set(id, { row, head, done: false });
@@ -1210,17 +1210,17 @@
       r.row.className = `step ${bad ? "bad" : "ok"}`;
       r.head.querySelector(".st-ic").textContent = bad ? "✗" : (empty ? "○" : "✓");
       if (ev.description) r.head.append(hel("span", "st-desc", ev.description));
-      if (empty) r.head.append(hel("span", "st-desc dim", "(nema podataka)"));
+      if (empty) r.head.append(hel("span", "st-desc dim", "(no data)"));
       if (ev.params || ev.preview) {
         const more = hel("details", "st-more");
-        more.append(hel("summary", "mono", "UPIT I REZULTAT"));
+        more.append(hel("summary", "mono", "QUERY & RESULT"));
         if (ev.params) {
-          const lb = hel("div", "st-lbl mono", "UPIT ");
+          const lb = hel("div", "st-lbl mono", "QUERY ");
           lb.append(copyBtn(() => ev.params));
           more.append(lb, hel("pre", "", ev.params));
         }
         if (ev.preview) {
-          const lb = hel("div", "st-lbl mono", bad ? "GREŠKA " : "REZULTAT (skraćeno) ");
+          const lb = hel("div", "st-lbl mono", bad ? "ERROR " : "RESULT (truncated) ");
           lb.append(copyBtn(() => ev.preview));
           more.append(lb, hel("pre", "", ev.preview));
         }
@@ -1233,7 +1233,7 @@
   }
 
   // Režim odgovora: Brzo (bez faze planiranja) ili Detaljno (sa planiranjem) — zajednički za sve chat-ove
-  const ASK_MODES = { fast: "BRZO", deep: "DETALJNO" };
+  const ASK_MODES = { fast: "FAST", deep: "DEEP" };
   function askMode() {
     try { const m = localStorage.getItem("hydra.askMode"); if (m in ASK_MODES) return m; } catch (err) { /* privatni režim */ }
     return "fast";
@@ -1247,10 +1247,10 @@
   function updateAskBusy(q) {
     const pill = document.getElementById("holmes-busy");
     if (!pill) return;
-    if (!q || !q.active) { pill.hidden = false; pill.className = "busy-pill free mono"; pill.textContent = "HOLMESGPT SLOBODAN"; return; }
+    if (!q || !q.active) { pill.hidden = false; pill.className = "busy-pill free mono"; pill.textContent = "HOLMESGPT IDLE"; return; }
     pill.hidden = false;
     pill.className = "busy-pill run mono";
-    pill.textContent = `HOLMESGPT RADI · ${durShort(q.oldest_s)}${q.waiting ? ` · ${q.waiting} ČEKA` : ""}`;
+    pill.textContent = `HOLMESGPT BUSY · ${durShort(q.oldest_s)}${q.waiting ? ` · ${q.waiting} WAITING` : ""}`;
   }
 
   function createChat({ context = "", placeholder = "", seed = [], seedKey = null } = {}) {
@@ -1262,23 +1262,23 @@
     form.autocomplete = "off";
     const input = hel("textarea");
     input.rows = 2; input.maxLength = 4000;
-    input.setAttribute("aria-label", "Pitanje za HolmesGPT");
+    input.setAttribute("aria-label", "Question for HolmesGPT");
     input.placeholder = placeholder ||
-      "Pitajte HolmesGPT, npr. „Zašto je switch X port Y down?“ (Enter = pošalji, Shift+Enter = novi red)";
+      "e.g. Why is switch X port Y down?   (Enter = send, Shift+Enter = new line)";
     const acts = hel("div", "ask-actions");
-    const newB = hel("button", "ask-new mono", "NOVI RAZGOVOR");
+    const newB = hel("button", "ask-new mono", "NEW CHAT");
     const modeB = hel("button", "ask-mode mono");
-    const sendB = hel("button", "ask-send mono", "POŠALJI ↵");
-    const stopB = hel("button", "ask-stop mono", "PREKINI ■");
+    const sendB = hel("button", "ask-send mono", "SEND ↵");
+    const stopB = hel("button", "ask-stop mono", "STOP ■");
     newB.type = "button"; modeB.type = "button"; sendB.type = "submit"; stopB.type = "button";
     stopB.hidden = true;
     acts.append(newB, modeB, sendB, stopB);
     function syncMode() {
       const m = askMode();
-      modeB.textContent = `REŽIM: ${ASK_MODES[m]}`;
+      modeB.textContent = `MODE: ${ASK_MODES[m]}`;
       modeB.title = m === "fast"
-        ? "Brzo: HolmesGPT odmah traži odgovor (za jednostavna pitanja). Klik = Detaljno."
-        : "Detaljno: HolmesGPT prvo napravi plan istrage (sporije, temeljnije). Klik = Brzo.";
+        ? "Fast: HolmesGPT answers directly (for simple questions). Click = Deep."
+        : "Deep: HolmesGPT plans the investigation first (slower, more thorough). Click = Fast.";
       modeB.classList.toggle("deep", m === "deep");
     }
     modeB.addEventListener("click", () => setAskMode(askMode() === "fast" ? "deep" : "fast"));
@@ -1295,7 +1295,7 @@
 
     function addMsg(kind, text, tools, extra = {}) {
       const m = hel("div", `msg ${kind}`);
-      const who = { user: "VI", ai: "HOLMESGPT", auto: "AUTO · KEEP", wait: "HOLMESGPT" }[kind] || "GREŠKA";
+      const who = { user: "YOU", ai: "HOLMESGPT", auto: "AUTO · KEEP", wait: "HOLMESGPT" }[kind] || "ERROR";
       const whoEl = hel("span", "who", who);
       if (extra.when) whoEl.append(hel("span", "when", ` · ${durEn(extra.when)} ago`));
       m.append(whoEl);
@@ -1309,7 +1309,7 @@
       if (extra.rateId) m.append(starRow(extra.rateId));
       if (tools && tools.length) {
         const d = hel("details");
-        d.append(hel("summary", "", `Korišćeni alati (${tools.length})`));
+        d.append(hel("summary", "", `Tools used (${tools.length})`));
         const ul = hel("ul");
         for (const t of tools) ul.append(hel("li", "", t.description ? `${t.tool} — ${t.description}` : t.tool));
         d.append(ul);
@@ -1340,11 +1340,11 @@
       log.scrollTop = log.scrollHeight;
 
       const t0 = Date.now();
-      let phase = "Šaljem pitanje…", queued = null, done = null, failed = "";
+      let phase = "Sending question…", queued = null, done = null, failed = "";
       const tick = () => {
         const s0 = (Date.now() - t0) / 1000;
         lbl.textContent = queued
-          ? `Čeka u redu: HolmesGPT odgovara na drugo pitanje (radi već ${durShort(queued.oldest_s)}${queued.waiting > 1 ? `, ispred vas još ${queued.waiting - 1}` : ""}) · ${durShort(s0)}`
+          ? `Queued: HolmesGPT is answering another question (busy for ${durShort(queued.oldest_s)}${queued.waiting > 1 ? `, ${queued.waiting - 1} ahead of you` : ""}) · ${durShort(s0)}`
           : `${phase} · ${durShort(s0)}`;
       };
       tick();
@@ -1355,9 +1355,9 @@
       const handle = (ev) => {
         switch (ev.type) {
           case "queue": queued = ev; break;
-          case "start": queued = null; phase = "HolmesGPT istražuje…"; break;
-          case "tool_start": phase = `Koristi alat: ${ev.tool}`; steps.start(ev.id, ev.tool); break;
-          case "tool_end": phase = "HolmesGPT razmišlja…"; steps.end(ev); break;
+          case "start": queued = null; phase = "HolmesGPT is investigating…"; break;
+          case "tool_start": phase = `Using tool: ${ev.tool}`; steps.start(ev.id, ev.tool); break;
+          case "tool_end": phase = "HolmesGPT is thinking…"; steps.end(ev); break;
           case "thought": steps.thought(ev.content); break;
           case "info": steps.info(ev.text); break;
           case "done": done = ev; break;
@@ -1374,15 +1374,15 @@
         if (DEMO) {
           const wait = (ms) => new Promise((r, j) => { const t = setTimeout(r, ms); ctrl.signal.addEventListener("abort", () => { clearTimeout(t); j(new DOMException("x", "AbortError")); }); });
           handle({ type: "start" });
-          await wait(700); handle({ type: "thought", content: "Proveravam stanje hosta u Zabbix-u i poslednje logove." });
+          await wait(700); handle({ type: "thought", content: "Checking the host state in Zabbix and the latest logs." });
           await wait(500); handle({ type: "tool_start", id: "1", tool: "zabbix_problem_get" });
-          await wait(1200); handle({ type: "tool_end", id: "1", tool: "zabbix_problem_get", description: "Aktivni problemi za host core-sw-01", status: "success",
+          await wait(1200); handle({ type: "tool_end", id: "1", tool: "zabbix_problem_get", description: "Active problems for host core-sw-01", status: "success",
             params: '{"hostids": ["10501"], "recent": true}', preview: '[{"eventid": "48211", "name": "Interface Gi1/0/24: Link down", "severity": "4"}]' });
           await wait(400); handle({ type: "tool_start", id: "2", tool: "clickhouse_query" });
-          await wait(1100); handle({ type: "tool_end", id: "2", tool: "clickhouse_query", description: "Syslog za core-sw-01, poslednjih 60 min", status: "success",
+          await wait(1100); handle({ type: "tool_end", id: "2", tool: "clickhouse_query", description: "Syslog for core-sw-01, last 60 min", status: "success",
             params: "SELECT timestamp, message FROM hydra.logs WHERE host = 'core-sw-01' ORDER BY timestamp DESC LIMIT 50", preview: "07:41:12  %LINK-3-UPDOWN: Interface GigabitEthernet1/0/24, changed state to down" });
           await wait(900);
-          handle({ type: "done", analysis: "## Najverovatniji uzrok\n\nFizički prekid na uplink portu **Gi1/0/24**.\n\n| Izvor | Nalaz |\n|---|---|\n| Zabbix | Link down u 07:41 |\n| Syslog | `%LINK-3-UPDOWN` bez CRC grešaka pre toga |\n\n- Proverite SFP i kabl u rack-u R14\n- Redundantni uplink Gi1/0/23 radi\n\n```\nshow interfaces Gi1/0/24 transceiver\n```",
+          handle({ type: "done", analysis: "## Most likely cause\n\nPhysical failure on uplink port **Gi1/0/24**.\n\n| Source | Finding |\n|---|---|\n| Zabbix | Link down at 07:41 |\n| Syslog | `%LINK-3-UPDOWN` with no CRC errors before |\n\n- Check the SFP and cable in rack R14\n- Redundant uplink Gi1/0/23 is up\n\n```\nshow interfaces Gi1/0/24 transceiver\n```",
             conversation_history: [{ role: "demo" }], tool_calls: [], meta: { model: "demo", duration_s: Math.round((Date.now() - t0) / 1000), mode } });
         } else {
           const resp = await fetch("/api/ask/stream", {
@@ -1409,7 +1409,7 @@
               try { handle(JSON.parse(line)); } catch (err) { /* nepotpun red */ }
             }
           }
-          if (!done && !failed) failed = "veza sa portalom je prekinuta pre kraja odgovora";
+          if (!done && !failed) failed = "connection to the portal was lost before the answer finished";
         }
       } catch (err) {
         failed = err && err.name === "AbortError" ? "__abort" : (err.message || String(err));
@@ -1419,7 +1419,7 @@
         live.classList.remove("live");
         if (done) {
           st.history = Array.isArray(done.conversation_history) && done.conversation_history.length ? done.conversation_history : st.history;
-          const answer = done.analysis || "(prazan odgovor)";
+          const answer = done.analysis || "(empty answer)";
           live.insertBefore(renderMd(answer), steps.el);
           if (!steps.size() && Array.isArray(done.tool_calls)) {
             done.tool_calls.forEach((t, k) => steps.end({ id: `t${k}`, tool: t.tool, description: t.description, status: "success" }));
@@ -1428,16 +1428,16 @@
           if (!steps.size()) steps.el.remove();
           const meta = done.meta || {};
           const foot = hel("div", "msg-meta mono");
-          const parts = [meta.model, meta.duration_s !== undefined ? durShort(meta.duration_s) : "", ASK_MODES[meta.mode] ? `režim ${ASK_MODES[meta.mode].toLowerCase()}` : ""].filter(Boolean);
-          foot.append(hel("span", "", parts.join(" · ")), copyBtn(() => answer, "KOPIRAJ ODGOVOR"));
+          const parts = [meta.model, meta.duration_s !== undefined ? durShort(meta.duration_s) : "", ASK_MODES[meta.mode] ? `${ASK_MODES[meta.mode].toLowerCase()} mode` : ""].filter(Boolean);
+          foot.append(hel("span", "", parts.join(" · ")), copyBtn(() => answer, "COPY ANSWER"));
           live.append(foot);
         } else if (failed === "__abort") {
           steps.el.open = false;
           if (!steps.size()) steps.el.remove();
-          live.append(hel("div", "msg-note mono", `PREKINUTO posle ${durShort((Date.now() - t0) / 1000)}`));
+          live.append(hel("div", "msg-note mono", `STOPPED after ${durShort((Date.now() - t0) / 1000)}`));
         } else {
           live.className = "msg err";
-          live.append(document.createTextNode(`Pitanje nije obrađeno: ${failed || "nepoznata greška"}`));
+          live.append(document.createTextNode(`Question not processed: ${failed || "unknown error"}`));
           steps.el.open = false;
           if (!steps.size()) steps.el.remove();
         }
@@ -1478,7 +1478,7 @@
     function renderSkills() {
       skillBox.replaceChildren();
       if (!SKILLS.length) {
-        skillBox.append(hel("div", "skill-empty", "Nema skill-ova (config/holmes/skills/)."));
+        skillBox.append(hel("div", "skill-empty", "No skills (config/holmes/skills/)."));
         return;
       }
       for (const sk of SKILLS) {
@@ -1487,7 +1487,7 @@
         b.append(hel("span", "sk-name", sk.name), hel("span", "sk-desc", sk.description || ""));
         // HolmesGPT sam bira skill po opisu; klik samo predlaže početak pitanja
         b.addEventListener("click", () => {
-          input.value = `Koristi postupak „${sk.name}“: `;
+          input.value = `Use the ${sk.name} procedure: `;
           input.focus();
           input.setSelectionRange(input.value.length, input.value.length);
         });
@@ -1503,8 +1503,8 @@
   async function loadSkills() {
     try {
       SKILLS = DEMO
-        ? [{ name: "l2-network-triage", description: "L2/L3 trijaža mrežnih alarma (link down, flapping, CRC, STP, VLAN, LACP, BGP/OSPF)." },
-           { name: "hydra-reports", description: "Izveštaji iz Hydra arhive (ClickHouse) — alarmi po danu, najbučniji uređaji, ponavljanja, MTTR, ocene AI analiza; SQL za Superset." }]
+        ? [{ name: "l2-network-triage", description: "L2/L3 triage of network alerts (link down, flapping, CRC, STP, VLAN, LACP, BGP/OSPF)." },
+           { name: "hydra-reports", description: "Reports from the Hydra archive (ClickHouse) — alerts per day, noisiest devices, repeats, MTTR, AI ratings; SQL for Superset." }]
         : (await (await fetch("/api/skills", { cache: "no-store", credentials: "same-origin" })).json()).skills || [];
     } catch (err) { SKILLS = []; }
     for (const c of chats) c.renderSkills();
@@ -1517,7 +1517,7 @@
   askToggle.addEventListener("click", () => {
     const open = askSec.classList.toggle("collapsed") === false;
     askToggle.setAttribute("aria-expanded", open ? "true" : "false");
-    askToggle.title = open ? "Skupi chat" : "Prikaži chat";
+    askToggle.title = open ? "Collapse chat" : "Show chat";
   });
   loadSkills();
 

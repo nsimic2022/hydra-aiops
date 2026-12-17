@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="sr">
+<html lang="en">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -14,15 +14,15 @@
   <!-- ================= Gornja traka (cela širina) ================= -->
   <header class="topbar">
     <div class="topbar-left">
-      <a href="#" class="logout mono" id="logout-link" title="Odjava (Authelia)">⏻ LOGOUT</a>
+      <a href="#" class="logout mono" id="logout-link" title="Log out (Authelia)">⏻ LOGOUT</a>
       <!-- Mesto za buduće prečice (najčešće korišćeni alati) -->
-      <nav class="shortcuts" id="shortcuts" aria-label="Prečice"></nav>
+      <nav class="shortcuts" id="shortcuts" aria-label="Shortcuts"></nav>
     </div>
     <div class="topbar-right">
-      <span id="demo-flag" class="demo-flag mono" hidden>DEMO PODACI</span>
+      <span id="demo-flag" class="demo-flag mono" hidden>DEMO DATA</span>
       <div class="pill mono" id="overall-pill" hidden aria-live="polite">
         <span class="dot" id="overall-dot"></span>
-        <span id="overall-text">PROVERAVAM…</span>
+        <span id="overall-text">CHECKING…</span>
       </div>
     </div>
   </header>
@@ -42,7 +42,7 @@
       </section>
 
       <!-- Aktivni problemi po Zabbix nivoima (klik = filter liste Incidents) -->
-      <section class="sev-wrap" aria-label="Aktivni problemi po nivou ozbiljnosti">
+      <section class="sev-wrap" aria-label="Active problems by severity">
         <div class="sevbar" id="sevbar" role="list"></div>
       </section>
 
@@ -106,28 +106,28 @@
 
         <div class="pipe-body" id="pipe-body">
           <div class="map-wrap">
-            <svg id="map" viewBox="0 0 1300 480" role="group" aria-label="Interaktivna mapa komponenti Hydra AIOps"></svg>
+            <svg id="map" viewBox="0 0 1300 480" role="group" aria-label="Interactive map of Hydra AIOps components"></svg>
           </div>
 
           <!-- Detalji komponente (klik na kocku bez web interfejsa) -->
           <aside class="pipe-detail" id="side-detail" hidden aria-labelledby="drawer-title">
-            <button class="back mono" id="side-back" type="button">× ZATVORI</button>
+            <button class="back mono" id="side-back" type="button">× CLOSE</button>
             <p class="eyebrow mono" id="drawer-code">H / 00</p>
             <h3 class="side-title">
               <span id="drawer-title">—</span>
               <!-- Opis alata: prikazuje se samo dok je miš preko ⓘ (ili fokus tastaturom) -->
-              <span class="info" tabindex="0" role="button" aria-describedby="drawer-role" aria-label="Opis">ⓘ
+              <span class="info" tabindex="0" role="button" aria-describedby="drawer-role" aria-label="Description">ⓘ
                 <span class="info-tip" id="drawer-role" role="tooltip"></span>
               </span>
             </h3>
             <dl class="drawer-dl mono">
-              <dt>STANJE</dt><dd><span class="dot" id="drawer-dot"></span><span id="drawer-state">—</span></dd>
-              <dt>DETALJ</dt><dd id="drawer-detail">—</dd>
-              <dt>ODZIV</dt><dd id="drawer-latency">—</dd>
-              <dt>GDE RADI</dt><dd id="drawer-where">—</dd>
-              <dt>PORTOVI</dt><dd id="drawer-ports">—</dd>
+              <dt>STATE</dt><dd><span class="dot" id="drawer-dot"></span><span id="drawer-state">—</span></dd>
+              <dt>DETAIL</dt><dd id="drawer-detail">—</dd>
+              <dt>LATENCY</dt><dd id="drawer-latency">—</dd>
+              <dt>RUNS ON</dt><dd id="drawer-where">—</dd>
+              <dt>PORTS</dt><dd id="drawer-ports">—</dd>
             </dl>
-            <a class="btn" id="drawer-open" href="#" target="_blank" rel="noopener noreferrer" hidden>Otvori alat ↗</a>
+            <a class="btn" id="drawer-open" href="#" target="_blank" rel="noopener noreferrer" hidden>Open tool ↗</a>
           </aside>
         </div>
       </section>
@@ -136,7 +136,7 @@
     <!-- ================= SETTINGS: posebna strana ================= -->
     <section class="settings-link-wrap">
       <h2 class="divider section-divider mono">
-        <a class="pipe-toggle" href="/settings" title="Podešavanja komponenti">
+        <a class="pipe-toggle" href="/settings" title="Component settings">
           <span class="line"></span><span class="chev">›</span>
           <span class="code">SETTINGS</span>
           <span class="chev">‹</span><span class="line"></span>

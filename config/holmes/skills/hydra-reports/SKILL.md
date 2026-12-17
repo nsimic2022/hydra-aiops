@@ -1,6 +1,6 @@
 ---
 name: hydra-reports
-description: Izveštaji iz Hydra arhive (ClickHouse) — dnevni/nedeljni pregled alarma, najbučniji uređaji i triggeri, ponavljanja, trajanje problema (MTTR), AI analize i ocene, logovi po uređaju. Daje tabelu i SQL koji se nalepi u Superset SQL Lab za grafikon. Samo čitanje.
+description: Reports from the Hydra archive (ClickHouse) — daily/weekly alert overview, noisiest devices and triggers, repeats, problem duration (MTTR), AI analyses and ratings, logs per device. Returns a table and SQL to paste into Superset SQL Lab for a chart. Read-only.
 ---
 
 # Izveštaji iz Hydra arhive (Superset / ClickHouse)

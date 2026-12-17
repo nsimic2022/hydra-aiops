@@ -136,7 +136,7 @@ def result(state: str, detail: str, latency: float | None = None) -> dict[str, A
 def probe_zabbix() -> dict[str, Any]:
     url = ENV("ZABBIX_API_URL", "")
     if not url:
-        return result("disabled", "nije podešen")
+        return result("disabled", "not configured")
     payload = json.dumps({"jsonrpc": "2.0", "method": "apiinfo.version", "params": {}, "id": 1}).encode()
     ok, code, ms, body = http_probe(url, method="POST", data=payload,
                                     headers={"Content-Type": "application/json-rpc"},
@@ -147,35 +147,35 @@ def probe_zabbix() -> dict[str, Any]:
         except ValueError:
             version = "?"
         return result("ok", f"Zabbix {version}", ms)
-    return result("down", f"API ne odgovara (HTTP {code or '—'})", ms)
+    return result("down", f"API not responding (HTTP {code or '—'})", ms)
 
 
 def probe_http_service(url: str, ok_codes: tuple[int, ...] = (200,), label: str = "") -> dict[str, Any]:
     ok, code, ms, _ = http_probe(url, ok_codes=ok_codes)
     if ok:
         return result("ok", label or f"HTTP {code}", ms)
-    return result("down", f"ne odgovara (HTTP {code or '—'})", ms)
+    return result("down", f"not responding (HTTP {code or '—'})", ms)
 
 
 def probe_vllm() -> dict[str, Any]:
     base = ENV("AI_LLM_BASE_URL", "").rstrip("/")
     model = ENV("AI_LLM_MODEL", "")
     if not base:
-        return result("disabled", "nije podešen")
+        return result("disabled", "not configured")
     headers = {}
     key = read_secret("llm_api_key")
     if key:
         headers["Authorization"] = f"Bearer {key}"
     ok, code, ms, body = http_probe(f"{base}/models", headers=headers)
     if not ok:
-        where = "lokalni LLM" if AI_MODE == "local" else "AI server"
-        return result("down", f"{where} ne odgovara (HTTP {code or '—'})", ms)
+        where = "local LLM" if AI_MODE == "local" else "AI server"
+        return result("down", f"{where} not responding (HTTP {code or '—'})", ms)
     try:
         ids = [m.get("id") for m in json.loads(body).get("data", [])]
     except (ValueError, AttributeError):
         ids = []
     if model and model not in ids:
-        return result("warn", f"model {model} nije učitan", ms)
+        return result("warn", f"model {model} not loaded", ms)
     short = model.split("/")[-1] if model else (ids[0] if ids else "?")
     return result("ok", short, ms)
 
@@ -184,13 +184,13 @@ def probe_netbox() -> dict[str, Any]:
     if NETBOX_MODE == "external":
         url = ENV("NETBOX_URL", "").rstrip("/") + "/api/status/"
         ok, code, ms, _ = http_probe(url, ok_codes=(200, 401, 403), verify=_env_bool("NETBOX_VERIFY_SSL"))
-        return result("ok", "spoljni NetBox", ms) if ok else result("down", f"ne odgovara (HTTP {code or '—'})", ms)
-    return probe_http_service("http://netbox:8080/login/", ok_codes=(200, 302), label="lokalni NetBox")
+        return result("ok", "external NetBox", ms) if ok else result("down", f"not responding (HTTP {code or '—'})", ms)
+    return probe_http_service("http://netbox:8080/login/", ok_codes=(200, 302), label="local NetBox")
 
 
 def probe_tcp_service(host: str, port: int, label: str) -> dict[str, Any]:
     ok, ms = tcp_probe(host, port)
-    return result("ok", label, ms) if ok else result("down", f"{host}:{port} nedostupan", ms)
+    return result("ok", label, ms) if ok else result("down", f"{host}:{port} unreachable", ms)
 
 
 # Opcioni spoljni SIEM (kopija logova iz Vector-a). Samo TCP provera dostupnosti.
@@ -201,18 +201,18 @@ def probe_siem() -> dict[str, Any]:
     endpoint = ENV("SIEM_ENDPOINT", "")
     host, _, port = endpoint.rpartition(":")
     if not host or not port.isdigit():
-        return result("warn", "SIEM_ENDPOINT nije host:port")
+        return result("warn", "SIEM_ENDPOINT is not host:port")
     ok, ms = tcp_probe(host, int(port))
     proto = ENV("SIEM_PROTOCOL", "tcp").upper()
-    return result("ok", f"{proto} {endpoint}", ms) if ok else result("down", f"{endpoint} nedostupan (logovi čekaju u baferu)", ms)
+    return result("ok", f"{proto} {endpoint}", ms) if ok else result("down", f"{endpoint} unreachable (logs wait in the buffer)", ms)
 
 
 def probe_ldap() -> dict[str, Any]:
     url = urllib.parse.urlparse(ENV("LDAP_URL", ""))
     if not url.hostname:
-        return result("disabled", "nije podešen")
+        return result("disabled", "not configured")
     port = url.port or (636 if url.scheme == "ldaps" else 389)
-    return probe_tcp_service(url.hostname, port, "AD dostupan")
+    return probe_tcp_service(url.hostname, port, "AD reachable")
 
 
 # -----------------------------------------------------------------------------
@@ -496,23 +496,23 @@ def probe_clickhouse() -> tuple[dict[str, Any], dict[str, Any], tuple[list[dict[
     host = ENV("CLICKHOUSE_HOST", "")
     port = ENV("CLICKHOUSE_HTTP_PORT", "8123")
     if not host:
-        return result("disabled", "nije podešen"), {}, ([], {})
+        return result("disabled", "not configured"), {}, ([], {})
     base = f"http://{host}:{port}"
     ok, code, ms, _ = http_probe(f"{base}/ping")
     if not ok:
-        where = "lokalni ClickHouse" if CLICKHOUSE_MODE == "local" else "Storage server"
-        return result("down", f"{where} ne odgovara (HTTP {code or '—'})", ms), {}, ([], {})
+        where = "local ClickHouse" if CLICKHOUSE_MODE == "local" else "Storage server"
+        return result("down", f"{where} not responding (HTTP {code or '—'})", ms), {}, ([], {})
     auth = base64.b64encode(f"hydra_ro:{read_secret('ch_ro_password')}".encode()).decode()
     query = urllib.parse.urlencode({"query": METRICS_SQL})
     ok, code, ms_q, body = http_probe(f"{base}/?{query}", headers={"Authorization": f"Basic {auth}"})
     if not ok:
-        return result("warn", f"radi, ali hydra_ro ne može da čita (HTTP {code})", ms), {}, ([], {})
+        return result("warn", f"running, but hydra_ro cannot read (HTTP {code})", ms), {}, ([], {})
     try:
         row = json.loads(body)["data"][0]
         metrics = {k: int(v) if str(v).lstrip("-").isdigit() else v for k, v in row.items()}
     except (ValueError, KeyError, IndexError):
-        return result("warn", "neočekivan odgovor", ms), {}, ([], {})
-    return result("ok", f"{ms_q:.0f} ms upit", ms), metrics, fetch_incidents(base, auth)
+        return result("warn", "unexpected response", ms), {}, ([], {})
+    return result("ok", f"{ms_q:.0f} ms query", ms), metrics, fetch_incidents(base, auth)
 
 
 # -----------------------------------------------------------------------------
@@ -537,21 +537,21 @@ def collect() -> dict[str, Any]:
     started = time.monotonic()
     probes: dict[str, Any] = {
         "zabbix": probe_zabbix,
-        "keep": lambda: probe_http_service("http://keep-api:8080/", label="API radi"),
-        "holmes": lambda: probe_http_service("http://holmes:5050/healthz", label="spreman"),
+        "keep": lambda: probe_http_service("http://keep-api:8080/", label="API running"),
+        "holmes": lambda: probe_http_service("http://holmes:5050/healthz", label="ready"),
         "vllm": probe_vllm,
         "netbox": probe_netbox,
-        "vector": lambda: probe_tcp_service("vector", 8688, "prima logove"),
-        "superset": lambda: probe_http_service("http://superset:8088/health", label="radi"),
-        "authelia": lambda: probe_http_service("http://authelia:9091/api/health", label="SSO radi"),
-        "email": lambda: (probe_tcp_service(ENV("SMTP_HOST"), int(ENV("SMTP_PORT", "587") or 587), "SMTP dostupan")
-                          if ENV("SMTP_HOST") else result("disabled", "nije podešen")),
+        "vector": lambda: probe_tcp_service("vector", 8688, "receiving logs"),
+        "superset": lambda: probe_http_service("http://superset:8088/health", label="running"),
+        "authelia": lambda: probe_http_service("http://authelia:9091/api/health", label="SSO running"),
+        "email": lambda: (probe_tcp_service(ENV("SMTP_HOST"), int(ENV("SMTP_PORT", "587") or 587), "SMTP reachable")
+                          if ENV("SMTP_HOST") else result("disabled", "not configured")),
         "ad": probe_ldap,
     }
     if "stackstorm" in MODULES:
-        probes["stackstorm"] = lambda: probe_http_service("http://st2web:80/", label="radi")
+        probes["stackstorm"] = lambda: probe_http_service("http://st2web:80/", label="running")
     if "rundeck" in MODULES:
-        probes["rundeck"] = lambda: probe_http_service("http://rundeck:4440/", ok_codes=(200, 302, 401, 403), label="radi")
+        probes["rundeck"] = lambda: probe_http_service("http://rundeck:4440/", ok_codes=(200, 302, 401, 403), label="running")
     if SIEM_ENABLED:
         probes["siem"] = probe_siem
 
@@ -567,23 +567,23 @@ def collect() -> dict[str, Any]:
             try:
                 services[name] = fut.result()
             except Exception as exc:  # noqa: BLE001 — provera nikad ne sme da obori portal
-                services[name] = result("down", f"greška provere: {type(exc).__name__}")
+                services[name] = result("down", f"check failed: {type(exc).__name__}")
         try:
             services["clickhouse"], metrics, (incidents, severity_counts) = ch_future.result()
         except Exception as exc:  # noqa: BLE001
-            services["clickhouse"] = result("down", f"greška provere: {type(exc).__name__}")
+            services["clickhouse"] = result("down", f"check failed: {type(exc).__name__}")
 
     # Komponente bez sopstvene provere — stanje izvedeno iz podataka
     logs_per_min = metrics.get("logs_per_min")
     if logs_per_min is None:
-        services["devices"] = result("disabled", "nema podataka (ClickHouse)")
+        services["devices"] = result("disabled", "no data (ClickHouse)")
     elif logs_per_min > 0:
-        services["devices"] = result("ok", f"{logs_per_min} logova/min")
+        services["devices"] = result("ok", f"{logs_per_min} logs/min")
     else:
-        services["devices"] = result("warn", "nema syslog poruka u poslednjem minutu")
-    services["k8s"] = result("ok", "read-only pristup") if K8S_ENABLED else result("disabled", "nije podešen")
+        services["devices"] = result("warn", "no syslog messages in the last minute")
+    services["k8s"] = result("ok", "read-only access") if K8S_ENABLED else result("disabled", "not configured")
     if not SIEM_ENABLED:
-        services["siem"] = result("disabled", "nije podešen (opciono)")
+        services["siem"] = result("disabled", "not configured (optional)")
 
     states = [s["state"] for s in services.values() if s["state"] != "disabled"]
     overall = "down" if "down" in states else ("warn" if "warn" in states else "ok")
@@ -736,11 +736,11 @@ def ask_holmes(question: str, history: list[Any] | None) -> tuple[int, dict[str,
             data = json.loads(resp.read().decode("utf-8", "replace"))
     except urllib.error.HTTPError as exc:
         detail = exc.read().decode("utf-8", "replace")[:600]
-        return 502, {"error": f"HolmesGPT je vratio HTTP {exc.code}", "detail": detail}
+        return 502, {"error": f"HolmesGPT returned HTTP {exc.code}", "detail": detail}
     except (urllib.error.URLError, TimeoutError, OSError) as exc:
-        return 502, {"error": "HolmesGPT nije dostupan", "detail": str(exc)[:300]}
+        return 502, {"error": "HolmesGPT is not reachable", "detail": str(exc)[:300]}
     except ValueError:
-        return 502, {"error": "HolmesGPT je vratio neočekivan odgovor"}
+        return 502, {"error": "HolmesGPT returned an unexpected response"}
     tools = []
     for t in data.get("tool_calls") or []:
         if isinstance(t, dict):
@@ -816,11 +816,11 @@ def ask_holmes_stream(question: str, history: list[Any] | None, mode: str, emit,
         resp = urllib.request.urlopen(req, timeout=HOLMES_TIMEOUT)
     except urllib.error.HTTPError as exc:
         detail = exc.read().decode("utf-8", "replace")[:400]
-        msg = "HolmesGPT odbija API ključ (secrets/holmes_api_key)" if exc.code == 401 else f"HolmesGPT je vratio HTTP {exc.code}"
+        msg = "HolmesGPT rejects the API key (secrets/holmes_api_key)" if exc.code == 401 else f"HolmesGPT returned HTTP {exc.code}"
         emit({"type": "error", "error": msg, "detail": detail})
         return
     except (urllib.error.URLError, TimeoutError, OSError) as exc:
-        emit({"type": "error", "error": "HolmesGPT nije dostupan", "detail": str(exc)[:300]})
+        emit({"type": "error", "error": "HolmesGPT is not reachable", "detail": str(exc)[:300]})
         return
     if ctl is not None:
         ctl["resp"] = resp
@@ -835,7 +835,7 @@ def ask_holmes_stream(question: str, history: list[Any] | None, mode: str, emit,
             try:
                 data = json.loads(resp.read().decode("utf-8", "replace"))
             except ValueError:
-                emit({"type": "error", "error": "HolmesGPT je vratio neočekivan odgovor"})
+                emit({"type": "error", "error": "HolmesGPT returned an unexpected response"})
                 return
             for t in data.get("tool_calls") or []:
                 if isinstance(t, dict):
@@ -867,12 +867,12 @@ def ask_holmes_stream(question: str, history: list[Any] | None, mode: str, emit,
                 if text:
                     emit({"type": "thought", "content": _short(text, 2000)})
             elif name == "conversation_history_compaction_start":
-                emit({"type": "info", "text": "Sažimam dugu istoriju razgovora…"})
+                emit({"type": "info", "text": "Compacting a long conversation history…"})
             elif name == "approval_required":
-                emit({"type": "error", "error": "HolmesGPT je tražio odobrenje za akciju — Hydra je samo za čitanje, istraga je prekinuta."})
+                emit({"type": "error", "error": "HolmesGPT asked for approval of an action — Hydra is read-only, the investigation was stopped."})
                 return
             elif name == "error":
-                emit({"type": "error", "error": str(d.get("msg") or d.get("description") or "greška u HolmesGPT-u")[:500]})
+                emit({"type": "error", "error": str(d.get("msg") or d.get("description") or "HolmesGPT error")[:500]})
                 return
             elif name == "ai_answer_end":
                 meta["duration_s"] = int(time.time() - t0)
@@ -880,11 +880,11 @@ def ask_holmes_stream(question: str, history: list[Any] | None, mode: str, emit,
                 emit({"type": "done", "analysis": str(d.get("analysis") or ""),
                       "conversation_history": d.get("conversation_history") or [], "tool_calls": tools, "meta": meta})
                 return
-        emit({"type": "error", "error": "HolmesGPT je prekinuo odgovor pre kraja"})
+        emit({"type": "error", "error": "HolmesGPT ended the answer before it finished"})
     except (TimeoutError, OSError) as exc:
         if ctl is not None and ctl["gone"].is_set():
             raise ClientGone() from exc
-        emit({"type": "error", "error": "HolmesGPT predugo ne odgovara", "detail": str(exc)[:200]})
+        emit({"type": "error", "error": "HolmesGPT is not responding (timeout)", "detail": str(exc)[:200]})
     finally:
         resp.close()
 
@@ -903,13 +903,13 @@ SETTINGS_GROUPS: list[dict[str, Any]] = [
               ("AI_LLM_BASE_URL", "LLM API URL"), ("AI_LLM_MODEL", "Model"), ("AI_MAX_CONTEXT", "Max context (tokens)"),
               ("AI_MAX_OUTPUT", "Max answer (tokens)"), ("OLLAMA_MODEL", "Local Ollama model"), ("OLLAMA_GPU", "Ollama on GPU"),
               ("OLLAMA_NUM_PARALLEL", "Ollama parallel requests"), ("VLLM_HF_REPO", "Local vLLM model (HF)")]},
-    {"id": "zabbix", "title": "Zabbix", "how": "sudo ./install.sh 1  (API token: Opcija 4)",
+    {"id": "zabbix", "title": "Zabbix", "how": "sudo ./install.sh 1  (API token: option 4)",
      "keys": [("ZABBIX_WEB_URL", "Web URL"), ("ZABBIX_API_URL", "API URL"), ("ZABBIX_VERIFY_SSL", "Verify TLS"),
               ("ZABBIX_SOURCE_CIDRS", "Allowed webhook sources")]},
     {"id": "clickhouse", "title": "ClickHouse (archive)", "how": "sudo ./install.sh 1",
      "keys": [("CLICKHOUSE_MODE", "Mode (external / local)"), ("CLICKHOUSE_HOST", "Host"),
               ("CLICKHOUSE_HTTP_PORT", "HTTP port"), ("CLICKHOUSE_DATA_DIR", "Local data folder")]},
-    {"id": "netbox", "title": "NetBox", "how": "sudo ./install.sh 1  (API token: Opcija 4)",
+    {"id": "netbox", "title": "NetBox", "how": "sudo ./install.sh 1  (API token: option 4)",
      "keys": [("NETBOX_MODE", "Mode"), ("NETBOX_URL", "API URL"), ("NETBOX_WEB_URL", "Web URL"),
               ("NETBOX_VERIFY_SSL", "Verify TLS")]},
     {"id": "email", "title": "Email (SMTP)", "how": "sudo ./install.sh 1",
@@ -1032,25 +1032,25 @@ class Handler(BaseHTTPRequestHandler):
     def _read_ask(self) -> tuple[str, list[Any] | None, str] | None:
         """Zajednička provera za /api/ask i /api/ask/stream; None = odgovor je već poslat."""
         if not self._same_origin():
-            self._json(403, {"error": "zahtev nije sa Hydra portala"})
+            self._json(403, {"error": "request is not from the Hydra portal"})
             return None
         if not (self.headers.get("Content-Type") or "").startswith("application/json"):
-            self._json(415, {"error": "očekuje se application/json"})
+            self._json(415, {"error": "application/json expected"})
             return None
         try:
             length = int(self.headers.get("Content-Length") or 0)
         except ValueError:
             length = 0
         if length <= 0 or length > ASK_MAX_BODY:
-            self._json(413, {"error": "zahtev je prazan ili prevelik"})
+            self._json(413, {"error": "request is empty or too large"})
             return None
         try:
             body = json.loads(self.rfile.read(length).decode("utf-8"))
         except (ValueError, UnicodeDecodeError):
-            self._json(400, {"error": "neispravan JSON"})
+            self._json(400, {"error": "invalid JSON"})
             return None
         if not isinstance(body, dict):
-            self._json(400, {"error": "neispravan JSON"})
+            self._json(400, {"error": "invalid JSON"})
             return None
         question = str(body.get("ask") or "").strip()
         history = body.get("history")
@@ -1058,7 +1058,7 @@ class Handler(BaseHTTPRequestHandler):
         if mode not in ("fast", "deep"):
             mode = ""
         if not question or len(question) > ASK_MAX_CHARS:
-            self._json(400, {"error": f"pitanje mora imati 1–{ASK_MAX_CHARS} znakova"})
+            self._json(400, {"error": f"the question must have 1–{ASK_MAX_CHARS} characters"})
             return None
         if history is not None and not isinstance(history, list):
             history = None
@@ -1077,7 +1077,7 @@ class Handler(BaseHTTPRequestHandler):
             return
         question, history, _mode = parsed
         if not _HOLMES_SLOTS.acquire(blocking=False):
-            self._json(429, {"error": "HolmesGPT već odgovara na druga pitanja — pokušajte za minut"})
+            self._json(429, {"error": "HolmesGPT is answering other questions — try again in a minute"})
             return
         try:
             code, result = ask_holmes(question, history)
@@ -1140,7 +1140,7 @@ class Handler(BaseHTTPRequestHandler):
             while not _HOLMES_SLOTS.acquire(timeout=3):
                 waited = int(time.time() - t_wait)
                 if waited > ASK_QUEUE_MAX_S:
-                    emit({"type": "error", "error": "HolmesGPT je predugo zauzet — pokušajte kasnije"})
+                    emit({"type": "error", "error": "HolmesGPT has been busy too long — try again later"})
                     return
                 emit({"type": "queue", "waited_s": waited, **ask_queue_state()})
             got = True

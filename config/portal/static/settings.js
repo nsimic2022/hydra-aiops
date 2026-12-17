@@ -20,14 +20,14 @@
     const g = (id, title, how, items) => ({ id, title, how, configured: items.some((i) => i[1]),
       items: items.map(([label, value, key]) => ({ label, value, key: key || label })) });
     return { read_only: true, skills: [
-      { name: "hydra-reports", description: "Izveštaji iz Hydra arhive (ClickHouse) — alarmi po danu, najbučniji uređaji, MTTR; SQL za Superset." },
-      { name: "l2-network-triage", description: "L2/L3 trijaža mrežnih alarma (link down, flapping, CRC, STP, VLAN, LACP, BGP/OSPF)." }],
+      { name: "hydra-reports", description: "Reports from the Hydra archive (ClickHouse) — alerts per day, noisiest devices, MTTR; SQL for Superset." },
+      { name: "l2-network-triage", description: "L2/L3 triage of network alerts (link down, flapping, CRC, STP, VLAN, LACP, BGP/OSPF)." }],
       groups: [
       g("general", "General", "sudo ./install.sh 1", [["Base domain", "hydra.firma.lan"], ["Server IP", "10.0.0.81"],
         ["Time zone", "Europe/Belgrade"], ["Optional modules", "rundeck,stackstorm"]]),
       g("ai", "AI / LLM (HolmesGPT)", "sudo ./install.sh 1", [["Mode (external / local)", "local"], ["Engine (vllm / ollama)", "ollama"],
         ["Model", "qwen3.5:4b"], ["Max context (tokens)", "16384"]]),
-      g("zabbix", "Zabbix", "sudo ./install.sh 1  (API token: Opcija 4)", [["Web URL", ""], ["API URL", ""]]),
+      g("zabbix", "Zabbix", "sudo ./install.sh 1  (API token: option 4)", [["Web URL", ""], ["API URL", ""]]),
       g("email", "Email (SMTP)", "sudo ./install.sh 1", [["SMTP server", ""], ["L2/L3 recipients", ""]]),
     ] };
   }
