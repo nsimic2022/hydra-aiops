@@ -113,6 +113,7 @@ sudo docker compose ps
 39. [StackStorm ne radi posle uvođenja lozinki (RabbitMQ, Redis, MongoDB)](#39-stackstorm-ne-radi-posle-uvođenja-lozinki-rabbitmq-redis-mongodb)
 40. [Settings: prikazuje samo „General“ ili „403 Forbidden“](#40-settings-prikazuje-samo-general-ili-403-forbidden)
 41. [`ip a` prikazuje stotine interfejsa](#41-ip-a-prikazuje-stotine-interfejsa)
+42. [„free disk: … less than 10 GB“ — proširenje diska (vCenter)](#42-free-disk--less-than-10-gb--proširenje-diska-vcenter)
 
 ---
 
@@ -771,4 +772,22 @@ ip -br a | grep -v veth                                   # pravi interfejsi i b
 ip -br link | grep -c veth                                # broj veth-ova …
 docker ps -q | xargs docker inspect -f '{{len .NetworkSettings.Networks}}' | paste -sd+ | bc   # … mora biti isti
 ```
+
+### 42. „free disk: … less than 10 GB“ — proširenje diska (vCenter)
+
+**Simptom:** `hydra diag` → `x free disk: 9 GB (less than 10 GB)`. Docker slike, ClickHouse logovi i
+model brzo pune disk.
+
+**Rešenje:**
+1. vCenter → VM → *Edit Settings* → Hard disk 1: povećajte (npr. 100 → 200 GB). VM ne sme imati snapshot.
+2. Na Hydri (radi bez gašenja): ponovo pročitati disk, proširiti particiju, LVM i fajl sistem:
+   ```bash
+   echo 1 | sudo tee /sys/class/block/sda/device/rescan
+   sudo growpart /dev/sda 3                                  # broj particije sa LVM-om (lsblk)
+   sudo pvresize /dev/sda3
+   sudo lvextend -r -l +100%FREE /dev/ubuntu-vg/ubuntu-lv    # -r proširi i ext4
+   df -h /
+   ```
+   Napomena: Ubuntu instalacija podrazumevano daje LVM-u samo deo diska — `lvextend … +100%FREE`
+   uzme i taj ostatak.
 
