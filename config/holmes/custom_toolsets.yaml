@@ -53,6 +53,8 @@ toolsets:
                       (history: 0=float, 1=string, 2=log, 3=unsigned int, 4=text)
       - trend.get     for longer periods (hourly)
       Rules:
+      - Do NOT use a jq filter on the response — read the JSON "result" field directly.
+      - To list hosts: {"method": "host.get", "params": {"output": ["hostid","host","name","status"], "limit": 200}}
       - ALWAYS set "limit" (at most 200) and a time range (Unix seconds).
       - First find the hostid with host.get, then run item/problem queries.
       - For neighbouring devices use NetBox (cables), then their names in host.get.
@@ -95,6 +97,7 @@ toolsets:
       - Rack and site:          GET /api/dcim/racks/<id>/   GET /api/dcim/sites/<id>/
       - Virtual machines:       GET /api/virtualization/virtual-machines/?name=<name>
       - Text search:            GET /api/dcim/devices/?q=<text>
+      Do NOT use a jq filter on the response — read the JSON directly.
       Device names in Zabbix and NetBox should match; if you cannot find a device
       by name, try its IP address or ?q=.
 

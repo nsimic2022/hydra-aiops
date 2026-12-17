@@ -102,7 +102,7 @@ if ls /hydra/trusted/*.crt /hydra/trusted/*.pem >/dev/null 2>&1; then
   cat "${BASE_BUNDLE}" /hydra/trusted/*.crt /hydra/trusted/*.pem > /tmp/hydra-ca-bundle.pem 2>/dev/null || true
   export REQUESTS_CA_BUNDLE=/tmp/hydra-ca-bundle.pem
   export SSL_CERT_FILE=/tmp/hydra-ca-bundle.pem
-  echo "[hydra] Dodati sertifikati internih CA iz certs/trusted/" >&2
+  echo "[hydra] Added internal CA certificates from certs/trusted/" >&2
 fi
 
 cd /app
