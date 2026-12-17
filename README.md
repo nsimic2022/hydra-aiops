@@ -246,6 +246,8 @@ Posle instalacije sve ide preko komande **`hydra`** (radi iz bilo kog foldera):
 | `hydra update` | git pull + primena izmena, bez pitanja (lozinke, tokeni, `.env`, sertifikati ostaju) |
 | `hydra status` | provera zdravlja (Opcija 3) |
 | `hydra test` | dokaz da radi: log sa šifrom → baza → HolmesGPT |
+| `hydra test zabbix` | Zabbix: adresa, token, hostovi, samo čitanje |
+| `hydra test links [--ai]` | svaka veza između alata pravim pozivom (HolmesGPT → Zabbix/NetBox kroz njegov alat, Keep, portal, Vector, LLM, SMTP, ruta za webhook); `--ai`: da li AI tačno odgovara |
 | `hydra errors [servis]` | samo greške iz logova, poslednjih 30 min |
 | `hydra logs <servis> [-f]` | log jednog servisa |
 | `hydra restart <servis\|all>`, `hydra ps`, `hydra urls` | upravljanje i pregled |

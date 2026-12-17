@@ -61,6 +61,7 @@ ${B}Checks${N}
   hydra diag [quick|logs]   full diagnostics with a report in diag/
   hydra test                end-to-end proof: coded log → database → HolmesGPT
   hydra test zabbix         Zabbix: URL, token, hosts, read-only (asks for the token if not saved)
+  hydra test links [--ai]   every link between tools, real read-only calls (--ai: does the AI answer correctly)
   hydra fix zabbix [user]   on the Zabbix server (SSH): let Apache pass the token through
   hydra paste [show]        run commands Claude prepared on git (asks for confirmation)
   hydra ps                  containers and their state
@@ -433,7 +434,11 @@ main() {
     setup|post)     exec "${HYDRA_DIR}/install.sh" 4 ;;
     menu)           exec "${HYDRA_DIR}/install.sh" ;;
     diag)           exec "${HYDRA_DIR}/diag.sh" "$@" ;;
-    test|proba)     if [[ "${1:-}" == "zabbix" ]]; then cmd_test_zabbix; else exec "${HYDRA_DIR}/diag.sh" proba; fi ;;
+    test|proba)     case "${1:-}" in
+                      zabbix) cmd_test_zabbix ;;
+                      links)  shift; need_env; exec bash "${HYDRA_DIR}/testlinks.sh" "$@" ;;
+                      *)      exec "${HYDRA_DIR}/diag.sh" proba ;;
+                    esac ;;
     ps)             cmd_ps ;;
     logs|log)       cmd_logs "$@" ;;
     errors|err)     cmd_errors "$@" ;;
