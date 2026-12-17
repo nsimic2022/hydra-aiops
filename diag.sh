@@ -368,7 +368,7 @@ print(urllib.request.urlopen(req, timeout=10).read().decode())
     if [[ -n "$models" ]]; then
       ok "LLM responds: ${AI_URL}"
       if grep -qF "\"${AI_MODEL}\"" <<< "$models"; then ok "model ${AI_MODEL} is loaded"; else bad "model ${AI_MODEL} is NOT among the LLM server models"; fi
-      info "(potpun test pozivanja alata: sudo ./install.sh 3)"
+      info "(full tool-calling test: sudo ./install.sh 3)"
     else
       bad "LLM is not responding: ${AI_URL} (a local model takes up to 15 min to load)"
     fi
