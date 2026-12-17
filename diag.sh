@@ -89,7 +89,7 @@ if [[ "$MODE" == "proba" ]]; then
   row=""
   for _ in $(seq 1 20); do
     sleep 3
-    row="$(ch_sql hydra_ro "$RO_PW" "SELECT toTimeZone(timestamp, '${TZV}') AS vreme, host, source_ip, app, severity_name AS nivo, message AS poruka FROM hydra.logs WHERE message LIKE '%${CODE}%' ORDER BY received_at DESC LIMIT 1 FORMAT Vertical")"
+    row="$(ch_sql hydra_ro "$RO_PW" "SELECT toTimeZone(timestamp, '${TZV}') AS time, host, source_ip, app, severity_name AS level, message FROM hydra.logs WHERE message LIKE '%${CODE}%' ORDER BY received_at DESC LIMIT 1 FORMAT Vertical")"
     grep -q "$CODE" <<< "$row" && break
     row=""
     printf '.'
@@ -448,7 +448,7 @@ fi
 if command -v logger >/dev/null 2>&1; then
   info "sending 60 test logs to 127.0.0.1:514 (about 15 s)…"
   for i in $(seq 1 60); do
-    logger -n 127.0.0.1 -P 514 -d -p local0.err "HYDRA DIAG $i: test poruka" 2>/dev/null
+    logger -n 127.0.0.1 -P 514 -d -p local0.err "HYDRA DIAG $i: test message" 2>/dev/null
     sleep 0.25
   done
   info "waiting 20 s for Vector to write the batch…"
