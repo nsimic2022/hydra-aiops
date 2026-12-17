@@ -1170,8 +1170,11 @@ collect_configuration() {
   choose ZABBIX_VERIFY_SSL "$(t "Provera Zabbix TLS sertifikata" "Zabbix TLS certificate verification")" "$(env_get ZABBIX_VERIFY_SSL true)" \
     "$(t "Da — proveravaj (preporučeno; CA stavite u certs/trusted/)" "Yes — verify (recommended; put the CA into certs/trusted/)")|true" \
     "$(t "Ne — samopotpisan sertifikat" "No — self-signed certificate")|false"
+  # Podrazumevano: IP adresa iz Zabbix API adrese (webhook obično šalje sam Zabbix server)
+  local zbx_ip_default=""
+  [[ "${ZABBIX_API_URL:-}" =~ ^https?://([0-9]+\.[0-9]+\.[0-9]+\.[0-9]+)([:/]|$) ]] && zbx_ip_default="${BASH_REMATCH[1]}"
   ask ZABBIX_SOURCE_CIDRS "$(t "IP/CIDR sa kojih Zabbix šalje webhook (zarezom odvojeno)" "IP/CIDR the Zabbix webhook comes from (comma separated)")" \
-    "$(env_get ZABBIX_SOURCE_CIDRS)" '?^[0-9./,:a-fA-F ]+$'
+    "$(env_get ZABBIX_SOURCE_CIDRS "${zbx_ip_default}")" '?^[0-9./,:a-fA-F ]+$'
   ZABBIX_SOURCE_CIDRS="${ZABBIX_SOURCE_CIDRS// /}"
   [[ -z "${ZABBIX_SOURCE_CIDRS}" ]] && skipped "$(t "Zabbix webhook (IP adrese)" "Zabbix webhook (source IPs)")"
   fi
