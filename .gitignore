@@ -42,3 +42,4 @@ models/
 diag/
 .paste_done
 .zabbix_ssh_user
+.update_applied

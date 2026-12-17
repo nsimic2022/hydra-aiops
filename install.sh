@@ -2102,6 +2102,16 @@ option_update() {
         die "$(t "Ažuriranje prekinuto, ništa nije promenjeno." "Update aborted, nothing was changed.")"
       fi
       from="$(_git rev-parse HEAD)"
+      # Ako prethodno ažuriranje nije završeno (npr. stalo na šemi), poredi od poslednje
+      # USPEŠNO primenjene verzije — inače se izmene iz prekinutog pokušaja ne bi primenile
+      # (npr. restart servisa čiji su fajlovi promenjeni).
+      local applied=""
+      applied="$(cat "${SCRIPT_DIR}/.update_applied" 2>/dev/null || true)"
+      if [[ "${applied}" =~ ^[0-9a-f]{40}$ ]] && _git cat-file -e "${applied}^{commit}" 2>/dev/null \
+         && [[ "${applied}" != "${from}" ]]; then
+        warn "$(t "Prethodno ažuriranje nije završeno — primenjujem i izmene od verzije" "The previous update did not finish — also applying changes since version") ${applied:0:7}"
+        from="${applied}"
+      fi
       info "$(t "Trenutna verzija:" "Current version:") $(_git log -1 --format='%h  %cd  %s' --date=format:'%Y-%m-%d %H:%M')"
       if run_step "$(t "Preuzimam izmene sa git-a (git pull)" "Fetching changes from git (git pull)")" \
            git -C "${SCRIPT_DIR}" -c safe.directory="${SCRIPT_DIR}" pull --ff-only --quiet; then
@@ -2251,6 +2261,7 @@ option_update() {
     fi
   done
 
+  [[ -n "${to}" ]] && printf '%s\n' "${to}" > "${SCRIPT_DIR}/.update_applied"
   wait_containers_settle 120
   show_failed_containers
   box "${GUM_OKC}" \

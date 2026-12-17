@@ -2,26 +2,27 @@
 # =============================================================================
 #  hydra paste — komande koje Claude pripremi na git-u, a korisnik samo pokrene
 # =============================================================================
-# OPIS: Allow the Zabbix server to send alerts to Hydra (ZABBIX_SOURCE_CIDRS was empty).
-# OPIS: Takes the IP from the Zabbix URL in .env (backup: .env.bak), restarts Traefik
-# OPIS: (a few seconds), then runs hydra test links again.
+# OPIS: StackStorm services still use the old MongoDB settings (without password)
+# OPIS: because the previous update stopped before restarting them.
+# OPIS: Checks that the config has the st2 user, restarts the StackStorm services
+# OPIS: (not mongo/rabbitmq/redis, about 1 min), then checks the StackStorm login.
 
 set -e
-url="$(grep -E '^ZABBIX_API_URL=' .env | tail -1 | cut -d= -f2-)"
-ip="$(sed -nE 's#^https?://([0-9]+\.[0-9]+\.[0-9]+\.[0-9]+).*#\1#p' <<< "${url}")"
-[[ -n "${ip}" ]] || { echo "Cannot read an IP address from ZABBIX_API_URL=${url}"; exit 1; }
-cur="$(grep -E '^ZABBIX_SOURCE_CIDRS=' .env | tail -1 | cut -d= -f2- || true)"
-if [[ -n "${cur}" ]]; then
-  echo "ZABBIX_SOURCE_CIDRS is already set: ${cur} — nothing to change"
-else
-  cp -p .env .env.bak
-  if grep -qE '^ZABBIX_SOURCE_CIDRS=' .env; then
-    sed -i "s|^ZABBIX_SOURCE_CIDRS=.*|ZABBIX_SOURCE_CIDRS=${ip}|" .env
-  else
-    printf 'ZABBIX_SOURCE_CIDRS=%s\n' "${ip}" >> .env
-  fi
-  echo "ZABBIX_SOURCE_CIDRS=${ip}  (backup: .env.bak)"
-  docker compose --env-file .env up -d --no-deps traefik
+conf=runtime/stackstorm/st2.docker.conf
+if ! grep -q '^username = st2' "${conf}"; then
+  echo "${conf} has no MongoDB user — run: hydra update"; exit 1
 fi
+if grep -q '__ST2_MONGO_PASSWORD__' "${conf}"; then
+  echo "${conf} still has the placeholder — run: hydra update"; exit 1
+fi
+echo "Config OK: MongoDB user st2 with password"
+mapfile -t svcs < <(docker compose --env-file .env ps --services --status running | grep '^st2' | grep -vE 'mongo|rabbitmq|redis' | sort)
+echo "Restarting: ${svcs[*]}"
+docker compose --env-file .env restart "${svcs[@]}"
+echo "Waiting 60 s for StackStorm to start ..."
+sleep 60
 echo
-"$HYDRA" test links
+echo "MongoDB auth errors after restart (should be 0):"
+docker compose --env-file .env logs --since 1m 2>/dev/null | grep -c 'requires authentication' || true
+echo
+"$HYDRA" diag quick
