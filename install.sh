@@ -2219,16 +2219,35 @@ option_update() {
     fi
   done
 
-  sleep 5
+  wait_containers_settle 120
   show_failed_containers
   box "${GUM_OKC}" \
     "$(t "Ažuriranje završeno" "Update finished")" \
     "" \
-    "$(t "Verzija:" "Version:") $( [[ -n "${to}" ]] && _git log -1 --format='%h  %s' || printf '—')" \
+    "$(t "Verzija:" "Version:") $( [[ -n "${to}" ]] && _git log -1 --format='%h  %s' | cut -c1-64 || printf '—')" \
     "$(t "Lozinke, tokeni, .env i sertifikati nisu menjani." "Passwords, tokens, .env and certificates were not changed.")" \
     "" \
     "$(t "Portal: u pregledaču Ctrl+F5." "Portal: Ctrl+F5 in the browser.")" \
     "$(t "Provera: hydra status   ·   sve komande: hydra help" "Check: hydra status   ·   all commands: hydra help")"
+}
+
+# Posle restarta servisi (npr. StackStorm dok RabbitMQ još ne radi) nekoliko puta padnu i
+# ponovo se podignu — to nije greška. Čekamo da se smire pre nego što prijavimo problem.
+_count_failing() {
+  docker compose --env-file "${ENV_FILE}" ps -a --format '{{.State}}|{{.Health}}|{{.ExitCode}}' 2>/dev/null \
+    | awk -F'|' '!($1=="exited" && $3=="0") && ($2=="unhealthy" || $2=="starting" || $1=="restarting" || $1=="exited" || $1=="dead")' | wc -l
+}
+wait_containers_settle() {
+  local max="${1:-120}" waited=0 n
+  n="$(_count_failing)"
+  [[ "${n}" -eq 0 ]] && return 0
+  info "$(t "Čekam da se servisi podignu (do ${max} s)…" "Waiting for services to come up (up to ${max} s)…")"
+  while [[ "${waited}" -lt "${max}" ]]; do
+    sleep 5; waited=$((waited + 5))
+    n="$(_count_failing)"
+    [[ "${n}" -eq 0 ]] && { ok "$(t "Svi servisi rade" "All services are up") (${waited} s)"; return 0; }
+  done
+  return 0
 }
 
 # Posle neuspelog pokretanja: koji kontejneri ne rade + poslednje linije njihovog loga
