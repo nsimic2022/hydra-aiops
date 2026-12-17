@@ -8,6 +8,7 @@
 --                               je izolovana, port nije objavljen na hostu)
 --    __CH_WRITER_PASSWORD__     lozinka naloga hydra_writer (Vector)
 --    __CH_RO_PASSWORD__         lozinka naloga hydra_ro (HolmesGPT, Superset)
+--    __CH_RATING_PASSWORD__     lozinka naloga hydra_rating (portal: samo upis ocena)
 --  i upisuje gotov fajl u out/clickhouse_init.sql (chmod 600).
 --
 --  Pokretanje na Storage serveru (kao ClickHouse administrator):
@@ -150,6 +151,41 @@ SETTINGS index_granularity = 8192, ttl_only_drop_parts = 1
 COMMENT 'Log source activity per minute (before the noise filter). Filled by Vector.';
 
 -- -----------------------------------------------------------------------------
+-- hydra.ai_ratings — ocene AI analiza od inženjera (zvezdice u portalu, 1–5)
+--     Jedan red po oceni (ponovna ocena = novi red; važi poslednja). Čuva se 2 godine.
+-- -----------------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS hydra.ai_ratings
+(
+    `rated_at`         DateTime64(3, 'UTC') DEFAULT now64(3),
+    `zabbix_event_id`  String,
+    `host`             LowCardinality(String),
+    `alert_name`       String,
+    `rating`           UInt8,
+    `comment`          String DEFAULT '' CODEC(ZSTD(3)),
+    `rated_by`         LowCardinality(String),
+    `ai_model`         LowCardinality(String) DEFAULT ''
+)
+ENGINE = MergeTree
+PARTITION BY toYYYYMM(rated_at)
+ORDER BY (zabbix_event_id, rated_at)
+TTL toDateTime(rated_at) + INTERVAL 2 YEAR DELETE
+SETTINGS index_granularity = 8192, ttl_only_drop_parts = 1
+COMMENT 'Engineer ratings of AI analyses (portal stars, 1-5). The latest row per event wins.';
+
+-- Ocene po incidentu (poslednja ocena važi) — za Superset
+CREATE OR REPLACE VIEW hydra.v_ai_ratings AS
+SELECT
+    zabbix_event_id,
+    argMax(rating, rated_at)    AS rating,
+    argMax(rated_by, rated_at)  AS rated_by,
+    max(rated_at)               AS rated_at,
+    any(host)                   AS host,
+    any(alert_name)             AS alert_name,
+    argMax(comment, rated_at)   AS comment
+FROM hydra.ai_ratings
+GROUP BY zabbix_event_id;
+
+-- -----------------------------------------------------------------------------
 -- 4) POGLEDI ZA SUPERSET
 -- -----------------------------------------------------------------------------
 
@@ -228,6 +264,13 @@ GRANT INSERT ON hydra.ai_reports   TO hydra_writer;
 GRANT INSERT ON hydra.alert_events TO hydra_writer;
 GRANT INSERT ON hydra.log_sources  TO hydra_writer;
 
+-- Portal: SAMO upis ocena (ni čitanje, ni brisanje, ni druge tabele)
+CREATE USER IF NOT EXISTS hydra_rating
+    IDENTIFIED WITH sha256_password BY '__CH_RATING_PASSWORD__'
+    __CH_HOST_CLAUSE__
+    SETTINGS PROFILE 'hydra_writer_profile';
+GRANT INSERT ON hydra.ai_ratings TO hydra_rating;
+
 -- HolmesGPT i Superset: SAMO SELECT nad bazom hydra, SAMO sa Hydra servera
 CREATE USER IF NOT EXISTS hydra_ro
     IDENTIFIED WITH sha256_password BY '__CH_RO_PASSWORD__'
@@ -238,3 +281,4 @@ GRANT SELECT ON hydra.* TO hydra_ro;
 -- Ako se lozinke promene (ponovna instalacija), ažuriraj postojeće naloge:
 ALTER USER hydra_writer IDENTIFIED WITH sha256_password BY '__CH_WRITER_PASSWORD__' __CH_HOST_CLAUSE__;
 ALTER USER hydra_ro     IDENTIFIED WITH sha256_password BY '__CH_RO_PASSWORD__' __CH_HOST_CLAUSE__;
+ALTER USER hydra_rating IDENTIFIED WITH sha256_password BY '__CH_RATING_PASSWORD__' __CH_HOST_CLAUSE__;

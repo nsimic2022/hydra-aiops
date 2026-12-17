@@ -242,6 +242,7 @@ services:
       LDAP_URL: ${LDAP_URL}
       LDAP_TLS_SERVER_NAME: ${LDAP_TLS_SERVER_NAME}
       LDAP_TLS_SKIP_VERIFY: ${LDAP_TLS_SKIP_VERIFY:-false}
+      LDAP_START_TLS: ${LDAP_START_TLS:-false}
       LDAP_BASE_DN: ${LDAP_BASE_DN}
       LDAP_BIND_USER: ${LDAP_BIND_USER}
       LDAP_USERS_GROUP: ${LDAP_USERS_GROUP}
@@ -319,6 +320,7 @@ services:
       - llm_api_key
       - holmes_api_key
       - keep_zabbix_api_key
+      - ch_rating_password
     volumes:
       - ./config/portal:/app:ro
       # Zabbix webhook skripta → gotov media type za import (Settings, samo administratori)
@@ -759,8 +761,13 @@ services:
     <<: *hardening
     image: ${ST2_MONGO_IMAGE}
     profiles: ["stackstorm"]
+    # Prijava lozinkom (korisnik st2); jednokratno se dodaje i uz postojeće podatke
+    entrypoint: ["/bin/bash", "/hydra/mongo-entrypoint.sh"]
+    secrets:
+      - st2_mongo_password
     volumes:
       - stackstorm_mongodb:/data/db
+      - ./config/stackstorm/mongo-entrypoint.sh:/hydra/mongo-entrypoint.sh:ro
     healthcheck:
       test: ["CMD", "mongosh", "--quiet", "--eval", "db.adminCommand('ping').ok"]
       interval: 15s
@@ -1140,11 +1147,16 @@ secrets:
   # Administrator lokalnog ClickHouse-a (samo profil "localch")
   ch_admin_password:
     file: ./secrets/ch_admin_password
+  # Portal → ClickHouse: samo upis ocena AI analiza (hydra.ai_ratings)
+  ch_rating_password:
+    file: ./secrets/ch_rating_password
   # StackStorm interni servisi (RabbitMQ, Redis) — generišu se sami
   st2_rabbitmq_password:
     file: ./secrets/st2_rabbitmq_password
   st2_redis_password:
     file: ./secrets/st2_redis_password
+  st2_mongo_password:
+    file: ./secrets/st2_mongo_password
   # Portal, Keep i diag → HolmesGPT (X-API-Key); generiše se sam
   holmes_api_key:
     file: ./secrets/holmes_api_key

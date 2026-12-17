@@ -895,7 +895,7 @@
         (x.ai_analysis ? `\nYour earlier analysis (shortened):\n${x.ai_analysis.slice(0, 1600)}` : "") + "\n\nQuestion: ";
       const aq = autoQuestion(x);
       const seed = [{ kind: "auto", text: aq.text, skills: aq.skills }];
-      if (x.ai_analysis) seed.push({ kind: "ai", text: x.ai_analysis, when: x.ai_ts, rateId: x.id });
+      if (x.ai_analysis) seed.push({ kind: "ai", text: x.ai_analysis, when: x.ai_ts, rateId: x.id, rateMeta: { host: x.host, name: x.name } });
       else if (x.kind === "silent") seed.push({ kind: "wait", text: "No automatic AI analysis for silent log sources. Ask a question below, e.g. “Why did this device stop sending logs?”" });
       else seed.push({ kind: "wait", text: (x.severity === "disaster" || x.severity === "high")
         ? "Investigation in progress… the analysis appears here when HolmesGPT finishes (usually 1–5 min)."
@@ -914,7 +914,7 @@
   }
 
   // Zvezdice za ocenu tačnosti analize (1–5): hover osvetli, klik dodeli ocenu
-  function starRow(id) {
+  function starRow(id, meta = {}) {
     const d = rateDraft.get(id) || { v: 0, msg: "" };
     const box = hel("div", "stars");
     box.append(hel("span", "stars-k", "Rate accuracy:"));
@@ -931,13 +931,23 @@
       b.setAttribute("aria-label", `${i} / 5 — ${b.title}`);
       b.addEventListener("mouseenter", () => paint(i));
       b.addEventListener("focus", () => paint(i));
-      b.addEventListener("click", () => {
+      b.addEventListener("click", async () => {
         d.v = i;
-        d.msg = DEMO ? `Rated ${i}/5 (demo).` : `Rated ${i}/5 — saving ratings is enabled in the next step.`;
-        rateDraft.set(id, d);
-        msg.textContent = d.msg;
         paint(i);
         btns.forEach((x2, k) => x2.setAttribute("aria-checked", k + 1 === i ? "true" : "false"));
+        const show = (t) => { d.msg = t; rateDraft.set(id, d); msg.textContent = t; };
+        if (DEMO) { show(`Saved ${i}/5 (demo).`); return; }
+        show(`Saving ${i}/5…`);
+        try {
+          const resp = await fetch("/api/rating", {
+            method: "POST", credentials: "same-origin", headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ id, rating: i, host: meta.host || "", name: meta.name || "" }),
+          });
+          const r = await resp.json().catch(() => ({}));
+          show(resp.ok ? `Saved ${i}/5 ✓` : `Not saved: ${r.error || `HTTP ${resp.status}`}`);
+        } catch (err) {
+          show(`Not saved: ${err.message || err}`);
+        }
       });
       btns.push(b);
       row.append(b);
@@ -1306,7 +1316,7 @@
       }
       if (kind === "ai" || kind === "auto") m.append(renderMd(text));
       else m.append(document.createTextNode(text));
-      if (extra.rateId) m.append(starRow(extra.rateId));
+      if (extra.rateId) m.append(starRow(extra.rateId, extra.rateMeta));
       if (tools && tools.length) {
         const d = hel("details");
         d.append(hel("summary", "", `Tools used (${tools.length})`));

@@ -18,8 +18,9 @@ database `hydra` and give the **SQL query** the engineer can paste into Superset
   (Keep level), `zabbix_severity` (Zabbix level), `status` (`firing`/`resolved`),
   `environment`.
 - `ai_reports` — HolmesGPT analyses: `created_at`, `zabbix_event_id`,
-  `alert_name`, `host`, `ai_analysis`, `engineer_rating` (1 correct, -1 wrong,
-  0 not rated), `engineer_comment`.
+  `alert_name`, `host`, `ai_analysis`, `ai_model`.
+- `v_ai_ratings` — engineers' ratings of AI analyses (portal stars 1–5, latest per event):
+  `zabbix_event_id`, `rating`, `rated_by`, `rated_at`, `host`, `alert_name`.
 - `logs` — syslog: `timestamp`, `host`, `app`, `severity_name`, `message`
   (always filter by time, and preferably by `host`).
 
@@ -79,11 +80,12 @@ GROUP BY level ORDER BY avg_min DESC
 
 **AI analyses and engineer ratings (Table):**
 ```sql
-SELECT toStartOfWeek(created_at) AS week, count() AS analyses,
-       countIf(engineer_rating = 1) AS correct, countIf(engineer_rating = -1) AS wrong,
-       countIf(engineer_rating = 0) AS not_rated
-FROM hydra.ai_reports
-WHERE created_at > now() - INTERVAL 60 DAY
+SELECT toStartOfWeek(r.created_at) AS week, count() AS analyses,
+       countIf(v.rating > 0) AS rated, round(avgIf(v.rating, v.rating > 0), 2) AS avg_stars,
+       countIf(v.rating >= 4) AS good, countIf(v.rating BETWEEN 1 AND 2) AS bad
+FROM hydra.ai_reports AS r
+LEFT JOIN hydra.v_ai_ratings AS v ON v.zabbix_event_id = r.zabbix_event_id
+WHERE r.created_at > now() - INTERVAL 60 DAY
 GROUP BY week ORDER BY week
 ```
 

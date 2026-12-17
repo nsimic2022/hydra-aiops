@@ -28,7 +28,8 @@ die()  { printf '%sx%s %s\n' "${Y}" "${N}" "$*" >&2; exit 1; }
 need_root() {
   if [[ "${EUID}" -ne 0 ]]; then
     command -v sudo >/dev/null 2>&1 || die "Run as root."
-    exec sudo -E "${SELF}" "$@"
+    # Bez -E: u root se ne prenosi okruženje korisnika (PATH, PYTHONPATH, LD_*…), samo jezik
+    exec sudo HYDRA_LANG="${HYDRA_LANG:-}" "${SELF}" "$@"
   fi
 }
 

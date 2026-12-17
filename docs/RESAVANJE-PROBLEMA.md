@@ -30,6 +30,15 @@ menja i ne ispisuje lozinke. Izveštaj se čuva u `diag/diag-<datum>-<vreme>.txt
 Za proveru veza sa spoljnim sistemima (pozivanje alata na LLM-u, Zabbix token, AD, SMTP)
 postoji i **Opcija 3** (`sudo ./install.sh 3`).
 
+Komande `hydra` za brzu proveru (rade iz bilo kog foldera):
+
+| Komanda | Šta radi |
+|---|---|
+| `hydra test links` | **svaka veza između alata** pravim pozivom (HolmesGPT → Zabbix/NetBox kroz njegov alat, Keep ↔ HolmesGPT, ruta za Zabbix webhook, portal, Vector, LLM, SMTP); `--ai`: da li AI tačno odgovara |
+| `hydra test zabbix` | Zabbix: adresa, token, vidljivi hostovi, da li je token zaista samo za čitanje |
+| `hydra errors [servis]` | samo greške iz logova (30 min), uz celu poslednju Python grešku |
+| `hydra paste` | pokreće komande koje je pripremio Claude na git-u (prikaže opis i traži potvrdu) |
+
 Ako na konzoli servera nemate kopiranje, povežite se preko SSH-a sa mašine na
 kojoj radi kopiranje (`ssh <korisnik>@<IP-HYDRA-SERVERA>`), pa komande lepite tamo.
 
@@ -76,6 +85,34 @@ sudo docker compose ps
 20. [Kako da pročitam log i nađem pravu grešku](#20-kako-da-pročitam-log-i-nađem-pravu-grešku)
 21. [Preuzimanje ispravki (git pull) i primena](#21-preuzimanje-ispravki-git-pull-i-primena)
 22. [Keep: „Permission denied: '/state/…'“ / „Error creating API key“](#22-keep-permission-denied-state--error-creating-api-key)
+23. [Mašine iz 172.17–172.31 su nedostupne sa Hydre](#23-mašine-iz-1721731-su-nedostupne-sa-hydre)
+
+**Zabbix**
+
+24. [Zabbix: „404 Not Found“ ili link vodi na praznu Apache stranu](#24-zabbix-404-not-found-ili-link-vodi-na-praznu-apache-stranu)
+25. [Zabbix ne odgovara: „Connection timed out“](#25-zabbix-ne-odgovara-connection-timed-out)
+26. [Zabbix: „Not authorized“, a token je ispravan](#26-zabbix-not-authorized-a-token-je-ispravan)
+27. [Token se ne lepi ili je pogrešno nalepljen](#27-token-se-ne-lepi-ili-je-pogrešno-nalepljen)
+28. [Zabbix read-only korisnik: Deny/Allow lista, „Permissions: None“](#28-zabbix-read-only-korisnik-denyallow-lista-permissions-none)
+29. [Zabbix agent: ZBX je siv ili crven](#29-zabbix-agent-zbx-je-siv-ili-crven)
+30. [Zabbix → Keep: „ZABBIX_SOURCE_CIDRS is empty“](#30-zabbix--keep-zabbix_source_cidrs-is-empty)
+31. [Zabbix webhook: dugme Test ne prolazi](#31-zabbix-webhook-dugme-test-ne-prolazi)
+
+**HolmesGPT i AI**
+
+32. [HolmesGPT kaže „0 hostova“ / Zabbix vraća prazan odgovor](#32-holmesgpt-kaže-0-hostova--zabbix-vraća-prazan-odgovor)
+33. [HolmesGPT: greška 500](#33-holmesgpt-greška-500)
+34. [Portal: „HolmesGPT is answering other questions“](#34-portal-holmesgpt-is-answering-other-questions)
+35. [AI je veoma spor (lokalni model na CPU-u)](#35-ai-je-veoma-spor-lokalni-model-na-cpu-u)
+36. [Ocene (zvezdice) se ne čuvaju](#36-ocene-zvezdice-se-ne-čuvaju)
+
+**Hydra server i komande**
+
+37. [Nova komanda pokreće staru proveru (npr. `hydra test links`)](#37-nova-komanda-pokreće-staru-proveru-npr-hydra-test-links)
+38. [Posle `hydra update`: StackStorm „ECONNREFUSED“](#38-posle-hydra-update-stackstorm-econnrefused)
+39. [StackStorm ne radi posle uvođenja lozinki (RabbitMQ, Redis, MongoDB)](#39-stackstorm-ne-radi-posle-uvođenja-lozinki-rabbitmq-redis-mongodb)
+40. [Settings: prikazuje samo „General“ ili „403 Forbidden“](#40-settings-prikazuje-samo-general-ili-403-forbidden)
+41. [`ip a` prikazuje stotine interfejsa](#41-ip-a-prikazuje-stotine-interfejsa)
 
 ---
 
@@ -509,4 +546,229 @@ HYDRA_DOCKER_NET=192.168.252
 `hydra update` zaustavi Hydru, upiše `bip` i `default-address-pools` u `/etc/docker/daemon.json`
 (rezerva: `daemon.json.bak`), restartuje Docker i podigne Hydrine mreže u novom opsegu.
 Podaci, lozinke i podešavanja ostaju. Provera: `hydra diag` → „Docker mreže: 192.168.252.0/24“.
+
+---
+
+## Zabbix
+
+### 24. Zabbix: „404 Not Found“ ili link vodi na praznu Apache stranu
+
+**Simptom:** `hydra test zabbix` u koraku 1 prijavi HTML stranu „404 Not Found“, Zabbix
+kocka u portalu je crvena, ili klik na Zabbix otvara podrazumevanu Apache stranu.
+
+**Uzrok:** Zabbix iz paketa (Apache) je na putanji **`/zabbix`**, a upisana je adresa bez nje
+(`http://10.223.9.80/api_jsonrpc.php` umesto `http://10.223.9.80/zabbix/api_jsonrpc.php`).
+
+**Rešenje:**
+```bash
+hydra update
+hydra test zabbix        # sam pronađe ispravnu putanju i pita „Fix the URL in Hydra? [y/N]“ → y
+```
+Web adresa Zabbix-a (link u portalu i email-u) izvodi se iz API adrese, pa se ispravi i ona.
+Ručna provera: `curl -sS -o /dev/null -w '%{http_code}\n' http://<zabbix>/zabbix/api_jsonrpc.php`
+→ **412** znači da je adresa dobra (Zabbix samo odbija prazan zahtev).
+
+### 25. Zabbix ne odgovara: „Connection timed out“
+
+**Simptom:** `curl: (28) Connection timed out` (a ne „Connection refused“).
+
+**Uzrok:** firewall na Zabbix serveru (`ufw`) ne propušta Hydru. Timeout = paket nestaje;
+„refused“ bi značilo da web ne radi.
+
+**Rešenje** — na **Zabbix serveru**:
+```bash
+ss -tlnp | grep -E ':(80|443) '            # gde web sluša (apache2/nginx)
+sudo ufw status
+sudo ufw allow from <IP-HYDRA-SERVERA> to any port 80 proto tcp
+```
+Napomena: `uvicorn` na 8080 nije Zabbix. Za produkciju Zabbix web prebacite na `https`.
+
+### 26. Zabbix: „Not authorized“, a token je ispravan
+
+**Simptom:** `hydra test zabbix`, korak 2: „Token does NOT work: Invalid params. Not authorized.“,
+a ispod piše „The token itself IS valid“ i „does not pass the Authorization header“.
+
+**Uzrok:** Zabbix na Apache-u + PHP-FPM ne prosleđuje zaglavlje `Authorization` do PHP-a, pa
+token „ne stigne“. Kod Zabbix-a 7.2 i novijih web je u `/usr/share/zabbix/ui` (7.0: `/usr/share/zabbix`).
+
+**Rešenje** (sa Hydre, bez kucanja na Zabbix serveru):
+```bash
+hydra fix zabbix          # pita korisničko ime na Zabbix serveru (Enter = poslednje), pa lozinku (SSH, pa sudo)
+```
+Doda `CGIPassAuth On` u Apache konfiguraciju Zabbix-a (prepoznaje 7.0 i 7.2+; ako ne nađe blok —
+`SetEnvIf Authorization …`), sačuva rezervu u `/root/zabbix-apache.conf.bak`, proveri
+`apache2ctl configtest` (ako ne prođe — sam vrati staro), uradi `reload` i odmah pokrene
+`hydra test zabbix`. Ista ispravka je potrebna i HolmesGPT-u.
+
+### 27. Token se ne lepi ili je pogrešno nalepljen
+
+**Simptom:** posle lepljenja tokena „Not authorized“, ili „Got 0 characters“.
+
+**Uzrok:** u Ubuntu terminalu **Ctrl+V ne lepi** (ubaci nevidljiv znak); token se pri skrivenom
+unosu ne vidi, pa se greška ne primeti. Zabbix token ima **tačno 64** znaka.
+
+**Rešenje:**
+- lepljenje u terminalu: **Ctrl+Shift+V** (ili desni klik → Paste);
+- ili ručno, uz vidljiv token:
+  ```bash
+  nano /opt/hydra-aiops/secrets/zabbix_api_token     # Ctrl+Shift+V, pa Ctrl+O, Enter, Ctrl+X
+  hydra restart holmes
+  hydra test zabbix
+  ```
+- token koji je bio na slici ili u poruci zamenite novim (Users → API tokens).
+
+### 28. Zabbix read-only korisnik: Deny/Allow lista, „Permissions: None“
+
+Ispravna podešavanja za korisnika koga koristi Hydra (npr. `hydra-read`):
+
+| Gde | Mora biti |
+|---|---|
+| User role → Access to API → **API methods** | **Allow list** (ne Deny list!) sa `*.get` — na kartici korisnika piše „Allowed methods: *.get“ |
+| User role → **Access to actions** | sve isključeno (posebno *Execute scripts*, *Close problems*, *Manage API tokens*) |
+| User group → **Host permissions** | grupe hostova sa pravom **Read** (inače „Permissions: None“ i 0 hostova) |
+| User → Groups / Role | ta grupa i ta uloga |
+
+Provera: `hydra test zabbix` — korak 3 „Sees N hosts“, korak 4 „Read-only: Zabbix rejects every change“.
+
+### 29. Zabbix agent: ZBX je siv ili crven
+
+- **Siv** = Zabbix još nije proverio agenta (sačekajte 1–2 min); **crven** = ne može do njega.
+- Na nadziranoj mašini, `/etc/zabbix/zabbix_agent2.conf`:
+  `Server=<zabbix>` (passive, port **10050**), `ServerActive=<zabbix>` (active, port **10051**),
+  `Hostname=` **isto** kao Host name u Zabbix web-u; posle izmene `systemctl restart zabbix-agent2`.
+- Template: **„Linux by Zabbix agent“** = passive (otvoren 10050 na mašini za Zabbix server),
+  **„… agent active“** = active (otvoren 10051 na Zabbix serveru). Ne oba.
+- Firewall: `ufw allow from <zabbix> to any port 10050 proto tcp` (na mašini) /
+  `ufw allow from <mašina> to any port 10051 proto tcp` (na Zabbix serveru).
+- Provera sa Zabbix servera: `timeout 3 bash -c '</dev/tcp/<mašina>/10050' && echo OK`
+  i `grep <host> /var/log/zabbix/zabbix_server.log` („connection restored“ = radi).
+- Poruke „not supported … not enough data“ za disk na početku su normalne.
+
+### 30. Zabbix → Keep: „ZABBIX_SOURCE_CIDRS is empty“
+
+**Simptom:** `hydra test links` → „Zabbix → Keep (IP filter): ZABBIX_SOURCE_CIDRS is empty“.
+
+**Uzrok:** Traefik pušta webhook samo sa adresa u `ZABBIX_SOURCE_CIDRS`; prazno = niko (osim samog
+servera). Najčešće je instalacija prekinuta pre čuvanja te vrednosti.
+
+**Rešenje:** `hydra install` (Zabbix deo — sada sam nudi IP Zabbix servera) ili u `.env`
+`ZABBIX_SOURCE_CIDRS=10.223.9.80`, pa `docker compose up -d traefik` (ili `hydra update`).
+Provera: red „Zabbix → Keep (route) … only 10.223.9.80 may send“.
+
+### 31. Zabbix webhook: dugme Test ne prolazi
+
+Media type „Hydra Keep“ se uvozi iz portala (**Settings → Zabbix → Hydra alerts → DOWNLOAD**),
+pa adresa i ključ ne mogu biti pogrešno prekucani. Ako Test ipak ne prođe, poruka kaže zašto:
+
+| Poruka u Zabbix-u | Uzrok | Rešenje |
+|---|---|---|
+| `Keep returned HTTP 403` | Traefik IP filter: Zabbix server nije u `ZABBIX_SOURCE_CIDRS` | tačka 30 |
+| `Keep returned HTTP 401` | ključ ne važi (npr. fajl sa druge Hydre) | ponovo preuzmite fajl sa **ove** Hydre i uvezite (Update existing) |
+| `Couldn't resolve host` | Zabbix server ne zna `keep-api.<domen>` | DNS zapis ili `/etc/hosts` na Zabbix serveru |
+| `SSL certificate problem` | Zabbix server ne veruje Hydra CA | `certs/ca.crt` sa Hydre u `/usr/local/share/ca-certificates/` + `update-ca-certificates` na Zabbix serveru |
+| `Timeout` | firewall između Zabbix-a i Hydre (443) | mrežni tim / `ufw` na Hydri |
+
+Fajl sadrži API ključ — posle importa ga obrišite. Isključivanje: *Alerts → Actions → Hydra AI triage → Disable*.
+
+---
+
+## HolmesGPT i AI
+
+### 32. HolmesGPT kaže „0 hostova“ / Zabbix vraća prazan odgovor
+
+**Simptom:** u chat-u ili `hydra paste` HolmesGPT tvrdi da u Zabbix-u nema hostova, a
+`hydra test zabbix` vidi hostove; u koracima istrage „got back: {"status_code":200,"body":""}“.
+
+**Uzrok:** mali model je u poziv alata sam dodao zaglavlje `Authorization: Token <token>`
+(doslovno), a HolmesGPT-ov HTTP alat zaglavlja modela upisuje **preko** pravog tokena.
+
+**Rešenje (ugrađeno):** u `config/holmes/custom_toolsets.yaml` za Zabbix i NetBox postavljen je
+`extra_headers` sa pravim tokenom — primenjuje se **poslednji**, pa ga model ne može pregaziti;
+modelu je rečeno i da ne šalje zaglavlja i ne koristi `jq`. Provera:
+`hydra test links` → „HolmesGPT → Zabbix: N hosts, through the HolmesGPT tool (a wrong header from
+the model is ignored)“.
+
+### 33. HolmesGPT: greška 500
+
+Najčešće pogrešna Zabbix adresa ili token (tačke 24–27). Pogledajte uzrok:
+```bash
+hydra errors holmes          # prikazuje i celu poslednju Python grešku
+hydra test links
+```
+
+### 34. Portal: „HolmesGPT is answering other questions“
+
+Lokalni model na CPU-u radi **jedno pitanje u isto vreme**. Portal ostala pitanja drži u redu
+(„Queued: HolmesGPT is answering another question …“), a stanje se vidi u naslovu
+INVESTIGATION (*HOLMESGPT BUSY · 3 min · 1 WAITING*). Stara poruka ostaje na ekranu dok se strana
+ne osveži (F5). Dugo pitanje se prekida dugmetom **STOP**. Broj istovremenih pitanja:
+`HOLMES_PORTAL_PARALLEL` u `.env`.
+
+### 35. AI je veoma spor (lokalni model na CPU-u)
+
+- Prvi korak traje ~5 min: HolmesGPT modelu šalje ~10.000 tokena uputstava i opisa alata, a CPU ih
+  čita sporo. Sledeći koraci su ~1 min (uputstva ostaju u memoriji modela).
+- U chat-u izaberite **MODE: FAST** za jednostavna pitanja.
+- Ollama troši previše RAM-a: kontekst (`AI_MAX_CONTEXT`, CPU: 16384) × `OLLAMA_NUM_PARALLEL` (CPU: 1).
+- Na GPU serverima (vLLM, veći model) isti tok traje sekunde — CPU je samo za razvoj i test.
+
+### 36. Ocene (zvezdice) se ne čuvaju
+
+**Simptom:** posle klika na zvezdicu piše „Not saved: ratings table or account missing“.
+
+**Uzrok:** šema i nalog `hydra_rating` (sme samo INSERT u `hydra.ai_ratings`) još nisu primenjeni.
+
+**Rešenje:** `hydra update` (lokalni ClickHouse — primeni se samo). **Storage server:** ponovo
+pokrenite `out/clickhouse_init.sql` na njemu (idempotentno). Provera: `hydra test links` →
+„Portal → ClickHouse (ratings): account hydra_rating works“. Ocene su u Superset-u u pogledu
+`hydra.v_ai_ratings` (poslednja ocena po incidentu).
+
+---
+
+## Hydra server i komande
+
+### 37. Nova komanda pokreće staru proveru (npr. `hydra test links`)
+
+Ako `hydra test links` ili `hydra test zabbix` pokrene „Hydra AIOps — diagnostics … mode: proba“,
+na serveru je još **stara** verzija komande `hydra`. Prvo `hydra update`, pa ponovo.
+
+### 38. Posle `hydra update`: StackStorm „ECONNREFUSED“
+
+`st2scheduler` / `st2workflowengine` u logu imaju `kombu.exceptions.OperationalError: [Errno 111]
+ECONNREFUSED` neposredno posle restarta. To je normalno: StackStorm krene pre RabbitMQ-a, padne i
+sam se podigne čim RabbitMQ proradi (10–60 s). `hydra update` čeka do 2 minuta pre nego što prijavi
+servis koji ne radi. Provera: `hydra logs st2scheduler | tail -3` → „Connected to amqp://…“.
+Greške iz tog trenutka nestaju iz `hydra errors` posle 30 minuta.
+
+### 39. StackStorm ne radi posle uvođenja lozinki (RabbitMQ, Redis, MongoDB)
+
+Od ove verzije StackStorm-ovi RabbitMQ (korisnik `hydra`, bez `guest`), Redis i MongoDB (korisnik
+`st2`) imaju generisane lozinke (`secrets/st2_*_password`), a `runtime/stackstorm/st2.docker.conf`
+ih sadrži. Prvo pokretanje posle `hydra update`: RabbitMQ kreće sa praznim redom poruka, a MongoDB
+jednom kratko pokrene „init“ (u logu `[hydra] MongoDB: creating/updating user st2`).
+
+Ako StackStorm i posle 2–3 minuta ne radi:
+```bash
+hydra logs st2-mongo | tail -20          # "created" / "updated", pa normalan start
+hydra logs st2scheduler | tail -5        # Authentication failed / ACCESS_REFUSED?
+hydra update                             # ponovo upiše runtime/stackstorm/st2.docker.conf
+```
+`ACCESS_REFUSED` (RabbitMQ) ili `Authentication failed` (Mongo) znače da kontejner koristi staru
+konfiguraciju — `hydra update` je ponovo napravi i restartuje StackStorm.
+
+### 40. Settings: prikazuje samo „General“ ili „403 Forbidden“
+
+- **Samo „General“:** pregledač ima staru verziju strane — **Ctrl+F5**; ako ostane, `hydra restart portal`.
+- **403 Forbidden:** Settings (i preuzimanje media type-a sa API ključem) smeju samo **administratori**
+  (grupa `LDAP_ADMINS_GROUP`, lokalni admin je u njoj). Ostali korisnici vide kontrolnu tablu.
+
+### 41. `ip a` prikazuje stotine interfejsa
+
+Normalno. To su Docker `veth` interfejsi (po jedan za svaku mrežu svakog kontejnera) i njihove
+IPv6 link-local adrese (`fe80::…`); redni broj (npr. `392:`) samo raste posle restarta. Pregledno:
+```bash
+ip -br a | grep -v veth                                   # pravi interfejsi i bridge-ovi
+ip -br link | grep -c veth                                # broj veth-ova …
+docker ps -q | xargs docker inspect -f '{{len .NetworkSettings.Networks}}' | paste -sd+ | bc   # … mora biti isti
+```
 

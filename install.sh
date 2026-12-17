@@ -71,6 +71,8 @@ GENERATED_SECRETS=(
   holmes_api_key
   st2_rabbitmq_password
   st2_redis_password
+  st2_mongo_password
+  ch_rating_password
 )
 
 # Tajne koje unosi administrator (prazne dok se ne unesu)
@@ -1204,11 +1206,18 @@ collect_configuration() {
   LDAP_USERS_GROUP="$(env_get LDAP_USERS_GROUP Hydra-Users)"
   LDAP_ADMINS_GROUP="$(env_get LDAP_ADMINS_GROUP Hydra-Admins)"
   if [[ -z "${LDAP_URL}" ]]; then
-    LDAP_TLS_SERVER_NAME=""; LDAP_TLS_SKIP_VERIFY="false"; LDAP_BASE_DN=""; LDAP_BIND_USER=""
+    LDAP_TLS_SERVER_NAME=""; LDAP_TLS_SKIP_VERIFY="false"; LDAP_BASE_DN=""; LDAP_BIND_USER=""; LDAP_START_TLS=false
     skipped "Active Directory ($(t "lokalni admin nalog" "local admin account"))"
     ask HYDRA_ADMIN_USER "$(t "Korisničko ime lokalnog administratora" "Local admin username")" "$(env_get HYDRA_ADMIN_USER admin)" '^[A-Za-z0-9._-]+$'
   else
   LDAP_TLS_SERVER_NAME="$(printf '%s' "${LDAP_URL}" | sed -E 's#^ldaps?://([^:/]+).*#\1#')"
+  # ldap:// bez TLS-a bi slao AD lozinke nešifrovano → tada se uvek uključuje StartTLS
+  if [[ "${LDAP_URL}" == ldap://* ]]; then
+    LDAP_START_TLS=true
+    hint "$(t "ldap:// → uključen StartTLS (lozinke se nikad ne šalju nešifrovano). Preporuka: ldaps://…:636" "ldap:// → StartTLS enabled (passwords are never sent unencrypted). Recommended: ldaps://…:636")"
+  else
+    LDAP_START_TLS=false
+  fi
   choose LDAP_TLS_SKIP_VERIFY "$(t "Provera sertifikata domain controller-a" "Domain controller certificate verification")" "$(env_get LDAP_TLS_SKIP_VERIFY false)" \
     "$(t "Proveravaj (preporučeno; CA stavite u certs/trusted/)" "Verify (recommended; put the CA into certs/trusted/)")|false" \
     "$(t "Ne proveravaj (samo za test)" "Do not verify (testing only)")|true"
@@ -1515,6 +1524,8 @@ HYDRA_DOCKER_NET=${HYDRA_DOCKER_NET:-192.168.252}
 LDAP_URL=${LDAP_URL}
 LDAP_TLS_SERVER_NAME=${LDAP_TLS_SERVER_NAME}
 LDAP_TLS_SKIP_VERIFY=${LDAP_TLS_SKIP_VERIFY}
+# ldap:// → StartTLS (true); ldaps:// → false (već TLS)
+LDAP_START_TLS=${LDAP_START_TLS:-false}
 LDAP_BASE_DN=${LDAP_BASE_DN}
 LDAP_BIND_USER=${LDAP_BIND_USER}
 LDAP_USERS_GROUP=${LDAP_USERS_GROUP}
@@ -1651,6 +1662,7 @@ EOF_USERS
   ( umask 077
     sed -e "s|__ST2_RABBITMQ_PASSWORD__|$(sed_escape "$(cat "${SECRETS_DIR}/st2_rabbitmq_password" 2>/dev/null || true)")|g" \
         -e "s|__ST2_REDIS_PASSWORD__|$(sed_escape "$(cat "${SECRETS_DIR}/st2_redis_password" 2>/dev/null || true)")|g" \
+        -e "s|__ST2_MONGO_PASSWORD__|$(sed_escape "$(cat "${SECRETS_DIR}/st2_mongo_password" 2>/dev/null || true)")|g" \
         "${SCRIPT_DIR}/config/stackstorm/st2.docker.conf" > "${RUNTIME_DIR}/stackstorm/st2.docker.conf" )
   # Fajl čitaju StackStorm kontejneri (bind mount fajla), a folder je zatvoren za ostale korisnike na hostu
   chmod 644 "${RUNTIME_DIR}/stackstorm/st2.docker.conf"
@@ -1680,6 +1692,7 @@ EOF_USERS
     sed -e "s|__CH_HOST_CLAUSE__|$(sed_escape "${ch_host_clause}")|g" \
         -e "s|__CH_WRITER_PASSWORD__|$(sed_escape "$(cat "${SECRETS_DIR}/ch_writer_password")")|g" \
         -e "s|__CH_RO_PASSWORD__|$(sed_escape "$(cat "${SECRETS_DIR}/ch_ro_password")")|g" \
+        -e "s|__CH_RATING_PASSWORD__|$(sed_escape "$(cat "${SECRETS_DIR}/ch_rating_password")")|g" \
         "${SCRIPT_DIR}/config/clickhouse/init_schema.sql" > "${OUT_DIR}/clickhouse_init.sql"
   )
   if [[ "${CLICKHOUSE_MODE:-external}" == "local" ]]; then
@@ -1714,10 +1727,13 @@ EOF_USERS
 # ch_sql KORISNIK LOZINKA "SQL" — upit nad ClickHouse-om (lokalni kontejner ili Storage server)
 ch_sql() {
   if [[ "${CLICKHOUSE_MODE:-external}" == "local" ]]; then
-    docker compose --env-file "${ENV_FILE}" exec -T clickhouse \
-      clickhouse-client --user "$1" --password "$2" --query "$3" 2>/dev/null
+    # Lozinka ide kroz stdin u privremeni konfiguracioni fajl klijenta (ne vidi se u "ps")
+    # shellcheck disable=SC2016  # $(cat) se izvršava u kontejneru
+    printf '%s' "$2" | docker compose --env-file "${ENV_FILE}" exec -T clickhouse \
+      sh -c 'umask 077; f=$(mktemp); printf "<clickhouse><user>%s</user><password>%s</password></clickhouse>" "$0" "$(cat)" > "$f"; clickhouse-client --config-file "$f" --query "$1"; rc=$?; rm -f "$f"; exit $rc' "$1" "$3" 2>/dev/null
   else
-    curl -fsS --max-time 15 -u "$1:$2" --data-binary "$3" \
+    # Korisnik i lozinka iz konfiguracije na stdin-u (ne vide se u "ps")
+    printf 'user = "%s:%s"\n' "$1" "$2" | curl -fsS --max-time 15 -K - --data-binary "$3" \
       "http://${CLICKHOUSE_HOST}:${CLICKHOUSE_HTTP_PORT}/" 2>/dev/null
   fi
 }
@@ -1784,7 +1800,7 @@ check_clickhouse_ready() {
 _ch_apply_schema() {
   # shellcheck disable=SC2016  # $(cat ...) se namerno izvršava u kontejneru
   docker compose --env-file "$1" exec -T clickhouse \
-    sh -c 'clickhouse-client --password "$(cat /run/secrets/ch_admin_password)" --multiquery' < "$2"
+    sh -c 'umask 077; f=$(mktemp); printf "<clickhouse><password>%s</password></clickhouse>" "$(cat /run/secrets/ch_admin_password)" > "$f"; clickhouse-client --config-file "$f" --multiquery; rc=$?; rm -f "$f"; exit $rc' < "$2"
 }
 
 # Lokalni ClickHouse: pokreni kontejner, sačekaj ga i primeni šemu + naloge
@@ -2132,6 +2148,8 @@ option_update() {
   _env_add_missing SIEM_PROTOCOL "tcp"
   _env_add_missing SIEM_CA_FILE ""
   _env_add_missing SILENT_LOG_MINUTES "60" "A device that used to send logs and is silent this many minutes → card in INCIDENTS (0 = off)"
+  local start_tls=false; [[ "$(env_get LDAP_URL)" == ldap://* ]] && start_tls=true
+  _env_add_missing LDAP_START_TLS "${start_tls}" "ldap:// → StartTLS (true); ldaps:// → false (already TLS)"
   _env_add_missing HYDRA_DOCKER_NET "192.168.252" "Docker networks: first three octets of a FREE /24 in your company (otherwise Docker takes 172.17–172.31)"
   if ! _zbx_web_fix; then
     sed -i "s|^ZABBIX_WEB_URL=.*|ZABBIX_WEB_URL=$(sed_escape "${ZABBIX_WEB_URL}")|" "${ENV_FILE}"

@@ -53,7 +53,8 @@ authentication_backend:
     implementation: 'activedirectory'   # sAMAccountName, memberOf, isključeni nalozi se odbijaju
     address: '{{ env "LDAP_URL" }}'
     timeout: '5 seconds'
-    start_tls: false
+    # ldap:// → StartTLS (lozinka nikad ne ide nešifrovano); ldaps:// je već TLS
+    start_tls: {{ env "LDAP_START_TLS" }}
     tls:
       server_name: '{{ env "LDAP_TLS_SERVER_NAME" }}'
       skip_verify: {{ env "LDAP_TLS_SKIP_VERIFY" }}
@@ -76,6 +77,24 @@ authentication_backend:
 access_control:
   default_policy: 'deny'
   rules:
+    # Portal: Settings i preuzimanja (media type sa API ključem) SAMO administratori.
+    # Pravila se proveravaju redom: admin prolazi prvim, svi ostali padaju na "deny".
+    - domain: 'portal.{{ env "HYDRA_DOMAIN" }}'
+      resources:
+        - '^/settings([/?].*)?$'
+        - '^/settings\.(html|js)$'
+        - '^/api/settings([/?].*)?$'
+        - '^/downloads/.*$'
+      subject:
+        - 'group:{{ env "LDAP_ADMINS_GROUP" }}'
+      policy: 'one_factor'
+    - domain: 'portal.{{ env "HYDRA_DOMAIN" }}'
+      resources:
+        - '^/settings([/?].*)?$'
+        - '^/settings\.(html|js)$'
+        - '^/api/settings([/?].*)?$'
+        - '^/downloads/.*$'
+      policy: 'deny'
     # Svi Hydra alati: samo članovi dve AD grupe, prijava AD lozinkom.
     # Za 2FA (TOTP) promeni policy u 'two_factor' i podesi SMTP notifier ispod.
     - domain:

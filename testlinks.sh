@@ -275,6 +275,22 @@ def code(url, data=None, headers=None):
         return type(e).__name__
 c = code("http://holmes:5050/api/chat", b"{}", {"Content-Type": "application/json", "X-API-Key": key})
 out("ok" if c in (200, 422) else "fail", "Portal → HolmesGPT", ("reachable, API key accepted" if c in (200, 422) else "HTTP %s" % c))
+# Portal → ClickHouse (ocene): nalog hydra_rating postoji i prijava radi (SELECT 1 ne dira tabele)
+import base64, os
+try:
+    rpw = open("/run/secrets/ch_rating_password").read().strip()
+    host = os.environ.get("CLICKHOUSE_HOST", ""); port = os.environ.get("CLICKHOUSE_HTTP_PORT", "8123")
+    if not host:
+        out("skip", "Portal → ClickHouse (ratings)", "ClickHouse is not configured")
+    else:
+        req = urllib.request.Request("http://%s:%s/?query=SELECT%%201" % (host, port),
+              headers={"Authorization": "Basic " + base64.b64encode(("hydra_rating:" + rpw).encode()).decode()})
+        urllib.request.urlopen(req, timeout=10).read()
+        out("ok", "Portal → ClickHouse (ratings)", "account hydra_rating works (stars are saved)")
+except urllib.error.HTTPError as e:
+    out("fail", "Portal → ClickHouse (ratings)", "HTTP %s — hydra update (external ClickHouse: re-run out/clickhouse_init.sql)" % e.code)
+except Exception as e:
+    out("fail", "Portal → ClickHouse (ratings)", str(e)[:120])
 try:
     s = json.load(urllib.request.urlopen("http://127.0.0.1:8080/api/status", timeout=10)).get("services", {})
     ch = s.get("clickhouse", {})

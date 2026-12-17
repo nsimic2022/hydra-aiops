@@ -55,9 +55,11 @@ RO_PW="$(cat secrets/ch_ro_password 2>/dev/null)"; W_PW="$(cat secrets/ch_writer
 # SQL nad ClickHouse-om (lokalni kontejner ili Storage server): ch_sql KORISNIK LOZINKA "SQL"
 ch_sql() {
   if [[ "$CH_MODE" == "local" ]]; then
-    dc exec -T clickhouse clickhouse-client --user "$1" --password "$2" --query "$3" 2>&1
+    # Lozinka kroz stdin (ne vidi se u "ps")
+    # shellcheck disable=SC2016  # $(cat) se izvršava u kontejneru
+    printf '%s' "$2" | dc exec -T clickhouse sh -c 'umask 077; f=$(mktemp); printf "<clickhouse><user>%s</user><password>%s</password></clickhouse>" "$0" "$(cat)" > "$f"; clickhouse-client --config-file "$f" --query "$1"; rc=$?; rm -f "$f"; exit $rc' "$1" "$3" 2>&1
   elif [[ -n "$CH_HOST" ]]; then
-    curl -sS --noproxy '*' --max-time 15 -u "$1:$2" --data-binary "$3" "http://${CH_HOST}:${CH_PORT:-8123}/" 2>&1
+    printf 'user = "%s:%s"\n' "$1" "$2" | curl -sS --noproxy '*' --max-time 15 -K - --data-binary "$3" "http://${CH_HOST}:${CH_PORT:-8123}/" 2>&1
   else
     echo "not configured"
   fi
@@ -271,7 +273,7 @@ if has_module stackstorm; then
   step "5. StackStorm"
   if running st2api && running st2auth; then
     # shellcheck disable=SC2016  # $(cat) se izvršava u kontejneru (lozinka sa stdin-a)
-    code="$(dc exec -T st2api sh -c 'curl -s -o /dev/null -w "%{http_code}" -u "st2admin:$(cat)" -X POST http://st2auth:9100/tokens' \
+    code="$(dc exec -T st2api sh -c 'printf "user = \"st2admin:%s\"\n" "$(cat)" | curl -s -o /dev/null -w "%{http_code}" -K - -X POST http://st2auth:9100/tokens' \
             < secrets/st2_admin_password 2>/dev/null)"
     case "$code" in
       201) ok "st2admin login works (password: sudo cat secrets/st2_admin_password)" ;;
@@ -384,7 +386,7 @@ else
   if [[ "$(num "$r")" == "1" ]]; then ok "hydra_ro (read) works"; else bad "hydra_ro does not work: $(head -c 160 <<< "$r")"; fi
   r="$(ch_sql hydra_writer "$W_PW" "SELECT 1")"
   if [[ "$(num "$r")" == "1" ]]; then ok "hydra_writer (write, Vector) works"; else bad "hydra_writer does not work: $(head -c 160 <<< "$r")"; fi
-  for t in logs alert_events ai_reports; do
+  for t in logs alert_events ai_reports log_sources ai_ratings; do
     n="$(num "$(ch_sql hydra_ro "$RO_PW" "SELECT count() FROM hydra.$t")")"
     if [[ -n "$n" ]]; then info "hydra.$t: $n rows"; else bad "table hydra.$t does not exist → sudo ./install.sh 1 (local) / clickhouse_init.sql (Storage)"; fi
   done

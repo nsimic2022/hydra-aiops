@@ -946,6 +946,35 @@ ZBX_PARAMS = [
 ]
 
 
+def save_rating(event_id: str, rating: int, host: str, alert_name: str, user: str, comment: str = "") -> tuple[int, dict[str, Any]]:
+    """Upis ocene u hydra.ai_ratings nalogom hydra_rating (sme SAMO INSERT u tu tabelu)."""
+    host_ch = ENV("CLICKHOUSE_HOST", "")
+    if not host_ch:
+        return 503, {"error": "ClickHouse is not configured"}
+    pw = read_secret("ch_rating_password")
+    if not pw:
+        return 503, {"error": "rating account is not set up yet (hydra update)"}
+    row = {"zabbix_event_id": event_id[:64], "host": host[:255], "alert_name": alert_name[:500],
+           "rating": rating, "comment": comment[:2000], "rated_by": user[:128] or "unknown",
+           "ai_model": ENV("AI_LLM_MODEL", "")[:128]}
+    query = urllib.parse.urlencode({"query": "INSERT INTO hydra.ai_ratings (zabbix_event_id, host, alert_name, rating, comment, rated_by, ai_model) FORMAT JSONEachRow"})
+    auth = base64.b64encode(f"hydra_rating:{pw}".encode()).decode()
+    req = urllib.request.Request(f"http://{host_ch}:{ENV('CLICKHOUSE_HTTP_PORT', '8123')}/?{query}",
+                                 data=json.dumps(row, ensure_ascii=False).encode("utf-8"),
+                                 headers={"Authorization": f"Basic {auth}", "Content-Type": "application/json"}, method="POST")
+    try:
+        with urllib.request.urlopen(req, timeout=10) as resp:
+            resp.read()
+        return 200, {"saved": True, "rating": rating}
+    except urllib.error.HTTPError as exc:
+        detail = exc.read().decode("utf-8", "replace")[:300]
+        if exc.code in (401, 403, 516) or "UNKNOWN_TABLE" in detail or "ACCESS_DENIED" in detail or "AUTHENTICATION_FAILED" in detail:
+            return 503, {"error": "ratings table or account missing — run hydra update (external ClickHouse: re-run out/clickhouse_init.sql)", "detail": detail}
+        return 502, {"error": f"ClickHouse returned HTTP {exc.code}", "detail": detail}
+    except (urllib.error.URLError, TimeoutError, OSError) as exc:
+        return 502, {"error": "ClickHouse is not reachable", "detail": str(exc)[:200]}
+
+
 def keep_webhook_url() -> str:
     return f"https://keep-api.{DOMAIN}/alerts/event/zabbix"
 
@@ -1158,6 +1187,9 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/ask/stream":
             self._ask_stream()
             return
+        if path == "/api/rating":
+            self._rating()
+            return
         if path != "/api/ask":
             self._send(int(HTTPStatus.METHOD_NOT_ALLOWED), b"method not allowed\n", "text/plain")
             return
@@ -1172,6 +1204,38 @@ class Handler(BaseHTTPRequestHandler):
             code, result = ask_holmes(question, history)
         finally:
             _HOLMES_SLOTS.release()
+        self._json(code, result)
+
+    def _rating(self) -> None:
+        if not self._same_origin():
+            self._json(403, {"error": "request is not from the Hydra portal"})
+            return
+        try:
+            length = int(self.headers.get("Content-Length") or 0)
+        except ValueError:
+            length = 0
+        if length <= 0 or length > 8192:
+            self._json(413, {"error": "request is empty or too large"})
+            return
+        try:
+            body = json.loads(self.rfile.read(length).decode("utf-8"))
+        except (ValueError, UnicodeDecodeError):
+            self._json(400, {"error": "invalid JSON"})
+            return
+        if not isinstance(body, dict):
+            self._json(400, {"error": "invalid JSON"})
+            return
+        event_id = str(body.get("id") or "").strip()
+        try:
+            rating = int(body.get("rating"))
+        except (TypeError, ValueError):
+            rating = 0
+        if not event_id or not 1 <= rating <= 5:
+            self._json(400, {"error": "id and rating 1-5 are required"})
+            return
+        user = (self.headers.get("Remote-User") or "").strip()
+        code, result = save_rating(event_id, rating, str(body.get("host") or ""), str(body.get("name") or ""),
+                                   user, str(body.get("comment") or ""))
         self._json(code, result)
 
     def _ask_stream(self) -> None:
