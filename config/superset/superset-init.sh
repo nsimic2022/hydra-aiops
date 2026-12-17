@@ -23,15 +23,15 @@ superset fab create-admin \
   --firstname "Hydra" \
   --lastname "Admin" \
   --email "${HYDRA_ADMIN_USER}@${HYDRA_DOMAIN}" \
-  --password "${RANDOM_PW}" || echo "[hydra] Administrator već postoji — preskačem."
+  --password "${RANDOM_PW}" || echo "[hydra] Administrator already exists — skipping."
 unset RANDOM_PW
 
 echo "[hydra] Superset: uloge i dozvole..."
 superset init
 
 if [ -z "${CLICKHOUSE_HOST:-}" ]; then
-  echo "[hydra] ClickHouse još nije podešen — registracija se preskače (Opcija 1 kada ga unesete)."
-  echo "[hydra] Superset inicijalizacija završena."
+  echo "[hydra] ClickHouse is not configured yet — skipping registration (option 1 once it is set)."
+  echo "[hydra] Superset initialization finished."
   exit 0
 fi
 echo "[hydra] Superset: registracija ClickHouse baze 'Hydra ClickHouse'..."
@@ -42,4 +42,4 @@ superset set-database-uri \
   || echo "[hydra] UPOZORENJE: ClickHouse nije registrovan (Storage server nedostupan?). Pokreni ponovo: docker compose up superset-init"
 unset CH_RO_PASSWORD
 
-echo "[hydra] Superset inicijalizacija završena."
+echo "[hydra] Superset initialization finished."

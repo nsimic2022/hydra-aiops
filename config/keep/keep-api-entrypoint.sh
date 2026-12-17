@@ -21,7 +21,7 @@ read_secret() {
 # Lozinke koje generiše install.sh su heksadecimalne, pa nije potrebno URL-kodiranje.
 PG_KEEP_PASSWORD="$(read_secret pg_keep_password)"
 if [ -z "${PG_KEEP_PASSWORD}" ]; then
-  echo "[hydra] GREŠKA: /run/secrets/pg_keep_password je prazan" >&2
+  echo "[hydra] ERROR: /run/secrets/pg_keep_password is empty" >&2
   exit 1
 fi
 export DATABASE_CONNECTION_STRING="postgresql+psycopg2://keep:${PG_KEEP_PASSWORD}@${PG_HOST:-postgres}:${PG_PORT:-5432}/keep"
@@ -45,7 +45,7 @@ umask 077
 if [ -z "${SMTP_HOST:-}" ]; then
   # SMTP još nije podešen (preskočen u install.sh): bez SMTP providera.
   # Alarmi i arhiva rade; email se ne šalje dok se SMTP ne unese (Opcija 1).
-  echo "[hydra] UPOZORENJE: SMTP_HOST nije podešen — email se ne šalje" >&2
+  echo "[hydra] WARNING: SMTP_HOST is not set — no email is sent" >&2
   printf '{}\n' > /tmp/hydra/providers.json
 else
 {
@@ -70,7 +70,7 @@ fi
 # Putanja zavisi od Python verzije u slici (npr. python3.13), zato je tražimo.
 KEEP_PKG_DIR="$(ls -d /venv/lib/python3*/site-packages/keep 2>/dev/null | head -n 1)"
 if [ -z "${KEEP_PKG_DIR}" ]; then
-  echo "[hydra] GREŠKA: Keep paket nije pronađen u /venv" >&2
+  echo "[hydra] ERROR: Keep package not found in /venv" >&2
   exit 1
 fi
 

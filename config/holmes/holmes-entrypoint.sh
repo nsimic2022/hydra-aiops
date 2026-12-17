@@ -24,17 +24,17 @@ read_secret() {
 # Neispravne .invalid adrese: alat se isključi / poziv ne uspe, ali ništa ne ide
 # na internet (npr. podrazumevani OpenAI API).
 if [ -z "${OPENAI_API_BASE:-}" ]; then
-  echo "[hydra] UPOZORENJE: LLM nije podešen (AI_LLM_BASE_URL) — istrage neće raditi" >&2
+  echo "[hydra] WARNING: LLM is not configured (AI_LLM_BASE_URL) — investigations will not work" >&2
   export OPENAI_API_BASE="http://llm-not-configured.invalid/v1"
 fi
 [ "${MODEL:-openai/}" = "openai/" ] && export MODEL="openai/not-configured"
 if [ -z "${ZABBIX_ORIGIN:-}" ]; then
-  echo "[hydra] UPOZORENJE: Zabbix nije podešen — Zabbix alat neće raditi" >&2
+  echo "[hydra] WARNING: Zabbix is not configured — the Zabbix tool will not work" >&2
   export ZABBIX_ORIGIN="https://zabbix-not-configured.invalid" ZABBIX_API_PATH="/api_jsonrpc.php"
   export ZABBIX_API_URL="https://zabbix-not-configured.invalid/api_jsonrpc.php"
 fi
 if [ -z "${CLICKHOUSE_HOST:-}" ]; then
-  echo "[hydra] UPOZORENJE: ClickHouse nije podešen — istorija logova nije dostupna" >&2
+  echo "[hydra] WARNING: ClickHouse is not configured — log history is not available" >&2
   export CLICKHOUSE_HOST="clickhouse-not-configured.invalid"
 fi
 
@@ -49,7 +49,7 @@ if [ -n "${HOLMES_API_KEY}" ]; then export HOLMES_API_KEY; else unset HOLMES_API
 # --- Zabbix -------------------------------------------------------------------
 ZABBIX_TOKEN="$(read_secret zabbix_api_token)"
 export ZABBIX_TOKEN
-[ -n "${ZABBIX_TOKEN}" ] || echo "[hydra] UPOZORENJE: zabbix_api_token je prazan — Zabbix alat neće raditi" >&2
+[ -n "${ZABBIX_TOKEN}" ] || echo "[hydra] WARNING: zabbix_api_token is empty — the Zabbix tool will not work" >&2
 
 # --- NetBox (lokalni kontejner ILI postojeći spoljni NetBox) ------------------
 # NETBOX_URL: http://netbox:8080 (lokalni) ili npr. https://netbox.firma.lan/netbox
@@ -66,7 +66,7 @@ export NETBOX_URL NETBOX_ORIGIN NETBOX_PATH_PREFIX
 NETBOX_TOKEN="$(read_secret netbox_ro_token)"
 case "${NETBOX_TOKEN}" in
   ""|PENDING*)
-    echo "[hydra] UPOZORENJE: NetBox token još nije unet (install.sh → Opcija 4)" >&2
+    echo "[hydra] WARNING: NetBox token is not set yet (hydra setup)" >&2
     NETBOX_AUTH_HEADER="Token not-configured"
     ;;
   nbt_*)
@@ -91,7 +91,7 @@ if [ "${K8S_ENABLED:-false}" = "true" ] && [ -s /run/secrets/kubeconfig ]; then
 else
   # Bez kubeconfig-a Kubernetes alati se automatski isključuju (prerequisites)
   export KUBECONFIG=/nonexistent/kubeconfig
-  echo "[hydra] Kubernetes pristup nije podešen — K8s alati su isključeni" >&2
+  echo "[hydra] Kubernetes access is not configured — K8s tools are disabled" >&2
 fi
 
 # --- Interne CA (AD, Zabbix, spoljni NetBox) --------------------------------------

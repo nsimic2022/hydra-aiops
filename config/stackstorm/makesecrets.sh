@@ -10,10 +10,10 @@ set -euo pipefail
 
 KEYPATH=/etc/st2/keys/datastore_key.json
 if [[ ! -f "${KEYPATH}" ]]; then
-  echo "[hydra] Generišem ${KEYPATH}"
+  echo "[hydra] Generating ${KEYPATH}"
   st2-generate-symmetric-crypto-key --key-path "${KEYPATH}"
   chown -R st2:st2 /etc/st2/keys
   chmod -R 750 /etc/st2/keys
 else
-  echo "[hydra] ${KEYPATH} već postoji — preskačem"
+  echo "[hydra] ${KEYPATH} already exists — skipping"
 fi

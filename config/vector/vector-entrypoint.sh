@@ -13,13 +13,13 @@ set -eu
 SECRETS_DIR=/run/hydra-vector
 
 if [ ! -s /run/secrets/ch_writer_password ]; then
-  echo "[hydra] GREŠKA: /run/secrets/ch_writer_password ne postoji ili je prazan" >&2
+  echo "[hydra] ERROR: /run/secrets/ch_writer_password is missing or empty" >&2
   exit 1
 fi
 if [ -z "${CLICKHOUSE_HOST:-}" ]; then
   # ClickHouse još nije podešen (preskočen u install.sh). Vector ipak prima logove
   # i čuva ih u disk baferu (do 1 GB) dok se ClickHouse ne unese (Opcija 1).
-  echo "[hydra] UPOZORENJE: CLICKHOUSE_HOST nije podešen — logovi čekaju u baferu" >&2
+  echo "[hydra] WARNING: CLICKHOUSE_HOST is not set — logs wait in the buffer" >&2
   CLICKHOUSE_HOST="clickhouse-not-configured.invalid"
 fi
 
@@ -60,9 +60,9 @@ if [ "${SIEM_ENABLED:-false}" = "true" ]; then
       fi
     } > "${SIEM_CONF}"
     CONFIGS="${CONFIGS} --config ${SIEM_CONF}"
-    echo "[hydra] SIEM: kopija logova ide na ${SIEM_ENDPOINT} (${SIEM_PROTOCOL:-tcp}, JSON po redu)" >&2
+    echo "[hydra] SIEM: log copy goes to ${SIEM_ENDPOINT} (${SIEM_PROTOCOL:-tcp}, JSON lines)" >&2
   else
-    echo "[hydra] UPOZORENJE: SIEM_ENABLED=true, ali SIEM_ENDPOINT nije u obliku host:port — SIEM preskočen" >&2
+    echo "[hydra] WARNING: SIEM_ENABLED=true, but SIEM_ENDPOINT is not host:port — SIEM skipped" >&2
   fi
 fi
 

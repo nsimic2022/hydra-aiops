@@ -18,10 +18,10 @@ cd "$(dirname "$(readlink -f "$0")")" || exit 1
 
 MODE="${1:-all}"
 [[ "$MODE" == "nolog" ]] && MODE="quick"
-case "$MODE" in all|quick|logs|proba) ;; *) echo "Upotreba: sudo ./diag.sh [quick|logs|proba]"; exit 2 ;; esac
+case "$MODE" in all|quick|logs|proba) ;; *) echo "Usage: sudo ./diag.sh [quick|logs|proba]"; exit 2 ;; esac
 
-if [[ "$(id -u)" -ne 0 ]]; then echo "Pokrenite sa sudo: sudo ./diag.sh"; exit 1; fi
-[[ -f .env ]] || { echo ".env ne postoji — prvo: sudo ./install.sh 1"; exit 1; }
+if [[ "$(id -u)" -ne 0 ]]; then echo "Run with sudo: sudo ./diag.sh"; exit 1; fi
+[[ -f .env ]] || { echo ".env does not exist — first: sudo ./install.sh 1"; exit 1; }
 
 # --- izveštaj i u fajl (bez boja) ------------------------------------------------
 mkdir -p diag && chmod 700 diag
@@ -59,7 +59,7 @@ ch_sql() {
   elif [[ -n "$CH_HOST" ]]; then
     curl -sS --noproxy '*' --max-time 15 -u "$1:$2" --data-binary "$3" "http://${CH_HOST}:${CH_PORT:-8123}/" 2>&1
   else
-    echo "nije podešen"
+    echo "not configured"
   fi
 }
 
@@ -69,7 +69,7 @@ web_code() {
     --resolve "$1.${DOMAIN}:443:127.0.0.1" "https://$1.${DOMAIN}${2:-/}" 2>/dev/null
 }
 
-printf '%sHydra AIOps — dijagnostika%s  (%s, režim: %s)\n' "$H" "$N" "$(date '+%Y-%m-%d %H:%M:%S')" "$MODE"
+printf '%sHydra AIOps — diagnostics%s  (%s, mode: %s)\n' "$H" "$N" "$(date '+%Y-%m-%d %H:%M:%S')" "$MODE"
 
 # =============================================================================
 #  PROBA: jedan log sa nasumičnom šifrom → baza → HolmesGPT
@@ -78,13 +78,13 @@ printf '%sHydra AIOps — dijagnostika%s  (%s, režim: %s)\n' "$H" "$N" "$(date 
 # =============================================================================
 if [[ "$MODE" == "proba" ]]; then
   CODE="PROBA-$(tr -dc 'A-Z0-9' < /dev/urandom | head -c 6)"
-  step "1/3  Šaljem log sa šifrom ${CODE}"
-  command -v logger >/dev/null 2>&1 || { bad "nema komande logger (sudo apt install bsdutils)"; exit 1; }
+  step "1/3  Sending a log with code ${CODE}"
+  command -v logger >/dev/null 2>&1 || { bad "no logger command (sudo apt install bsdutils)"; exit 1; }
   logger -n 127.0.0.1 -P 514 -d -p local0.err -t hydra-proba \
-    "${CODE} Interface GigabitEthernet0/12 changed state to down (Hydra proba)"
-  info "poslato: $(date '+%H:%M:%S') na 127.0.0.1:514 (syslog, UDP)"
+    "${CODE} Interface GigabitEthernet0/12 changed state to down (Hydra test)"
+  info "sent: $(date '+%H:%M:%S') to 127.0.0.1:514 (syslog, UDP)"
 
-  step "2/3  Tražim ga u ClickHouse bazi (hydra.logs)"
+  step "2/3  Looking for it in ClickHouse (hydra.logs)"
   TZV="$(env_get TZ)"; TZV="${TZV:-UTC}"
   row=""
   for _ in $(seq 1 20); do
@@ -96,26 +96,26 @@ if [[ "$MODE" == "proba" ]]; then
   done
   printf '\n'
   if [[ -n "$row" ]]; then
-    ok "log je u bazi:"
+    ok "the log is in the database:"
     grep -vE '^Row |^$' <<< "$row" | sed 's/^/    /'
   else
-    bad "log NIJE stigao u bazu za 60 s → sudo ./diag.sh logs"
+    bad "the log did NOT reach the database within 60 s → sudo ./diag.sh logs"
     exit 1
   fi
 
-  step "3/3  Pitam HolmesGPT (AI) da ga nađe"
+  step "3/3  Asking HolmesGPT (AI) to find it"
   if ! running holmes || [[ -z "$AI_URL" ]]; then
-    warn "HolmesGPT ili LLM nije podešen — preskačem"; exit 0
+    warn "HolmesGPT or the LLM is not configured — skipping"; exit 0
   fi
-  info "pitanje: nađi log sa šifrom ${CODE} (lokalni model na CPU: 1–10 min)…"
+  info "question: find the log with code ${CODE} (local CPU model: 1–10 min)…"
   dc exec -T holmes python3 - "$CODE" <<'PY' 2>&1
 import json, sys, urllib.request
 code = sys.argv[1]
-q = ("Pronađi u ClickHouse tabeli hydra.logs log čija poruka sadrži šifru %s. "
-     "Pokreni upit: SELECT timestamp, host, app, message FROM hydra.logs "
+q = ("Find in the ClickHouse table hydra.logs the log whose message contains the code %s. "
+     "Run the query: SELECT timestamp, host, app, message FROM hydra.logs "
      "WHERE message LIKE '%%%s%%' AND received_at > now() - INTERVAL 1 HOUR LIMIT 5 . "
-     "Odgovori kratko na srpskom: vreme, host, app i ceo tekst poruke. "
-     "Ako upit ne vrati nijedan red, napiši da ga nema." % (code, code))
+     "Answer briefly in English: time, host, app and the full message text. "
+     "If the query returns no rows, say NOT FOUND." % (code, code))
 hdr = {"Content-Type": "application/json"}
 try:
     hdr["X-API-Key"] = open("/run/secrets/holmes_api_key").read().strip()
@@ -126,10 +126,10 @@ req = urllib.request.Request("http://127.0.0.1:5050/api/chat",
 try:
     d = json.load(urllib.request.urlopen(req, timeout=900))
 except Exception as e:
-    print("  x HolmesGPT greška: %s" % e); sys.exit(0)
+    print("  x HolmesGPT error: %s" % e); sys.exit(0)
 calls = d.get("tool_calls") or []
 answer = (d.get("analysis") or "").strip()
-print("  alati koje je AI pozvao (%d):" % len(calls))
+print("  tools the AI called (%d):" % len(calls))
 db_has = False
 for c in calls:
     res = c.get("result")
@@ -139,23 +139,23 @@ for c in calls:
     hit = (code + " Interface") in (res or "")
     db_has = db_has or hit
     print("    - %s" % c.get("tool_name"))
-    print("      upit:   %s" % " ".join((c.get("description") or "").split())[:400])
-    print("      baza vratila šifru: %s" % ("DA" if hit else "NE"))
-print("  odgovor AI-ja:")
-for line in (answer or "(prazno)").splitlines():
+    print("      query:  %s" % " ".join((c.get("description") or "").split())[:400])
+    print("      database returned the code: %s" % ("YES" if hit else "NO"))
+print("  AI answer:")
+for line in (answer or "(empty)").splitlines():
     print("    " + line)
 print("")
 if not calls:
-    print("  ! AI nije pozvao nijedan alat — nije ni pogledao bazu (pokušajte ponovo)")
-elif db_has and "nema" not in answer.lower():
-    print("  + AI je pročitao log iz baze (šifra je stigla iz upita, ne iz pitanja)")
+    print("  ! the AI called no tools — it never looked at the database (try again)")
+elif db_has and "not found" not in answer.lower():
+    print("  + the AI read the log from the database (the code came from the query, not from the question)")
 elif db_has:
-    print("  ! baza je AI-ju vratila log, ali ga je model pogrešno protumačio (mali model) — pokušajte ponovo")
+    print("  ! the database returned the log, but the model misread it (small model) — try again")
 else:
-    print("  ! AI-jev upit nije vratio log (pogledajte 'upit' gore) — mali model ponekad napiše pogrešan SQL; pokušajte ponovo")
+    print("  ! the AI's query did not return the log (see 'query' above) — a small model sometimes writes wrong SQL; try again")
 PY
-  printf '\n%sŠifra %s je napravljena tek sada — ako je vidite gore u bazi i u odgovoru AI-ja,%s\n' "$H" "$CODE" "$N"
-  printf '%sto je pravi podatak koji je prošao ceo put, a ne prikaz za demonstraciju.%s\n' "$H" "$N"
+  printf '\n%sCode %s was created just now — if you see it above in the database and in the AI answer,%s\n' "$H" "$CODE" "$N"
+  printf '%sit is real data that went the whole way, not a demo.%s\n' "$H" "$N"
   exit 0
 fi
 
@@ -163,32 +163,32 @@ fi
 if [[ "$MODE" != "logs" ]]; then
 # =============================================================================
 
-step "1. Sistem"
-info "verzija Hydre:  $(git log --oneline -1 2>/dev/null || echo '?')"
-info "domen:          ${DOMAIN}    IP: $(env_get HYDRA_SERVER_IP)"
+step "1. System"
+info "Hydra version:  $(git log --oneline -1 2>/dev/null || echo '?')"
+info "domain:         ${DOMAIN}    IP: $(env_get HYDRA_SERVER_IP)"
 info "Docker:         $(docker version --format '{{.Server.Version}}' 2>/dev/null || echo '?')    Compose: $(docker compose version --short 2>/dev/null || echo '?')"
 info "LLM:            ${AI_MODE:-external} / ${AI_ENGINE:-vllm}    ClickHouse: ${CH_MODE}"
-info "moduli:         $(env_get HYDRA_MODULES)    profili: $(env_get COMPOSE_PROFILES)"
+info "modules:        $(env_get HYDRA_MODULES)    profiles: $(env_get COMPOSE_PROFILES)"
 disk_free="$(df -P . | awk 'NR==2 {print int($4/1024/1024)}')"
 mem_free="$(awk '/MemAvailable/ {print int($2/1024/1024)}' /proc/meminfo)"
-if [[ "${disk_free:-0}" -lt 10 ]]; then bad "slobodno na disku: ${disk_free} GB (manje od 10 GB)"; else ok "slobodno na disku: ${disk_free} GB"; fi
+if [[ "${disk_free:-0}" -lt 10 ]]; then bad "free disk: ${disk_free} GB (less than 10 GB)"; else ok "free disk: ${disk_free} GB"; fi
 if [[ "${mem_free:-0}" -lt 2 ]]; then warn "slobodna memorija: ${mem_free} GB"; else ok "slobodna memorija: ${mem_free} GB"; fi
 # Tačno vreme je uslov da logovi važe kao dokaz (revizija, DORA/NBS): NTP mora da radi
 if command -v timedatectl >/dev/null 2>&1; then
   ntp_sync="$(timedatectl show -p NTPSynchronized --value 2>/dev/null)"
-  if [[ "$ntp_sync" == "yes" ]]; then ok "sat servera je sinhronizovan (NTP)"
-  else warn "sat servera NIJE sinhronizovan (NTP) → timedatectl status; podesite interni NTP server"; fi
+  if [[ "$ntp_sync" == "yes" ]]; then ok "server clock is synchronized (NTP)"
+  else warn "server clock is NOT synchronized (NTP) → timedatectl status; configure the internal NTP server"; fi
 fi
 if command -v chronyc >/dev/null 2>&1; then
   ntp_off="$(chronyc tracking 2>/dev/null | awk -F': *' '/^System time/ {split($2, a, " "); printf "%.0f", a[1] * 1000}')"
   if [[ -n "$ntp_off" ]]; then
-    if [[ "${ntp_off#-}" -gt 50 ]]; then warn "odstupanje sata: ${ntp_off} ms (više od 50 ms)"; else ok "odstupanje sata: ${ntp_off} ms"; fi
+    if [[ "${ntp_off#-}" -gt 50 ]]; then warn "clock offset: ${ntp_off} ms (more than 50 ms)"; else ok "clock offset: ${ntp_off} ms"; fi
   fi
 fi
 # Docker mreže ne smeju da se preklapaju sa firmskom mrežom (HYDRA_DOCKER_NET)
 dnet="$(env_get HYDRA_DOCKER_NET)"
 if [[ -z "$dnet" ]]; then
-  warn "HYDRA_DOCKER_NET nije podešen → Docker koristi 172.17–172.31 (mašine u tim opsezima su nedostupne) → hydra update"
+  warn "HYDRA_DOCKER_NET is not set → Docker uses 172.17–172.31 (hosts in those ranges are unreachable) → hydra update"
 else
   net_bad=""
   for e in hydra_edge:0/26 hydra_internal:64/27 hydra_automation:96/27 hydra_data:128/27; do
@@ -197,73 +197,73 @@ else
   done
   d0="$(ip -4 -o addr show docker0 2>/dev/null | awk '{print $4}')"
   [[ -n "$d0" && "$d0" != "${dnet}.161/27" ]] && net_bad+=" docker0=${d0}"
-  if [[ -n "$net_bad" ]]; then bad "Docker mreže nisu u ${dnet}.0/24:${net_bad} → hydra update"
-  else ok "Docker mreže: ${dnet}.0/24"; fi
+  if [[ -n "$net_bad" ]]; then bad "Docker networks are not in ${dnet}.0/24:${net_bad} → hydra update"
+  else ok "Docker networks: ${dnet}.0/24"; fi
 fi
 if [[ "$(stat -c '%a' secrets 2>/dev/null)" == "700" ]]; then ok "secrets/: chmod 700"
-else bad "secrets/: prava $(stat -c '%a' secrets 2>/dev/null) → sudo chmod 700 secrets && sudo chmod 644 secrets/*"; fi
+else bad "secrets/: permissions $(stat -c '%a' secrets 2>/dev/null) → sudo chmod 700 secrets && sudo chmod 644 secrets/*"; fi
 
 # -----------------------------------------------------------------------------
-step "2. Kontejneri"
+step "2. Containers"
 while IFS='|' read -r svc state health code; do
   [[ -z "$svc" ]] && continue
   cid="$(dc ps -q "$svc" 2>/dev/null | head -n 1)"
   restarts="$(docker inspect --format '{{.RestartCount}}' "$cid" 2>/dev/null || echo 0)"
   if [[ "$svc" == "superset-init" || "$svc" == "st2makesecrets" || "$svc" == "keep-state-init" ]]; then
-    if [[ "$state" == "exited" && "$code" == "0" ]]; then ok "$svc: završen (jednokratni, tako treba)"
-    elif [[ "$state" == "exited" ]]; then bad "$svc: završen sa greškom (exit $code) → sudo docker compose logs $svc"
+    if [[ "$state" == "exited" && "$code" == "0" ]]; then ok "$svc: finished (one-shot, as expected)"
+    elif [[ "$state" == "exited" ]]; then bad "$svc: finished with an error (exit $code) → sudo docker compose logs $svc"
     else info "$svc: $state"; fi
     continue
   fi
   if [[ "$state" == "running" && ( -z "$health" || "$health" == "healthy" ) ]]; then
-    if [[ "${restarts:-0}" -gt 3 ]]; then warn "$svc: radi, ali je restartovan ${restarts}×"; else ok "$svc: running${health:+ ($health)}"; fi
+    if [[ "${restarts:-0}" -gt 3 ]]; then warn "$svc: running, but restarted ${restarts}×"; else ok "$svc: running${health:+ ($health)}"; fi
   elif [[ "$health" == "starting" ]]; then
-    warn "$svc: pokreće se (sačekajte par minuta)"
+    warn "$svc: starting (wait a few minutes)"
   else
     bad "$svc: ${state}${health:+ ($health)} → sudo docker compose logs $svc --tail 40"
   fi
 done < <(dc ps -a --format '{{.Service}}|{{.State}}|{{.Health}}|{{.ExitCode}}' 2>/dev/null | sort)
 
 # -----------------------------------------------------------------------------
-step "3. Web alati kroz Traefik (HTTPS na ovom serveru)"
+step "3. Web tools through Traefik (HTTPS on this server)"
 check_route() {   # bez prijave očekujemo preusmerenje na prijavu (302/303/401)
   local c; c="$(web_code "$1" /)"
   case "$c" in
-    302|303|401) ok "$1.${DOMAIN}: odgovara (traži prijavu, HTTP $c)" ;;
-    200) ok "$1.${DOMAIN}: odgovara (HTTP 200)" ;;
-    000|"") bad "$1.${DOMAIN}: nema odgovora → sudo docker compose logs traefik --tail 30" ;;
+    302|303|401) ok "$1.${DOMAIN}: responds (asks for login, HTTP $c)" ;;
+    200) ok "$1.${DOMAIN}: responds (HTTP 200)" ;;
+    000|"") bad "$1.${DOMAIN}: no response → sudo docker compose logs traefik --tail 30" ;;
     *) bad "$1.${DOMAIN}: HTTP $c" ;;
   esac
 }
 if [[ -z "$DOMAIN" ]]; then
-  bad "HYDRA_DOMAIN nije podešen u .env"
+  bad "HYDRA_DOMAIN is not set in .env"
 else
   code="$(web_code auth /api/health)"
-  if [[ "$code" == "200" ]]; then ok "auth.${DOMAIN} (Authelia prijava): radi"
+  if [[ "$code" == "200" ]]; then ok "auth.${DOMAIN} (Authelia login): running"
   else bad "auth.${DOMAIN}: HTTP ${code:-000} → sudo docker compose logs authelia --tail 30"; fi
   check_route portal; check_route keep; check_route superset
   if has_profile localnetbox; then check_route netbox; fi
   if has_module rundeck; then check_route rundeck; fi
   if has_module stackstorm; then check_route st2; fi
-  info "(na drugim računarima: hosts fajl ili DNS za *.${DOMAIN} → $(env_get HYDRA_SERVER_IP))"
+  info "(on other computers: hosts file or DNS for *.${DOMAIN} → $(env_get HYDRA_SERVER_IP))"
 fi
 
 # -----------------------------------------------------------------------------
-step "4. Prijava (Authelia)"
+step "4. Login (Authelia)"
 if [[ -n "$(env_get LDAP_URL)" ]] && secret_set ldap_bind_password; then
-  ok "prijava preko Active Directory-ja: $(env_get LDAP_URL)"
+  ok "login through Active Directory: $(env_get LDAP_URL)"
 elif [[ -s runtime/authelia/users.yml && -s secrets/authelia_local_admin_password ]]; then
-  ok "AD nije povezan → lokalni admin: korisnik '$(env_get HYDRA_ADMIN_USER)', lozinka: sudo cat secrets/authelia_local_admin_password"
+  ok "AD not connected → local admin: user '$(env_get HYDRA_ADMIN_USER)', password: sudo cat secrets/authelia_local_admin_password"
 else
-  bad "AD nije povezan, a lokalni admin nalog ne postoji → sudo ./install.sh 1"
+  bad "AD not connected and no local admin account exists → sudo ./install.sh 1"
 fi
 if grep -q "forward-auth-session" config/traefik/dynamic.yml 2>/dev/null; then
-  ok "Traefik proverava samo Hydra sesiju (StackStorm i API tokeni prolaze)"
+  ok "Traefik checks only the Hydra session (StackStorm and API tokens pass through)"
 else
-  warn "stara veza Authelia/Traefik (StackStorm 401) → git pull && sudo docker compose restart authelia traefik"
+  warn "old Authelia/Traefik link (StackStorm 401) → hydra update"
 fi
 if dc logs authelia --since 15m 2>&1 | grep -q 'level=fatal'; then
-  bad "Authelia: greška u konfiguraciji u poslednjih 15 min → sudo docker compose logs authelia --tail 30"
+  bad "Authelia: configuration error in the last 15 min → sudo docker compose logs authelia --tail 30"
 fi
 
 # -----------------------------------------------------------------------------
@@ -274,12 +274,12 @@ if has_module stackstorm; then
     code="$(dc exec -T st2api sh -c 'curl -s -o /dev/null -w "%{http_code}" -u "st2admin:$(cat)" -X POST http://st2auth:9100/tokens' \
             < secrets/st2_admin_password 2>/dev/null)"
     case "$code" in
-      201) ok "st2admin prijava radi (lozinka: sudo cat secrets/st2_admin_password)" ;;
-      401) bad "st2admin lozinka se ne slaže sa runtime/stackstorm/htpasswd → docs/RESAVANJE-PROBLEMA.md tačka 14" ;;
-      *)   bad "st2auth ne odgovara (HTTP ${code:-000})" ;;
+      201) ok "st2admin login works (password: sudo cat secrets/st2_admin_password)" ;;
+      401) bad "st2admin password does not match runtime/stackstorm/htpasswd → docs/RESAVANJE-PROBLEMA.md item 14" ;;
+      *)   bad "st2auth is not responding (HTTP ${code:-000})" ;;
     esac
   else
-    bad "st2api/st2auth ne rade"
+    bad "st2api/st2auth are not running"
   fi
 fi
 
@@ -287,50 +287,50 @@ fi
 step "6. Superset"
 if running superset; then
   code="$(dc exec -T superset curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8088/health 2>/dev/null)"
-  if [[ "$code" == "200" ]]; then ok "Superset radi"; else bad "Superset /health: HTTP ${code:-000}"; fi
+  if [[ "$code" == "200" ]]; then ok "Superset running"; else bad "Superset /health: HTTP ${code:-000}"; fi
   n500="$(dc logs superset --since 30m 2>&1 | grep -c '" 500 ')"
   if [[ "${n500:-0}" -gt 0 ]]; then
-    bad "Superset: ${n500} odgovora sa greškom 500 u poslednjih 30 min"
+    bad "Superset: ${n500} responses with error 500 in the last 30 min"
     dc logs superset --since 30m 2>&1 | grep -E '(Error|Exception):' | tail -n 2 | cut -c1-200 | sed 's/^/    /'
   else
-    ok "Superset: nema grešaka 500 u poslednjih 30 min"
+    ok "Superset: no 500 errors in the last 30 min"
   fi
   if grep -q "register_superset_auth_view = False" config/superset/superset_config.py; then
-    ok "Superset prijava preko Hydre (REMOTE_USER) podešena"
+    ok "Superset login through Hydra (REMOTE_USER) configured"
   else
-    warn "stara Superset konfiguracija (500 na /login) → git pull && sudo docker compose restart superset"
+    warn "old Superset configuration (500 on /login) → hydra update"
   fi
 else
-  bad "Superset ne radi"
+  bad "Superset is not running"
 fi
 
 # -----------------------------------------------------------------------------
-step "7. Keep i Zabbix"
+step "7. Keep and Zabbix"
 if running keep-api; then
   code="$(dc exec -T keep-api python3 -c 'import urllib.request; print(urllib.request.urlopen("http://127.0.0.1:8080/", timeout=5).status)' 2>/dev/null | tr -dc 0-9)"
-  if [[ "$code" == "200" ]]; then ok "keep-api radi"; else bad "keep-api ne odgovara → sudo docker compose logs keep-api --tail 40"; fi
+  if [[ "$code" == "200" ]]; then ok "keep-api running"; else bad "keep-api is not responding → sudo docker compose logs keep-api --tail 40"; fi
   nwf="$(find runtime/keep/workflows -name '*.yaml' 2>/dev/null | wc -l)"
-  if [[ "$nwf" -ge 2 ]]; then ok "Hydra workflow-i: ${nwf} (AI trijaža, arhiva alarma)"; else bad "Hydra workflow-i nedostaju → sudo ./install.sh 1"; fi
-  if secret_set keep_zabbix_api_key; then ok "API ključ za Zabbix webhook postoji (prikazuje ga Opcija 4)"; else bad "nema keep_zabbix_api_key"; fi
+  if [[ "$nwf" -ge 2 ]]; then ok "Hydra workflows: ${nwf} (AI triage, alert archive)"; else bad "Hydra workflows are missing → sudo ./install.sh 1"; fi
+  if secret_set keep_zabbix_api_key; then ok "API key for the Zabbix webhook exists (shown by option 4)"; else bad "keep_zabbix_api_key is missing"; fi
 else
-  bad "keep-api ne radi"
+  bad "keep-api is not running"
 fi
-if [[ -n "$(env_get ZABBIX_API_URL)" ]]; then ok "Zabbix: $(env_get ZABBIX_API_URL)"; else warn "Zabbix nije podešen — alarmi ne stižu (Opcija 1, pa Opcija 4 za webhook)"; fi
-if [[ -n "$(env_get SMTP_HOST)" ]]; then ok "SMTP: $(env_get SMTP_HOST):$(env_get SMTP_PORT)"; else warn "SMTP nije podešen — email se ne šalje"; fi
+if [[ -n "$(env_get ZABBIX_API_URL)" ]]; then ok "Zabbix: $(env_get ZABBIX_API_URL)"; else warn "Zabbix is not configured — no alerts arrive (option 1, then option 4 for the webhook)"; fi
+if [[ -n "$(env_get SMTP_HOST)" ]]; then ok "SMTP: $(env_get SMTP_HOST):$(env_get SMTP_PORT)"; else warn "SMTP is not configured — no email is sent"; fi
 
 # -----------------------------------------------------------------------------
 if has_profile localnetbox; then
   step "8. NetBox"
   st="$(dc ps --format '{{.Health}}' netbox 2>/dev/null | head -n 1)"
-  if [[ "$st" == "healthy" ]]; then ok "NetBox radi"; else bad "NetBox: ${st:-ne radi} (prvi start traje 5–10 min)"; fi
-  if secret_set netbox_ro_token; then ok "NetBox token za HolmesGPT je unet"; else warn "NetBox token za HolmesGPT nije unet → sudo ./install.sh 4"; fi
+  if [[ "$st" == "healthy" ]]; then ok "NetBox running"; else bad "NetBox: ${st:-not running} (first start takes 5–10 min)"; fi
+  if secret_set netbox_ro_token; then ok "NetBox token for HolmesGPT is set"; else warn "NetBox token for HolmesGPT is not set → hydra setup"; fi
 fi
 
 # -----------------------------------------------------------------------------
-step "9. HolmesGPT i LLM (${AI_ENGINE:-vllm}, ${AI_MODE:-external})"
+step "9. HolmesGPT and LLM (${AI_ENGINE:-vllm}, ${AI_MODE:-external})"
 if running holmes; then
   if dc exec -T holmes python3 -c 'import urllib.request; urllib.request.urlopen("http://127.0.0.1:5050/healthz", timeout=5)' >/dev/null 2>&1; then
-    ok "HolmesGPT radi"
+    ok "HolmesGPT running"
     # Zahtev BEZ ključa mora biti odbijen (401) — inače svaki kontejner u mreži može da ga koristi
     auth_code="$(dc exec -T holmes python3 -c '
 import urllib.request, urllib.error
@@ -342,15 +342,15 @@ except urllib.error.HTTPError as e:
 except Exception:
     print(0)' 2>/dev/null | tr -dc '0-9')"
     case "${auth_code}" in
-      401|403) ok "HolmesGPT API traži ključ (holmes_api_key)" ;;
-      0|"")    warn "Ne mogu da proverim zaštitu HolmesGPT API-ja" ;;
-      *)       warn "HolmesGPT API ne traži ključ (odgovor ${auth_code}) — ova verzija možda ne podržava HOLMES_API_KEY; posle hydra update: hydra restart holmes" ;;
+      401|403) ok "HolmesGPT API requires a key (holmes_api_key)" ;;
+      0|"")    warn "Cannot check HolmesGPT API protection" ;;
+      *)       warn "HolmesGPT API does not require a key (response ${auth_code}) — this version may not support HOLMES_API_KEY; after hydra update: hydra restart holmes" ;;
     esac
   else
-    bad "HolmesGPT ne odgovara → sudo docker compose logs holmes --tail 40"
+    bad "HolmesGPT is not responding → sudo docker compose logs holmes --tail 40"
   fi
   if [[ -z "$AI_URL" ]]; then
-    warn "LLM nije podešen — AI analiza ne radi (Opcija 1)"
+    warn "LLM is not configured — AI analysis does not work (option 1)"
   else
     models="$(dc exec -T holmes python3 -c '
 import sys, urllib.request
@@ -364,54 +364,54 @@ if key:
 print(urllib.request.urlopen(req, timeout=10).read().decode())
 ' "$AI_URL" 2>/dev/null)"
     if [[ -n "$models" ]]; then
-      ok "LLM odgovara: ${AI_URL}"
-      if grep -qF "\"${AI_MODEL}\"" <<< "$models"; then ok "model ${AI_MODEL} je učitan"; else bad "model ${AI_MODEL} NIJE među modelima LLM servera"; fi
+      ok "LLM responds: ${AI_URL}"
+      if grep -qF "\"${AI_MODEL}\"" <<< "$models"; then ok "model ${AI_MODEL} is loaded"; else bad "model ${AI_MODEL} is NOT among the LLM server models"; fi
       info "(potpun test pozivanja alata: sudo ./install.sh 3)"
     else
-      bad "LLM ne odgovara: ${AI_URL} (lokalni model se učitava do 15 min)"
+      bad "LLM is not responding: ${AI_URL} (a local model takes up to 15 min to load)"
     fi
   fi
 else
-  bad "HolmesGPT ne radi"
+  bad "HolmesGPT is not running"
 fi
 
 # -----------------------------------------------------------------------------
 step "10. ClickHouse"
 if [[ "$CH_MODE" != "local" && -z "$CH_HOST" ]]; then
-  warn "ClickHouse nije podešen — logovi čekaju u Vector baferu (Opcija 1)"
+  warn "ClickHouse is not configured — logs wait in the Vector buffer (option 1)"
 else
   r="$(ch_sql hydra_ro "$RO_PW" "SELECT 1")"
-  if [[ "$(num "$r")" == "1" ]]; then ok "hydra_ro (čitanje) radi"; else bad "hydra_ro ne radi: $(head -c 160 <<< "$r")"; fi
+  if [[ "$(num "$r")" == "1" ]]; then ok "hydra_ro (read) works"; else bad "hydra_ro does not work: $(head -c 160 <<< "$r")"; fi
   r="$(ch_sql hydra_writer "$W_PW" "SELECT 1")"
-  if [[ "$(num "$r")" == "1" ]]; then ok "hydra_writer (upis, Vector) radi"; else bad "hydra_writer ne radi: $(head -c 160 <<< "$r")"; fi
+  if [[ "$(num "$r")" == "1" ]]; then ok "hydra_writer (write, Vector) works"; else bad "hydra_writer does not work: $(head -c 160 <<< "$r")"; fi
   for t in logs alert_events ai_reports; do
     n="$(num "$(ch_sql hydra_ro "$RO_PW" "SELECT count() FROM hydra.$t")")"
-    if [[ -n "$n" ]]; then info "hydra.$t: $n redova"; else bad "tabela hydra.$t ne postoji → sudo ./install.sh 1 (lokalni) / clickhouse_init.sql (Storage)"; fi
+    if [[ -n "$n" ]]; then info "hydra.$t: $n rows"; else bad "table hydra.$t does not exist → sudo ./install.sh 1 (local) / clickhouse_init.sql (Storage)"; fi
   done
   zs="$(ch_sql hydra_ro "$RO_PW" "SELECT count() FROM system.columns WHERE database = 'hydra' AND ((table = 'alert_events' AND name = 'zabbix_severity') OR (table = 'ai_reports' AND name = 'ai_tool_calls') OR (table = 'log_sources' AND name = 'host'))")"
-  if [[ "$(num "$zs")" == "3" ]]; then ok "šema je ažurna"
-  else warn "šema nije ažurna → hydra update (lokalni ClickHouse) / clickhouse_init.sql (Storage)"; fi
+  if [[ "$(num "$zs")" == "3" ]]; then ok "schema is up to date"
+  else warn "schema is out of date → hydra update (local ClickHouse) / clickhouse_init.sql (Storage)"; fi
 
   # Najmanja prava: Vector sme samo da UPISUJE, čitalac (portal, AI) samo da ČITA
   wg="$(ch_sql hydra_writer "$W_PW" "SHOW GRANTS")"
   if grep -qE '^GRANT ' <<< "$wg"; then
     if grep -qE 'ALL|ALTER|DELETE|UPDATE|DROP|TRUNCATE|SELECT' <<< "$wg"; then
-      bad "hydra_writer ima više prava od upisa: $(grep -oE 'GRANT [A-Z, ]+' <<< "$wg" | sort -u | tr '\n' ';' | head -c 160)"
-    else ok "hydra_writer ima samo INSERT (ne može da briše ni menja logove)"; fi
+      bad "hydra_writer has more rights than insert: $(grep -oE 'GRANT [A-Z, ]+' <<< "$wg" | sort -u | tr '\n' ';' | head -c 160)"
+    else ok "hydra_writer has INSERT only (cannot delete or change logs)"; fi
   fi
   rg="$(ch_sql hydra_ro "$RO_PW" "SHOW GRANTS")"
   if grep -qE '^GRANT ' <<< "$rg"; then
     if grep -qE 'ALL|ALTER|DELETE|UPDATE|DROP|TRUNCATE|INSERT' <<< "$rg"; then
-      bad "hydra_ro ima više prava od čitanja: $(grep -oE 'GRANT [A-Z, ]+' <<< "$rg" | sort -u | tr '\n' ';' | head -c 160)"
-    else ok "hydra_ro ima samo SELECT"; fi
+      bad "hydra_ro has more rights than read: $(grep -oE 'GRANT [A-Z, ]+' <<< "$rg" | sort -u | tr '\n' ';' | head -c 160)"
+    else ok "hydra_ro has SELECT only"; fi
   fi
 
   # Uređaji sa pogrešnim satom: vreme u logu vs vreme prijema (poslednji sat)
   skew="$(ch_sql hydra_ro "$RO_PW" "SELECT host, round(median(dateDiff('second', timestamp, received_at))) AS s FROM hydra.logs WHERE received_at > now() - INTERVAL 1 HOUR GROUP BY host HAVING abs(s) > 60 ORDER BY abs(s) DESC LIMIT 5 FORMAT TSV")"
-  if [[ -z "$skew" ]]; then ok "satovi uređaja koji šalju logove: odstupanje do 60 s"
-  elif grep -qiE 'exception|error' <<< "$skew"; then warn "provera satova uređaja nije uspela: $(head -c 120 <<< "$skew")"
+  if [[ -z "$skew" ]]; then ok "clocks of devices sending logs: offset within 60 s"
+  elif grep -qiE 'exception|error' <<< "$skew"; then warn "device clock check failed: $(head -c 120 <<< "$skew")"
   else
-    warn "uređaji čije vreme u logu odstupa više od 60 s (pogrešan sat ili vremenska zona):"
+    warn "devices whose log time is off by more than 60 s (wrong clock or time zone):"
     while IFS=$'\t' read -r h sec; do [[ -n "$h" ]] && info "  $h: ${sec} s"; done <<< "$skew"
   fi
 
@@ -419,10 +419,10 @@ else
   silent_min="$(env_get SILENT_LOG_MINUTES)"; silent_min="${silent_min:-60}"
   if [[ "$silent_min" != "0" ]]; then
     sil="$(ch_sql hydra_ro "$RO_PW" "SELECT host, dateDiff('minute', max(minute), now()) AS m FROM hydra.log_sources WHERE minute > now() - INTERVAL 1 DAY GROUP BY host HAVING uniqExact(toStartOfHour(minute)) >= 6 AND m >= ${silent_min} ORDER BY m DESC LIMIT 10 FORMAT TSV")"
-    if [[ -z "$sil" ]]; then ok "nema utihnulih izvora logova (prag ${silent_min} min)"
-    elif grep -qiE 'exception|error' <<< "$sil"; then warn "provera utihnulih izvora nije uspela (tabela log_sources?) → hydra update"
+    if [[ -z "$sil" ]]; then ok "no silent log sources (threshold ${silent_min} min)"
+    elif grep -qiE 'exception|error' <<< "$sil"; then warn "silent source check failed (table log_sources?) → hydra update"
     else
-      warn "izvori koji su redovno slali logove, a sada ćute (≥ ${silent_min} min):"
+      warn "sources that used to send logs and are now silent (≥ ${silent_min} min):"
       while IFS=$'\t' read -r h m; do [[ -n "$h" ]] && info "  $h: ${m} min"; done <<< "$sil"
     fi
   fi
@@ -433,41 +433,41 @@ fi   # MODE != logs
 # =============================================================================
 if [[ "$MODE" != "quick" ]]; then
 # =============================================================================
-step "11. Test toka logova: syslog → Vector → ClickHouse"
+step "11. Log flow test: syslog → Vector → ClickHouse"
 before="$(num "$(ch_sql hydra_ro "$RO_PW" "SELECT count() FROM hydra.logs")")"
 if running vector; then
   target="clickhouse"; [[ "$CH_MODE" != "local" ]] && target="${CH_HOST:-127.0.0.1}"
   if dc exec -T vector bash -c "exec 3<>/dev/tcp/${target}/${CH_PORT:-8123}" >/dev/null 2>&1; then
-    ok "Vector vidi ClickHouse (${target}:${CH_PORT:-8123})"
+    ok "Vector sees ClickHouse (${target}:${CH_PORT:-8123})"
   else
-    bad "Vector NE vidi ClickHouse (${target}:${CH_PORT:-8123})"
+    bad "Vector does NOT see ClickHouse (${target}:${CH_PORT:-8123})"
   fi
 else
-  bad "Vector ne radi"
+  bad "Vector is not running"
 fi
 if command -v logger >/dev/null 2>&1; then
-  info "šaljem 60 test logova na 127.0.0.1:514 (oko 15 s)…"
+  info "sending 60 test logs to 127.0.0.1:514 (about 15 s)…"
   for i in $(seq 1 60); do
     logger -n 127.0.0.1 -P 514 -d -p local0.err "HYDRA DIAG $i: test poruka" 2>/dev/null
     sleep 0.25
   done
-  info "čekam 20 s da Vector upiše paket…"
+  info "waiting 20 s for Vector to write the batch…"
   sleep 20
   after="$(num "$(ch_sql hydra_ro "$RO_PW" "SELECT count() FROM hydra.logs")")"
   if [[ -n "$before" && -n "$after" && "$after" -gt "$before" ]]; then
-    ok "test logovi su stigli u ClickHouse (+$((after - before)))"
+    ok "test logs reached ClickHouse (+$((after - before)))"
   else
-    bad "test logovi NISU stigli u ClickHouse (pre: ${before:-?}, posle: ${after:-?})"
+    bad "test logs did NOT reach ClickHouse (before: ${before:-?}, after: ${after:-?})"
   fi
 else
-  bad "nema komande logger (sudo apt install bsdutils)"
+  bad "no logger command (sudo apt install bsdutils)"
 fi
 errs="$(dc logs vector --since 10m 2>&1 | grep -E 'ERROR|WARN' | grep -v E620 | tail -n 3)"
-if [[ -n "$errs" ]]; then warn "Vector — poslednje greške (10 min):"; printf '%s\n' "$errs" | cut -c1-200 | sed 's/^/    /'; fi
+if [[ -n "$errs" ]]; then warn "Vector — latest errors (10 min):"; printf '%s\n' "$errs" | cut -c1-200 | sed 's/^/    /'; fi
 fi
 
 # =============================================================================
-step "12. Portal (šta portal vidi)"
+step "12. Portal (what the portal sees)"
 # =============================================================================
 if running portal; then
   dc exec -T portal python -c '
@@ -478,16 +478,16 @@ for key in ("clickhouse", "devices", "vector", "keep", "holmes", "vllm", "zabbix
     v = s.get(key)
     if v:
         print("    %-11s %-9s %s" % (key, v.get("state", "?"), v.get("detail", "")))
-print("    logs/min:   %s    incidenti: %s    podaci stari: %s s" % (
+print("    logs/min:   %s    incidents: %s    data age: %s s" % (
     m.get("logs_per_min"), len(d.get("incidents") or []), d.get("age_s")))
-' 2>&1 || bad "portal ne odgovara"
+' 2>&1 || bad "portal is not responding"
 else
-  bad "portal ne radi"
+  bad "portal is not running"
 fi
 
 # =============================================================================
 if [[ "$MODE" != "logs" ]]; then
-  step "13. Greške u logovima kontejnera (poslednjih 15 min)"
+  step "13. Errors in container logs (last 15 min)"
   # Poznate bezopasne poruke koje se ne broje kao greška:
   #  - Vector E620 (upozorenje VRL kompajlera)
   #  - Keep "Unsupported authentication scheme: Bearer": Keep UI uvek šalje prazan
@@ -501,7 +501,7 @@ if [[ "$MODE" != "logs" ]]; then
              | grep -vE "$KNOWN_NOISE")"
     n="$(grep -c . <<< "$lines")"
     if [[ -n "$lines" && "${n:-0}" -gt 0 ]]; then
-      warn "$svc: $n redova sa greškom → sudo docker compose logs $svc --since 15m"
+      warn "$svc: $n error lines → sudo docker compose logs $svc --since 15m"
       # Najčešće različite poruke (bez vremena i ID-jeva), najviše 2
       sed -E 's/"asctime": "[^"]*"//; s/time="[^"]*"//; s/[0-9]{4}-[0-9]{2}-[0-9]{2}[T ][0-9:.,]+Z?//g; s/[0-9a-f]{8,}/…/g' <<< "$lines" \
         | grep -oE '("message": "[^"]{0,160}|msg="[^"]{0,160}|[A-Za-z]*(Error|Exception): .{0,140}|ERROR[^"}]{10,150})' \
@@ -509,14 +509,14 @@ if [[ "$MODE" != "logs" ]]; then
       any=1
     fi
   done
-  if [[ "$any" -eq 0 ]]; then ok "nema grešaka"; fi
+  if [[ "$any" -eq 0 ]]; then ok "no errors"; fi
 fi
 
 # =============================================================================
 printf '\n'
 if [[ "$FAILS" -eq 0 ]]; then
-  printf '%sGotovo: sve provere su prošle%s (upozorenja: %s)\n' "$H" "$N" "$WARNS"
+  printf '%sDone: all checks passed%s (warnings: %s)\n' "$H" "$N" "$WARNS"
 else
-  printf '%sGotovo: neuspešnih provera %s%s (upozorenja: %s)\n' "$H" "$FAILS" "$N" "$WARNS"
+  printf '%sDone: failed checks %s%s (warnings: %s)\n' "$H" "$FAILS" "$N" "$WARNS"
 fi
-printf 'Izveštaj: %s    ·    Rešenja: docs/RESAVANJE-PROBLEMA.md\n' "$REPORT"
+printf 'Report: %s    ·    Fixes: docs/RESAVANJE-PROBLEMA.md\n' "$REPORT"

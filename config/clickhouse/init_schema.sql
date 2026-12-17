@@ -26,7 +26,7 @@
 -- =============================================================================
 
 CREATE DATABASE IF NOT EXISTS hydra
-COMMENT 'Hydra AIOps: logovi, AI izveštaji i istorija alarma';
+COMMENT 'Hydra AIOps: logs, AI reports and alert history';
 
 -- -----------------------------------------------------------------------------
 -- 1) LOGOVI (syslog + aplikacije) — čuvaju se 90 dana
@@ -59,7 +59,7 @@ SETTINGS
     ttl_only_drop_parts = 1,
     -- Manje, veće spajanje delova → manje nasumičnog I/O na HDD-u
     min_bytes_for_wide_part = 10485760
-COMMENT 'Syslog i aplikacioni logovi (severity 0-5). Puni ga Vector sa Hydra servera.';
+COMMENT 'Syslog and application logs (severity 0-5). Filled by Vector on the Hydra server.';
 
 -- -----------------------------------------------------------------------------
 -- 2) AI IZVEŠTAJI (HolmesGPT) — čuvaju se 2 godine
@@ -95,7 +95,7 @@ PARTITION BY toYYYYMM(created_at)
 ORDER BY (created_at, host)
 TTL toDateTime(created_at) + INTERVAL 730 DAY DELETE
 SETTINGS index_granularity = 8192, ttl_only_drop_parts = 1
-COMMENT 'AI analize incidenata (HolmesGPT). Puni ih Keep workflow preko Vector-a.';
+COMMENT 'AI incident analyses (HolmesGPT). Filled by the Keep workflow via Vector.';
 
 -- Nadogradnja postojeće instalacije: trag AI alata (stari upisi dobijaju '')
 ALTER TABLE hydra.ai_reports ADD COLUMN IF NOT EXISTS
@@ -124,7 +124,7 @@ PARTITION BY toYYYYMM(event_time)
 ORDER BY (zabbix_event_id, event_time)
 TTL toDateTime(event_time) + INTERVAL 730 DAY DELETE
 SETTINGS index_granularity = 8192, ttl_only_drop_parts = 1
-COMMENT 'Promene stanja Zabbix alarma (firing/acknowledged/resolved) iz Keep-a.';
+COMMENT 'Zabbix alert state changes (firing/acknowledged/resolved) from Keep.';
 
 -- Nadogradnja postojeće instalacije: originalni Zabbix nivo (Average ≠ Warning)
 ALTER TABLE hydra.alert_events ADD COLUMN IF NOT EXISTS
@@ -147,7 +147,7 @@ PARTITION BY toYYYYMM(minute)
 ORDER BY (host, minute)
 TTL minute + INTERVAL 30 DAY DELETE
 SETTINGS index_granularity = 8192, ttl_only_drop_parts = 1
-COMMENT 'Aktivnost izvora logova po minuti (pre filtera šuma). Puni ga Vector.';
+COMMENT 'Log source activity per minute (before the noise filter). Filled by Vector.';
 
 -- -----------------------------------------------------------------------------
 -- 4) POGLEDI ZA SUPERSET

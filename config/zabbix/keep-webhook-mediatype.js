@@ -43,12 +43,12 @@ try {
 
   var keepApiUrl = params.keepApiUrl;
   if (!keepApiUrl || (typeof keepApiUrl === "string" && keepApiUrl.trim() === "")) {
-    throw 'parametar "keepApiUrl" je prazan (očekuje se https://keep-api.<domen>/alerts/event/zabbix)';
+    throw 'parameter "keepApiUrl" is empty (expected https://keep-api.<domain>/alerts/event/zabbix)';
   }
 
   var keepApiKey = params.keepApiKey;
   if (!keepApiKey || (typeof keepApiKey === "string" && keepApiKey.trim() === "")) {
-    throw 'parametar "keepApiKey" je prazan (sadržaj secrets/keep_zabbix_api_key)';
+    throw 'parameter "keepApiKey" is empty (contents of secrets/keep_zabbix_api_key)';
   }
 
   // Keep spaja Zabbix nivoe Warning i Average u jedan (WARNING) i ne čuva original.
@@ -66,19 +66,19 @@ try {
   req.addHeader("Content-Type: application/json");
   req.addHeader("X-API-KEY: " + keepApiKey);
 
-  Zabbix.log(4, "[Hydra Keep Webhook] Šaljem event " + params.id + " na " + keepApiUrl);
+  Zabbix.log(4, "[Hydra Keep Webhook] Sending event " + params.id + " to " + keepApiUrl);
 
   resp = req.post(keepApiUrl, JSON.stringify(params));
   var status = req.getStatus();
 
-  Zabbix.log(4, "[Hydra Keep Webhook] Odgovor: HTTP " + status);
+  Zabbix.log(4, "[Hydra Keep Webhook] Response: HTTP " + status);
 
   // Keep vraća 202 Accepted kada primi alarm
   if (status !== 202 && status !== 200) {
-    throw "Keep je vratio HTTP " + status + ": " + resp;
+    throw "Keep returned HTTP " + status + ": " + resp;
   }
   return "OK";
 } catch (error) {
-  Zabbix.log(3, "[Hydra Keep Webhook] Slanje nije uspelo: " + error);
-  throw "Hydra Keep webhook greška: " + error;
+  Zabbix.log(3, "[Hydra Keep Webhook] Sending failed: " + error);
+  throw "Hydra Keep webhook error: " + error;
 }

@@ -5,9 +5,9 @@
 #  Redovi "# OPIS:" se prikazuju pre potvrde. Pokreće se na Hydra serveru kao root,
 #  iz foldera instalacije. Komanda "hydra" je dostupna kao "$HYDRA".
 # =============================================================================
-# OPIS: Provera novog chat-a: da li HolmesGPT šalje korake uživo (streaming).
-# OPIS: Postavlja HolmesGPT-u jedno kratko pitanje o Zabbix hostovima i ispisuje
-# OPIS: svaki događaj sa vremenom. Na CPU-u traje 1–10 min. Ništa ne menja.
+# OPIS: Check of the new chat: does HolmesGPT send live steps (streaming)?
+# OPIS: Asks HolmesGPT one short question about Zabbix hosts and prints
+# OPIS: every event with its time. On CPU it takes 1–10 min. Changes nothing.
 
 echo "HolmesGPT: $(docker inspect -f '{{.Config.Image}}' hydra-aiops-holmes-1 2>/dev/null)"
 docker exec -i hydra-aiops-holmes-1 python3 - <<'PY'
@@ -15,18 +15,18 @@ import json, time, urllib.request, urllib.error
 hdr = {"Content-Type": "application/json"}
 try:
     hdr["X-API-Key"] = open("/run/secrets/holmes_api_key").read().strip()
-    print("API ključ: postoji")
+    print("API key: present")
 except OSError:
-    print("API ključ: NEMA (posle hydra update treba da postoji)")
+    print("API key: MISSING (it should exist after hydra update)")
 # 1) zaštita: bez ključa mora 401
 try:
     urllib.request.urlopen(urllib.request.Request("http://127.0.0.1:5050/api/chat", data=b"{}",
                            headers={"Content-Type": "application/json"}), timeout=10)
-    print("Bez ključa: PROLAZI (ključ se ne proverava)")
+    print("Without key: PASSES (the key is not checked)")
 except urllib.error.HTTPError as e:
-    print("Bez ključa: HTTP %s %s" % (e.code, "(dobro — zaštićeno)" if e.code == 401 else ""))
+    print("Without key: HTTP %s %s" % (e.code, "(good — protected)" if e.code == 401 else ""))
 # 2) streaming
-body = {"ask": "Koliko hostova postoji u Zabbix-u? Navedi njihova imena. Odgovori kratko.",
+body = {"ask": "How many hosts are in Zabbix? List their names. Answer briefly.",
         "stream": True, "behavior_controls": {"todowrite_instructions": False, "todowrite_reminder": False}}
 t0 = time.time()
 r = urllib.request.urlopen(urllib.request.Request("http://127.0.0.1:5050/api/chat",
@@ -43,6 +43,6 @@ for raw in r:
         print("%6.1f s  %-24s %s" % (time.time() - t0, ev, data[:150]))
         ev = None
     elif line and not line.startswith(("event:", "data:")) and n == 0:
-        print("%6.1f s  (nije SSE) %s" % (time.time() - t0, line[:200]))
-print("Ukupno događaja: %d, trajanje %.0f s" % (n, time.time() - t0))
+        print("%6.1f s  (not SSE) %s" % (time.time() - t0, line[:200]))
+print("Total events: %d, duration %.0f s" % (n, time.time() - t0))
 PY

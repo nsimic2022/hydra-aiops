@@ -52,7 +52,7 @@ by:
 
 ---
 
-description: L2/L3 inženjeri — pregled i pokretanje postojećih job-ova
+description: L2/L3 engineers — view and run existing jobs
 context:
   project: '.*'
 for:
@@ -77,7 +77,7 @@ by:
 
 ---
 
-description: L2/L3 inženjeri — vidljivost projekata
+description: L2/L3 engineers — project visibility
 context:
   application: 'rundeck'
 for:

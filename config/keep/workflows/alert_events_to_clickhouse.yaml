@@ -11,10 +11,10 @@
 # =============================================================================
 workflow:
   id: hydra-alert-events-archive
-  name: "Hydra: arhiva Zabbix alarma (MTTR)"
+  name: "Hydra: Zabbix alert archive (MTTR)"
   description: >-
-    Upisuje svaku promenu stanja Zabbix alarma u ClickHouse (hydra.alert_events)
-    radi izračunavanja MTTR-a i trendova u Superset-u.
+    Writes every Zabbix alert state change to ClickHouse (hydra.alert_events)
+    to compute MTTR and trends in Superset.
   disabled: false
 
   triggers:

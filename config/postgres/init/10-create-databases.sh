@@ -16,7 +16,7 @@ create_app_db() {
   local secret_file="/run/secrets/pg_${app}_password"
 
   if [[ ! -s "${secret_file}" ]]; then
-    echo "[hydra-init] GREŠKA: nedostaje ${secret_file}" >&2
+    echo "[hydra-init] ERROR: missing ${secret_file}" >&2
     exit 1
   fi
 

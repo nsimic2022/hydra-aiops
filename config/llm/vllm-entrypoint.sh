@@ -8,7 +8,7 @@
 set -eu
 
 if [ ! -f "${VLLM_MODEL_PATH}/config.json" ]; then
-  echo "[hydra] GREŠKA: model ne postoji u ${VLLM_MODEL_PATH} (./models/hf/ na Hydra serveru)." >&2
+  echo "[hydra] ERROR: no model in ${VLLM_MODEL_PATH} (./models/hf/ on the Hydra server)." >&2
   echo "[hydra] Preuzmite ga dok ste online: sudo ./install.sh 2 (offline paket)." >&2
   exit 1
 fi

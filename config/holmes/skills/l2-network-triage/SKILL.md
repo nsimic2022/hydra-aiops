@@ -3,88 +3,88 @@ name: l2-network-triage
 description: L2/L3 triage of network alerts (interface/link down, flapping, CRC/port errors, STP changes, VLAN/trunk issues, port-channel/LACP, BGP/OSPF sessions) on data center switches, routers and firewalls. Uses Zabbix, NetBox and syslog from ClickHouse, strictly read-only.
 ---
 
-# L2/L3 mrežna trijaža (Hydra AIOps)
+# L2/L3 network triage (Hydra AIOps)
 
-## Cilj
-Za mrežni alarm iz Zabbix-a utvrditi **šta je fizički i logički pogođeno**,
-**najverovatniji uzrok** i **koji su bezbedni sledeći koraci** za dežurnog
-inženjera. Sve provere su samo čitanje — nikada ne predlaži automatsku izmenu
-konfiguracije; inženjer odlučuje i radi ručno.
+## Goal
+For a network alert from Zabbix, determine **what is physically and logically affected**,
+the **most likely cause** and **which safe next steps** the on-call engineer should take.
+All checks are read-only — never propose an automatic configuration change;
+the engineer decides and acts manually.
 
-## Ulaz
-Alarm sadrži: naziv, host (Zabbix ime uređaja), IP, ozbiljnost, vreme
-(UTC), Zabbix event ID i trigger ID. Iz naziva triggera izvuci ime interfejsa
-ako postoji (npr. `Interface Gi1/0/24(...): Link down`).
+## Input
+The alert contains: name, host (Zabbix device name), IP, severity, time
+(UTC), Zabbix event ID and trigger ID. Extract the interface name from the trigger
+name if present (e.g. `Interface Gi1/0/24(...): Link down`).
 
-## Tok rada
+## Workflow
 
-### Korak 1 — Potvrdi alarm u Zabbix-u
-1. `event.get` za dati event ID (sa `selectHosts`, `selectTags`).
-2. `problem.get` za isti host, `recent: true`, poslednjih 60 minuta —
-   da li postoji više povezanih problema (više portova, CPU, memorija,
-   nedostupnost ICMP-a)?
-3. Ako trigger pominje interfejs: pronađi item-e tog interfejsa
-   (`item.get` sa `search.key_` = `net.if` ili ime porta) i preko
-   `history.get` pogledaj status, saobraćaj i greške (in/out errors,
-   discards) 30 minuta pre i posle alarma.
+### Step 1 — Confirm the alert in Zabbix
+1. `event.get` for the given event ID (with `selectHosts`, `selectTags`).
+2. `problem.get` for the same host, `recent: true`, last 60 minutes —
+   are there several related problems (more ports, CPU, memory,
+   ICMP unreachable)?
+3. If the trigger mentions an interface: find that interface's items
+   (`item.get` with `search.key_` = `net.if` or the port name) and use
+   `history.get` to look at status, traffic and errors (in/out errors,
+   discards) 30 minutes before and after the alert.
 
-**Zaključak koraka:** izolovan port, više portova na istom uređaju, ili
-ceo uređaj?
+**Step conclusion:** isolated port, several ports on the same device, or
+the whole device?
 
-### Korak 2 — Topologija iz NetBox-a
-1. Pronađi uređaj: `/api/dcim/devices/?name=<host>` (ako nema — po IP-u).
-2. Ako je poznat interfejs: `/api/dcim/interfaces/?device=<host>&name=<port>`,
-   zatim `/api/dcim/interfaces/<id>/trace/` — **šta je na drugom kraju kabla**
-   (uređaj, port, patch panel).
-3. Zapiši: rek i lokaciju, ulogu uređaja (core/distribution/access/firewall),
-   VLAN-ove i mod porta (access/tagged), da li je port član LAG-a
+### Step 2 — Topology from NetBox
+1. Find the device: `/api/dcim/devices/?name=<host>` (if not found — by IP).
+2. If the interface is known: `/api/dcim/interfaces/?device=<host>&name=<port>`,
+   then `/api/dcim/interfaces/<id>/trace/` — **what is at the other end of the cable**
+   (device, port, patch panel).
+3. Note: rack and site, device role (core/distribution/access/firewall),
+   VLANs and port mode (access/tagged), whether the port is a LAG member
    (port-channel).
-4. Za uplink/trunk/LAG: navedi koje VLAN-ove i servise nosi — to je **obim
-   uticaja**.
+4. For an uplink/trunk/LAG: list which VLANs and services it carries — that is the **scope
+   of impact**.
 
-### Korak 3 — Syslog iz ClickHouse-a
-Upit nad `hydra.logs` za **oba kraja linka** (uređaj iz alarma + sused iz
-NetBox-a), prozor: 30 min pre do 10 min posle alarma. Traži obrasce:
+### Step 3 — Syslog from ClickHouse
+Query `hydra.logs` for **both ends of the link** (the alerting device + the neighbour from
+NetBox), window: 30 min before to 10 min after the alert. Look for patterns:
 
-| Obrazac u porukama | Tumačenje |
+| Pattern in messages | Meaning |
 |---|---|
-| `LINK-3-UPDOWN` / `LINEPROTO-5-UPDOWN` ponavljano u kratkom roku | **flapping** — kabl, optika (SFP), autonegotiation |
-| `ERR-DISABLE`, `errdisable`, `BPDUGUARD`, `PSECURE` | port ugašen zaštitnim mehanizmom (BPDU guard, port-security, storm-control) |
-| `SPANTREE`, `TOPOLOGY_CHANGE`, `TCN` | STP promena topologije — moguća petlja ili pad uplink-a |
-| `LACP`, `ETHPORT-5-IF_DOWN_PORT_CHANNEL_MEMBERS_DOWN`, `suspended` | problem člana port-channel-a |
-| `BGP-5-ADJCHANGE`, `BGP ... Down`, `OSPF-5-ADJCHG` | pad rutirajuće sesije — proveri i fizički link ispod |
-| `CRC`, `input errors`, `FCS` | fizički sloj: kabl/optika/port |
-| `SFP`, `transceiver`, `DOM`, `Rx power` | optički modul ili slab signal |
-| `%SYS-5-RESTART`, `reload`, `Cold start` | restart uređaja |
-| `CONFIG_I`, `Configured from` | **nedavna izmena konfiguracije** — navedi ko i kada |
+| `LINK-3-UPDOWN` / `LINEPROTO-5-UPDOWN` repeated in a short time | **flapping** — cable, optic (SFP), autonegotiation |
+| `ERR-DISABLE`, `errdisable`, `BPDUGUARD`, `PSECURE` | port shut by a protection mechanism (BPDU guard, port-security, storm-control) |
+| `SPANTREE`, `TOPOLOGY_CHANGE`, `TCN` | STP topology change — possible loop or uplink failure |
+| `LACP`, `ETHPORT-5-IF_DOWN_PORT_CHANNEL_MEMBERS_DOWN`, `suspended` | port-channel member problem |
+| `BGP-5-ADJCHANGE`, `BGP ... Down`, `OSPF-5-ADJCHG` | routing session down — also check the physical link beneath |
+| `CRC`, `input errors`, `FCS` | physical layer: cable/optic/port |
+| `SFP`, `transceiver`, `DOM`, `Rx power` | optical module or weak signal |
+| `%SYS-5-RESTART`, `reload`, `Cold start` | device restart |
+| `CONFIG_I`, `Configured from` | **recent configuration change** — state who and when |
 
-Ako syslog za uređaj ne postoji, to navedi kao nedostajući podatak (uređaj
-možda ne šalje syslog Hydra serveru).
+If there is no syslog for the device, report it as missing data (the device
+may not send syslog to the Hydra server).
 
-### Korak 4 — Istorija
-Pogledaj `hydra.ai_reports` za isti host u poslednjih 30 dana: da li je isti
-problem već viđen i šta je tada bio uzrok? Ponavljanje ukazuje na hardver
-(optika, kabl) ili sistemski problem.
+### Step 4 — History
+Check `hydra.ai_reports` for the same host in the last 30 days: was the same
+problem seen before and what was the cause then? Repeats point to hardware
+(optic, cable) or a systemic problem.
 
-### Korak 5 — Zaključak i nivo sigurnosti
-- **Visok:** syslog i Zabbix metrike se slažu vremenski i postoji jasan
-  obrazac iz tabele (npr. errdisable + BPDUGUARD na istom portu).
-- **Srednji:** obrazac postoji, ali nedostaje potvrda sa drugog kraja ili
-  iz metrika.
-- **Nizak:** samo Zabbix alarm, bez logova i bez topologije.
+### Step 5 — Conclusion and confidence
+- **High:** syslog and Zabbix metrics agree in time and there is a clear
+  pattern from the table (e.g. errdisable + BPDUGUARD on the same port).
+- **Medium:** a pattern exists, but confirmation from the other end or
+  from metrics is missing.
+- **Low:** only the Zabbix alert, no logs and no topology.
 
-## Preporuke koje smeš da daš (inženjer ih izvršava ručno)
-- Provere na uređaju (samo čitanje): `show interface <port>`,
+## Recommendations you may give (the engineer runs them manually)
+- On-device checks (read-only): `show interface <port>`,
   `show interface <port> transceiver details`, `show logging | i <port>`,
   `show spanning-tree interface <port>`, `show etherchannel summary`,
   `show ip bgp summary`, `show errdisable recovery`.
-- Fizičke provere: kabl, patch panel, SFP na oba kraja (pozicije iz NetBox-a).
-- Proveri da li je bilo planiranih radova / izmena konfiguracije u tom terminu.
-- Ako je port u errdisable zbog BPDU guard-a: pronađi šta je priključeno
-  (NetBox trace) **pre** ponovnog podizanja porta.
+- Physical checks: cable, patch panel, SFP on both ends (positions from NetBox).
+- Check for planned work / configuration changes at that time.
+- If the port is errdisabled because of BPDU guard: find what is connected
+  (NetBox trace) **before** bringing the port back up.
 
-## Šta nikada ne radiš
-- Ne predlažeš da AI ili automatika gasi/pali portove, menja VLAN-ove ili
-  restartuje uređaje.
-- Ne izmišljaš imena uređaja, portova ili VLAN-ova — ako podatak nije
-  pronađen u alatima, napiši da nije pronađen.
+## What you never do
+- Never propose that AI or automation shuts/enables ports, changes VLANs or
+  restarts devices.
+- Never invent device, port or VLAN names — if the data was not
+  found by the tools, say it was not found.

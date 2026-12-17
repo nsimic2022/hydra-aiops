@@ -27,12 +27,12 @@ die()  { printf '%sx%s %s\n' "${Y}" "${N}" "$*" >&2; exit 1; }
 # Sve komande traže root (Docker, tajne): sam se ponovo pokreće preko sudo
 need_root() {
   if [[ "${EUID}" -ne 0 ]]; then
-    command -v sudo >/dev/null 2>&1 || die "Pokrenite kao root."
+    command -v sudo >/dev/null 2>&1 || die "Run as root."
     exec sudo -E "${SELF}" "$@"
   fi
 }
 
-need_env() { [[ -f "${ENV_FILE}" ]] || die "Hydra još nije instalirana u ${HYDRA_DIR} — pokrenite: hydra install"; }
+need_env() { [[ -f "${ENV_FILE}" ]] || die "Hydra is not installed in ${HYDRA_DIR} yet — run: hydra install"; }
 
 dc() { docker compose --project-directory "${HYDRA_DIR}" --env-file "${ENV_FILE}" "$@"; }
 
@@ -49,34 +49,34 @@ usage() {
   cat <<EOF
 ${B}hydra${N} — Hydra AIOps (${HYDRA_DIR})
 
-${B}Instalacija i ažuriranje${N}
-  hydra update              git pull + primena izmena, bez pitanja
-                            (lozinke, tokeni, .env i sertifikati ostaju isti)
-  hydra install             vođena instalacija / izmena podešavanja (Opcija 1)
-  hydra setup               posle instalacije: NetBox token, Zabbix webhook, lozinke (Opcija 4)
-  hydra bundle              offline paket za rad bez interneta (Opcija 2)
+${B}Install and update${N}
+  hydra update              git pull + apply changes, no questions
+                            (passwords, tokens, .env and certificates are kept)
+  hydra install             guided install / change settings (option 1)
+  hydra setup               after install: NetBox token, Zabbix webhook, passwords (option 4)
+  hydra bundle              offline bundle for air-gapped use (option 2)
 
-${B}Provera${N}
-  hydra status              provera zdravlja svih komponenti (Opcija 3)
-  hydra diag [quick|logs]   puna dijagnostika sa izveštajem u diag/
-  hydra test                dokaz da radi: log sa šifrom → baza → HolmesGPT
-  hydra test zabbix         Zabbix: adresa, token, hostovi, samo čitanje (pita token ako nije sačuvan)
-  hydra fix zabbix [user]   na Zabbix serveru (SSH) uključi prosleđivanje tokena u Apache-u
-  hydra paste [show]        pokreni komande koje je Claude pripremio na git-u (traži potvrdu)
-  hydra ps                  kontejneri i njihovo stanje
-  hydra errors [servis]     samo greške iz logova (poslednjih 30 min, bez poznatog šuma)
-  hydra logs <servis> [-f]  poslednjih 100 redova loga (-f = prati uživo)
+${B}Checks${N}
+  hydra status              health of all components (option 3)
+  hydra diag [quick|logs]   full diagnostics with a report in diag/
+  hydra test                end-to-end proof: coded log → database → HolmesGPT
+  hydra test zabbix         Zabbix: URL, token, hosts, read-only (asks for the token if not saved)
+  hydra fix zabbix [user]   on the Zabbix server (SSH): let Apache pass the token through
+  hydra paste [show]        run commands Claude prepared on git (asks for confirmation)
+  hydra ps                  containers and their state
+  hydra errors [service]    errors only (last 30 min, known noise filtered)
+  hydra logs <service> [-f] last 100 log lines (-f = follow)
 
-${B}Upravljanje${N}
-  hydra start               pokreni sve (docker compose up -d)
-  hydra restart <servis|all>
-  hydra stop                zaustavi sve (traži potvrdu)
-  hydra urls                web adrese alata
-  hydra version             verzija (git) i datum
-  hydra move <folder>       premesti instalaciju (npr. hydra move /opt/hydra) — podaci ostaju
+${B}Manage${N}
+  hydra start               start everything (docker compose up -d)
+  hydra restart <service|all>
+  hydra stop                stop everything (asks for confirmation)
+  hydra urls                tool web addresses
+  hydra version             version (git) and date
+  hydra move <folder>       move the installation (e.g. hydra move /opt/hydra) — data is kept
 
-Servisi: portal, keep-api, keep-ui, holmes, vector, clickhouse, superset, netbox,
-authelia, traefik, ollama-cpu, rundeck, st2api … (spisak: hydra ps)
+Services: portal, keep-api, keep-ui, holmes, vector, clickhouse, superset, netbox,
+authelia, traefik, ollama-cpu, rundeck, st2api … (list: hydra ps)
 EOF
 }
 
@@ -87,7 +87,7 @@ cmd_ps() {
 
 cmd_logs() {
   need_env
-  [[ -n "${1:-}" ]] || die "Upotreba: hydra logs <servis> [-f]"
+  [[ -n "${1:-}" ]] || die "Usage: hydra logs <service> [-f]"
   local s; s="$(svc_name "$1")"; shift
   if [[ "${1:-}" == "-f" ]]; then dc logs --tail 100 -f "${s}"; else dc logs --no-color --tail 100 "${s}"; fi
 }
@@ -110,19 +110,19 @@ cmd_errors() {
     printf '\n%s%s%s  (%s)\n' "${B}" "${s}" "${N}" "${n}"
     printf '%s\n' "${lines}" | tail -n 5 | cut -c1-220 | sed 's/^/    /'
     if grep -q 'Traceback' <<< "${lines}"; then
-      printf '    %s-- poslednja Python greška u celosti --%s\n' "${D}" "${N}"
+      printf '    %s-- last full Python error --%s\n' "${D}" "${N}"
       dc logs --no-color --no-log-prefix --since 30m "${s}" 2>/dev/null | awk '
         /Traceback \(most recent call last\)/ { buf = $0; on = 1; next }
         on { buf = buf "\n" $0; if ($0 !~ /^[[:space:]]/ && $0 !~ /^During handling/ && $0 != "") { last = buf; on = 0 } }
         END { if (on) last = buf; print last }' | tail -n 25 | cut -c1-220 | sed 's/^/    /'
     fi
   done
-  if [[ "${total}" -eq 0 ]]; then ok "Nema grešaka u poslednjih 30 minuta."; else printf '\n'; warn "Ukupno grešaka: ${total} (prikazano poslednjih 5 po servisu)"; fi
+  if [[ "${total}" -eq 0 ]]; then ok "No errors in the last 30 minutes."; else printf '\n'; warn "Total errors: ${total} (showing the last 5 per service)"; fi
 }
 
 cmd_restart() {
   need_env
-  [[ -n "${1:-}" ]] || die "Upotreba: hydra restart <servis|all>"
+  [[ -n "${1:-}" ]] || die "Usage: hydra restart <service|all>"
   if [[ "$1" == "all" ]]; then dc restart; else
     local args=() a
     for a in "$@"; do args+=("$(svc_name "${a}")"); done
@@ -134,10 +134,10 @@ cmd_restart() {
 cmd_stop() {
   need_env
   local ans=""
-  read -r -p "Zaustaviti SVE Hydra kontejnere (alarmi i logovi se neće obrađivati)? [d/N] " ans || true
-  [[ "${ans}" =~ ^[dDyY]$ ]] || { say "Odustao."; return 0; }
+  read -r -p "Stop ALL Hydra containers (alerts and logs will not be processed)? [y/N] " ans || true
+  [[ "${ans}" =~ ^[dDyY]$ ]] || { say "Cancelled."; return 0; }
   dc stop
-  ok "Zaustavljeno. Ponovo: hydra start"
+  ok "Stopped. To start again: hydra start"
 }
 
 cmd_urls() {
@@ -151,14 +151,14 @@ cmd_urls() {
   [[ ",${modules}," == *",stackstorm,"* ]] && say "StackStorm  https://st2.${d}"
   [[ ",${modules}," == *",rundeck,"* ]] && say "Rundeck     https://rundeck.${d}"
   local z; z="$(env_val ZABBIX_WEB_URL)"; [[ -n "${z}" ]] && say "Zabbix      ${z}"
-  say "${D}(DNS ili hosts: *.${d} → $(env_val HYDRA_SERVER_IP))${N}"
+  say "${D}(DNS or hosts: *.${d} → $(env_val HYDRA_SERVER_IP))${N}"
 }
 
 cmd_version() {
   if [[ -d "${HYDRA_DIR}/.git" ]]; then
     git -C "${HYDRA_DIR}" -c safe.directory="${HYDRA_DIR}" log -1 --format='Hydra AIOps  %h  %cd  %s' --date=format:'%Y-%m-%d %H:%M'
   else
-    say "Hydra AIOps (nije git kopija)"
+    say "Hydra AIOps (not a git checkout)"
   fi
   say "Folder: ${HYDRA_DIR}"
 }
@@ -167,32 +167,32 @@ cmd_version() {
 # (hydra-aiops), pa volumeni i podaci ostaju isti; menja se samo putanja.
 cmd_move() {
   local target="${1:-}"
-  [[ -n "${target}" ]] || die "Upotreba: hydra move <novi-folder>   (npr. hydra move /opt/hydra)"
+  [[ -n "${target}" ]] || die "Usage: hydra move <new-folder>   (e.g. hydra move /opt/hydra)"
   [[ "${target}" == /* ]] || die "Navedite punu putanju (npr. /opt/hydra)."
   target="${target%/}"
-  [[ "${target}" != "${HYDRA_DIR}" ]] || { ok "Hydra je već u ${target}."; return 0; }
-  [[ ! -e "${target}" ]] || die "${target} već postoji — izaberite drugi folder ili ga uklonite."
-  [[ -d "$(dirname "${target}")" ]] || die "Ne postoji $(dirname "${target}")"
+  [[ "${target}" != "${HYDRA_DIR}" ]] || { ok "Hydra is already in ${target}."; return 0; }
+  [[ ! -e "${target}" ]] || die "${target} already exists — choose another folder or remove it."
+  [[ -d "$(dirname "${target}")" ]] || die "Does not exist: $(dirname "${target}")"
   local ans=""
-  say "Premeštam ${HYDRA_DIR} → ${target}"
-  say "Kontejneri se zaustavljaju na ~1–3 min; lozinke, tokeni i podaci ostaju."
-  read -r -p "Nastaviti? [d/N] " ans || true
-  [[ "${ans}" =~ ^[dDyY]$ ]] || { say "Odustao."; return 0; }
+  say "Moving ${HYDRA_DIR} → ${target}"
+  say "Containers stop for ~1–3 min; passwords, tokens and data are kept."
+  read -r -p "Continue? [y/N] " ans || true
+  [[ "${ans}" =~ ^[dDyY]$ ]] || { say "Cancelled."; return 0; }
   if [[ -f "${ENV_FILE}" ]]; then dc down --remove-orphans; fi
   mv -- "${HYDRA_DIR}" "${target}"
   # Putanje u .env koje pokazuju na stari folder (npr. CLICKHOUSE_DATA_DIR) → novi
   if [[ -f "${target}/.env" ]] && grep -qF "${HYDRA_DIR}/" "${target}/.env"; then
     cp -p "${target}/.env" "${target}/.env.bak"
     sed -i "s|${HYDRA_DIR}/|${target}/|g" "${target}/.env"
-    ok ".env: putanje prebačene na ${target} (staro: .env.bak)"
+    ok ".env: paths moved to ${target} (old: .env.bak)"
   fi
   ln -sfn "${target}/hydra" "${LINK}"
-  ok "Premešteno u ${target}"
+  ok "Moved to ${target}"
   if [[ -f "${target}/.env" ]]; then
     docker compose --project-directory "${target}" --env-file "${target}/.env" up -d --pull never --no-build
-    ok "Pokrenuto iz ${target}"
+    ok "Started from ${target}"
   fi
-  say "Od sada:  cd ${target}   (komanda hydra radi iz bilo kog foldera)"
+  say "From now on:  cd ${target}   (the hydra command works from any folder)"
 }
 
 # --- hydra test zabbix: adresa, token, vidljivi hostovi i da li je token zaista samo za čitanje ---
@@ -206,10 +206,10 @@ zbx_call() {  # zbx_call METOD PARAMS_JSON [TOKEN]
 cmd_test_zabbix() {
   need_env
   ZBX_URL="$(env_val ZABBIX_API_URL)"
-  [[ -n "${ZBX_URL}" ]] || die "Zabbix adresa nije uneta — pokrenite: hydra install (deo Zabbix 7.0)"
+  [[ -n "${ZBX_URL}" ]] || die "Zabbix URL is not set — run: hydra install (Zabbix section)"
   local tfile="${HYDRA_DIR}/secrets/zabbix_api_token" token="" r ver cnt names fails=0 typed=0
   say ""
-  say "${B}Provera Zabbix-a${N}   ${ZBX_URL}"
+  say "${B}Zabbix check${N}   ${ZBX_URL}"
   say ""
 
   r="$(zbx_call apiinfo.version '{}')"
@@ -225,100 +225,100 @@ cmd_test_zabbix() {
       ver="$(grep -oE '"result":[[:space:]]*"[^"]+"' <<< "${r}" | cut -d'"' -f4 || true)"
     fi
     if [[ -n "${ver}" ]]; then
-      warn "1. Adresa u Hydri je pogrešna: ${orig}"
-      ok   "   Ispravna adresa je: ${ZBX_URL}  (Zabbix ${ver})"
+      warn "1. The URL in Hydra is wrong: ${orig}"
+      ok   "   The correct URL is: ${ZBX_URL}  (Zabbix ${ver})"
       local fix=""
-      read -r -p "   Ispraviti adresu u Hydri? [d/N] " fix || true
+      read -r -p "   Fix the URL in Hydra? [y/N] " fix || true
       if [[ "${fix}" =~ ^[dDyY] ]]; then
         local web="${ZBX_URL%/api_jsonrpc.php}" path="/${ZBX_URL#*://*/}"
         cp -p "${ENV_FILE}" "${ENV_FILE}.bak"
         sed -i -e "s|^ZABBIX_API_URL=.*|ZABBIX_API_URL=${ZBX_URL}|" -e "s|^ZABBIX_WEB_URL=.*|ZABBIX_WEB_URL=${web}|" \
                -e "s|^ZABBIX_API_PATH=.*|ZABBIX_API_PATH=${path}|" "${ENV_FILE}"
-        ok "   .env ispravljen (rezerva: .env.bak) — primenjujem na kraju provere"
+        ok "   .env fixed (backup: .env.bak) — applied at the end of the check"
         ZBX_FIXED=1
       else
         ZBX_URL="${orig}"; return 1
       fi
     else
       ZBX_URL="${orig}"
-      warn "1. Zabbix NE odgovara: $(head -c 200 <<< "${r}")"
-      say "   Proverite adresu (hydra install) i firewall na Zabbix serveru (port 80/443 za ${B}$(env_val HYDRA_SERVER_IP)${N})."
+      warn "1. Zabbix is NOT responding: $(head -c 200 <<< "${r}")"
+      say "   Check the URL (hydra install) and the firewall on the Zabbix server (port 80/443 for ${B}$(env_val HYDRA_SERVER_IP)${N})."
       return 1
     fi
   else
-    ok "1. Zabbix odgovara, verzija ${ver}"
+    ok "1. Zabbix responds, version ${ver}"
   fi
 
   [[ -s "${tfile}" ]] && token="$(tr -d '[:space:]' < "${tfile}")"
   if [[ -z "${token}" || "${token}" == PENDING* ]]; then
     say ""
-    say "   Token još nije sačuvan u Hydri. Zalepite ga sada (neće se videti na ekranu), pa Enter:"
+    say "   No token saved in Hydra yet. Paste it now (it will not be shown), then Enter:"
     read -rs token || true; say ""
     token="$(printf '%s' "${token}" | tr -cd '0-9a-fA-F')"
     if [[ ${#token} -ne 64 ]]; then
-      warn "Uneto ${#token} znakova, a Zabbix token ima tačno 64."
-      say "   U Ubuntu terminalu lepljenje je ${B}Ctrl+Shift+V${N} (ili desni klik → Paste), ne Ctrl+V."
-      say "   Drugi način: ${B}nano ${tfile}${N} → nalepite → Ctrl+O, Enter, Ctrl+X → pa ponovo hydra test zabbix"
+      warn "Got ${#token} characters, but a Zabbix token has exactly 64."
+      say "   In the Ubuntu terminal paste is ${B}Ctrl+Shift+V${N} (or right-click → Paste), not Ctrl+V."
+      say "   Other way: ${B}nano ${tfile}${N} → paste → Ctrl+O, Enter, Ctrl+X → then hydra test zabbix again"
       return 1
     fi
-    ok "   Uneto 64 znaka"
+    ok "   Got 64 characters"
     typed=1
   fi
 
   r="$(zbx_call host.get '{"countOutput":true}' "${token}")"
   cnt="$(grep -oE '"result":[[:space:]]*"[0-9]+"' <<< "${r}" | cut -d'"' -f4 || true)"
   if [[ -z "${cnt}" ]]; then
-    warn "2. Token NE radi: $(grep -oE '"(message|data)":[[:space:]]*"[^"]*"' <<< "${r}" | cut -d'"' -f4 | paste -sd' ' -)"
-    say "   Token ima ${#token} znakova (treba 64)."
+    warn "2. Token does NOT work: $(grep -oE '"(message|data)":[[:space:]]*"[^"]*"' <<< "${r}" | cut -d'"' -f4 | paste -sd' ' -)"
+    say "   The token has ${#token} characters (should be 64)."
     # Da li je problem token ili web server koji ne prosleđuje zaglavlje "Authorization"?
     local chk
     chk="$(zbx_call user.checkAuthentication "{\"token\":\"${token}\"}")"
     if grep -qE '"userid"' <<< "${chk}"; then
-      ok "   Sam token JE ispravan (korisnik: $(grep -oE '"username":[[:space:]]*"[^"]*"' <<< "${chk}" | cut -d'"' -f4))."
-      warn "   Web server na Zabbix-u ne prosleđuje zaglavlje Authorization do PHP-a (Apache + PHP-FPM)."
-      say  "   Na Zabbix serveru, u Apache konfiguraciju Zabbix-a, u blok <Directory \"/usr/share/zabbix\"> dodajte red:"
+      ok "   The token itself IS valid (user: $(grep -oE '"username":[[:space:]]*"[^"]*"' <<< "${chk}" | cut -d'"' -f4))."
+      warn "   The Zabbix web server does not pass the Authorization header to PHP (Apache + PHP-FPM)."
+      say  "   On the Zabbix server, in the Zabbix Apache config, inside the <Directory \"/usr/share/zabbix\"> block add:"
       say  "       ${B}CGIPassAuth On${N}"
-      say  "   pa: ${B}systemctl reload apache2${N}   (fajl: /etc/apache2/conf-enabled/zabbix.conf ili /etc/zabbix/apache.conf)"
+      say  "   then: ${B}systemctl reload apache2${N}   (file: /etc/apache2/conf-enabled/zabbix.conf or /etc/zabbix/apache.conf)   — or simply: hydra fix zabbix"
     else
-      say "   Zabbix kaže da ni sam token nije ispravan: $(grep -oE '"data":[[:space:]]*"[^"]*"' <<< "${chk}" | cut -d'"' -f4)"
-      say "   Napravite novi token (Users → API tokens, korisnik hydra-read) i upišite ga:"
+      say "   Zabbix says the token itself is not valid: $(grep -oE '"data":[[:space:]]*"[^"]*"' <<< "${chk}" | cut -d'"' -f4)"
+      say "   Create a new token (Users → API tokens, user hydra-read) and save it:"
       say "   ${B}nano ${tfile}${N} → Ctrl+Shift+V → Ctrl+O, Enter, Ctrl+X"
     fi
     return 1
   fi
-  ok "2. Token radi"
+  ok "2. Token works"
   if [[ "${cnt}" -gt 0 ]]; then
     names="$(zbx_call host.get '{"output":["host"],"limit":10,"sortfield":"host"}' "${token}" | grep -oE '"host":[[:space:]]*"[^"]+"' | cut -d'"' -f4 | paste -sd',' - | sed 's/,/, /g')"
-    ok "3. Vidi ${cnt} hostova: ${names}$([[ "${cnt}" -gt 10 ]] && printf ' …')"
+    ok "3. Sees ${cnt} hosts: ${names}$([[ "${cnt}" -gt 10 ]] && printf ' …')"
   else
-    warn "3. Vidi 0 hostova — u Zabbix-u: Users → User groups → (grupa korisnika) → Host permissions → Read"
+    warn "3. Sees 0 hosts — in Zabbix: Users → User groups → (the user's group) → Host permissions → Read"
     fails=1
   fi
 
   # Pokušaj upisa sa NEISPRAVNIM parametrom (prazno ime): ni kada bi bio dozvoljen, ništa ne bi napravio.
   r="$(zbx_call hostgroup.create '{"name":""}' "${token}")"
   if grep -q 'No permissions to call' <<< "${r}"; then
-    ok "4. Samo čitanje: Zabbix odbija svaku izmenu (API lista *.get)"
+    ok "4. Read-only: Zabbix rejects every change (API allow list *.get)"
   elif grep -q '"result"' <<< "${r}"; then
-    warn "4. OPASNO: token sme da menja Zabbix — obrišite ga i proverite ulogu (API methods: Allow list *.get)"; fails=1
+    warn "4. DANGER: the token can modify Zabbix — delete it and check the role (API methods: Allow list *.get)"; fails=1
   else
-    warn "4. Izmena je odbijena, ali API nije ograničen na *.get — u ulozi: API methods → Allow list → *.get"; fails=1
+    warn "4. The change was rejected, but the API is not limited to *.get — in the role: API methods → Allow list → *.get"; fails=1
   fi
   say ""
 
   if [[ "${typed}" -eq 1 ]]; then
     local ans=""
-    read -r -p "Sačuvati ovaj token u Hydru (HolmesGPT ga koristi)? [d/N] " ans || true
+    read -r -p "Save this token in Hydra (HolmesGPT uses it)? [y/N] " ans || true
     if [[ "${ans}" =~ ^[dDyY] ]]; then
       mkdir -p "${HYDRA_DIR}/secrets"; chmod 700 "${HYDRA_DIR}/secrets"
       ( umask 077; printf '%s' "${token}" > "${tfile}" ); chmod 644 "${tfile}"
-      ok "Sačuvan u secrets/zabbix_api_token"
+      ok "Saved to secrets/zabbix_api_token"
       if [[ -n "$(dc ps -q holmes 2>/dev/null)" ]]; then
-        dc up -d --force-recreate --no-deps holmes >/dev/null 2>&1 && ok "HolmesGPT ponovo pokrenut sa novim tokenom"
+        dc up -d --force-recreate --no-deps holmes >/dev/null 2>&1 && ok "HolmesGPT restarted with the new token"
       fi
     fi
   fi
-  [[ "${fails}" -eq 0 ]] && ok "Zabbix je spreman za Hydru." || warn "Ispravite stavke označene sa ! pa pokrenite ponovo: hydra test zabbix"
+  [[ "${fails}" -eq 0 ]] && ok "Zabbix is ready for Hydra." || warn "Fix the items marked with ! and run again: hydra test zabbix"
   if [[ "${ZBX_FIXED:-0}" -eq 1 ]]; then
     say ""; ok "Primenjujem ispravljenu adresu (hydra update)…"
     exec "${HYDRA_DIR}/install.sh" update
@@ -328,19 +328,19 @@ cmd_test_zabbix() {
 # --- hydra fix zabbix [korisnik]: na Zabbix serveru (preko SSH-a) uključi CGIPassAuth u Apache-u,
 #     da Apache prosleđuje token (zaglavlje Authorization) do Zabbix-a. Pravi rezervu fajla.
 ZBX_APACHE_FIX='f=$(ls /etc/apache2/conf-enabled/zabbix.conf /etc/zabbix/apache.conf 2>/dev/null | head -1)
-[ -n "$f" ] || { echo "NEMA Zabbix Apache fajla"; exit 1; }
+[ -n "$f" ] || { echo "Zabbix Apache config file not found"; exit 1; }
 real=$(readlink -f "$f"); bak=/root/zabbix-apache.conf.bak
-echo "fajl: $real"
+echo "file: $real"
 grep -n "<Directory" "$real"
-if grep -qE "CGIPassAuth|HTTP_AUTHORIZATION" "$real"; then echo "prosledjivanje tokena je vec ukljuceno"; else
+if grep -qE "CGIPassAuth|HTTP_AUTHORIZATION" "$real"; then echo "token pass-through is already enabled"; else
   cp -p "$real" "$bak"
   d=$(grep -nE "^[[:space:]]*<Directory[[:space:]]+\"?/usr/share/zabbix(/ui)?/?\"?[[:space:]]*>" "$real" | head -1 | cut -d: -f1)
-  if [ -n "$d" ]; then sed -i "${d}a\    CGIPassAuth On" "$real"; echo "upisano: CGIPassAuth On (posle reda $d)"
-  else printf "\n# Hydra: prosledi token (Authorization) do PHP-a\nSetEnvIf Authorization \"(.*)\" HTTP_AUTHORIZATION=\$1\n" >> "$real"; echo "upisano: SetEnvIf Authorization (kraj fajla)"; fi
+  if [ -n "$d" ]; then sed -i "${d}a\    CGIPassAuth On" "$real"; echo "added: CGIPassAuth On (after line $d)"
+  else printf "\n# Hydra: pass the token (Authorization) through to PHP\nSetEnvIf Authorization \"(.*)\" HTTP_AUTHORIZATION=\$1\n" >> "$real"; echo "added: SetEnvIf Authorization (end of file)"; fi
 fi
-grep -nE "CGIPassAuth|HTTP_AUTHORIZATION" "$real" || { echo "NIJE UPISANO"; exit 1; }
+grep -nE "CGIPassAuth|HTTP_AUTHORIZATION" "$real" || { echo "NOT ADDED"; exit 1; }
 if apache2ctl configtest; then systemctl reload apache2 && echo "APACHE-OK"
-else echo "Apache konfiguracija NIJE ispravna - vracam staru"; [ -f "$bak" ] && cp -p "$bak" "$real"; exit 1; fi'
+else echo "Apache config is NOT valid - restoring the old one"; [ -f "$bak" ] && cp -p "$bak" "$real"; exit 1; fi'
 
 cmd_fix_zabbix() {
   need_env
@@ -348,25 +348,25 @@ cmd_fix_zabbix() {
   origin="$(env_val ZABBIX_ORIGIN)"; host="${origin#*://}"; host="${host%%[:/]*}"
   if [[ -z "${user}" ]]; then
     [[ -s "${ufile}" ]] && def="$(cat "${ufile}")"
-    read -r -p "Korisničko ime na Zabbix serveru ${host} [${def}]: " ans || true
+    read -r -p "Username on the Zabbix server ${host} [${def}]: " ans || true
     user="${ans:-${def}}"
   fi
-  [[ "${user}" =~ ^[A-Za-z0-9._-]+$ ]] || die "Neispravno korisničko ime: ${user}"
+  [[ "${user}" =~ ^[A-Za-z0-9._-]+$ ]] || die "Invalid username: ${user}"
   printf '%s\n' "${user}" > "${ufile}"
-  [[ -n "${host}" ]] || die "Zabbix adresa nije uneta (hydra install)."
-  command -v ssh >/dev/null 2>&1 || die "Nema ssh klijenta: apt install openssh-client"
+  [[ -n "${host}" ]] || die "Zabbix URL is not set (hydra install)."
+  command -v ssh >/dev/null 2>&1 || die "No ssh client: apt install openssh-client"
   say ""
-  say "${B}Ispravka Apache-a na Zabbix serveru${N} (${user}@${host})"
-  if [[ "${user}" == "root" ]]; then say "Traži lozinku za root na ${host}."
-  else say "Traži lozinku za ${user} na ${host} dva puta: prvo za prijavu (SSH), pa za sudo."; fi
+  say "${B}Fixing Apache on the Zabbix server${N} (${user}@${host})"
+  if [[ "${user}" == "root" ]]; then say "It will ask for the root password of ${host}."
+  else say "It will ask for the password of ${user} on ${host} twice: first for SSH login, then for sudo."; fi
   say ""
   if [[ "${user}" == "root" ]]; then
-    ssh -o ConnectTimeout=10 "root@${host}" bash -s <<< "${ZBX_APACHE_FIX}" || { warn "Nije uspelo. Ako root ne sme preko SSH-a, pokrenite ponovo i upišite svoje korisničko ime."; return 1; }
+    ssh -o ConnectTimeout=10 "root@${host}" bash -s <<< "${ZBX_APACHE_FIX}" || { warn "Failed. If root may not log in over SSH, run again and enter your own username."; return 1; }
   else
-    ssh -t -o ConnectTimeout=10 "${user}@${host}" "sudo bash -c $(printf '%q' "${ZBX_APACHE_FIX}")" || { warn "Nije uspelo."; return 1; }
+    ssh -t -o ConnectTimeout=10 "${user}@${host}" "sudo bash -c $(printf '%q' "${ZBX_APACHE_FIX}")" || { warn "Failed."; return 1; }
   fi
   say ""
-  ok "Sada proveravam Zabbix:"
+  ok "Now checking Zabbix:"
   cmd_test_zabbix
 }
 
@@ -379,10 +379,10 @@ cmd_paste() {
     src="$(git -C "${HYDRA_DIR}" -c safe.directory="${HYDRA_DIR}" show FETCH_HEAD:paste/cmd.sh 2>/dev/null || true)"
     rev="$(git -C "${HYDRA_DIR}" -c safe.directory="${HYDRA_DIR}" log -1 --format='%h %cd' --date=format:'%d.%m. %H:%M' FETCH_HEAD -- paste/cmd.sh 2>/dev/null || true)"
   else
-    warn "Nema veze sa git-om — koristim lokalni paste/cmd.sh"
+    warn "No connection to git — using the local paste/cmd.sh"
     [[ -f "${HYDRA_DIR}/paste/cmd.sh" ]] && src="$(cat "${HYDRA_DIR}/paste/cmd.sh")"
   fi
-  [[ -n "${src}" ]] || die "Nema pripremljenih komandi (paste/cmd.sh)."
+  [[ -n "${src}" ]] || die "No prepared commands (paste/cmd.sh)."
 
   say ""
   say "${B}hydra paste${N}   ${D}${rev}${N}"
@@ -390,18 +390,18 @@ cmd_paste() {
   grep -E '^# OPIS:' <<< "${src}" | sed -E 's/^# OPIS:[[:space:]]*/  • /' || true
   say ""
   if [[ "${1:-}" == "show" ]]; then
-    say "${D}--- komande ---${N}"; grep -vE '^#|^[[:space:]]*$' <<< "${src}" | sed 's/^/  /'; return 0
+    say "${D}--- commands ---${N}"; grep -vE '^#|^[[:space:]]*$' <<< "${src}" | sed 's/^/  /'; return 0
   fi
   sum="$(printf '%s' "${src}" | sha256sum | cut -c1-16)"
   if when="$(grep -E "^${sum} " "${done_file}" 2>/dev/null | tail -1 | cut -d' ' -f2-)" && [[ -n "${when}" ]]; then
-    warn "Ove komande su već pokrenute: ${when}"
+    warn "These commands were already run: ${when}"
   fi
-  read -r -p "Pokrenuti? (show = prikaži komande) [d/N] " ans || true
+  read -r -p "Run them? (show = list the commands) [y/N] " ans || true
   if [[ "${ans}" == "show" ]]; then
     grep -vE '^#|^[[:space:]]*$' <<< "${src}" | sed 's/^/  /'
-    read -r -p "Pokrenuti? [d/N] " ans || true
+    read -r -p "Run them? [y/N] " ans || true
   fi
-  [[ "${ans}" =~ ^[dDyY] ]] || { say "Ništa nije pokrenuto."; return 0; }
+  [[ "${ans}" =~ ^[dDyY] ]] || { say "Nothing was run."; return 0; }
 
   mkdir -p "${HYDRA_DIR}/diag"
   log="${HYDRA_DIR}/diag/paste-$(date +%Y%m%d-%H%M%S).log"
@@ -410,10 +410,10 @@ cmd_paste() {
   HYDRA="${SELF}" bash -c "${src}" 2>&1 | tee "${log}"
   local rc=${PIPESTATUS[0]}
   set -e
-  printf '%s %s (izlaz %s)\n' "${sum}" "$(date '+%Y-%m-%d %H:%M')" "${rc}" >> "${done_file}"
+  printf '%s %s (exit %s)\n' "${sum}" "$(date '+%Y-%m-%d %H:%M')" "${rc}" >> "${done_file}"
   say ""
-  if [[ "${rc}" -eq 0 ]]; then ok "Završeno. Izlaz je sačuvan: ${log}"
-  else warn "Završeno sa greškom (izlaz ${rc}). Izlaz je sačuvan: ${log}"; fi
+  if [[ "${rc}" -eq 0 ]]; then ok "Done. Output saved to: ${log}"
+  else warn "Finished with an error (exit ${rc}). Output saved to: ${log}"; fi
 }
 
 main() {
@@ -437,14 +437,14 @@ main() {
     ps)             cmd_ps ;;
     logs|log)       cmd_logs "$@" ;;
     errors|err)     cmd_errors "$@" ;;
-    start|up)       need_env; dc up -d --pull never --no-build; ok "Pokrenuto." ;;
+    start|up)       need_env; dc up -d --pull never --no-build; ok "Started." ;;
     restart)        cmd_restart "$@" ;;
     stop|down)      cmd_stop ;;
     urls|url)       cmd_urls ;;
     paste)          cmd_paste "$@" ;;
-    fix)            if [[ "${1:-}" == "zabbix" ]]; then shift; cmd_fix_zabbix "$@"; else warn "Poznato: hydra fix zabbix [korisnik]"; exit 2; fi ;;
+    fix)            if [[ "${1:-}" == "zabbix" ]]; then shift; cmd_fix_zabbix "$@"; else warn "Known: hydra fix zabbix [user]"; exit 2; fi ;;
     move)           cmd_move "$@" ;;
-    *) warn "Nepoznata komanda: ${cmd}"; usage; exit 2 ;;
+    *) warn "Unknown command: ${cmd}"; usage; exit 2 ;;
   esac
 }
 

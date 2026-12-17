@@ -1169,7 +1169,7 @@ def main() -> None:
     threading.Thread(target=refresher, name="refresher", daemon=True).start()
     httpd = ThreadingHTTPServer(("0.0.0.0", LISTEN_PORT), Handler)
     httpd.daemon_threads = True
-    print(f"[hydra-portal] slušam na :{LISTEN_PORT}, osvežavanje na {REFRESH_SECONDS}s, moduli: {sorted(MODULES) or '—'}",
+    print(f"[hydra-portal] listening on :{LISTEN_PORT}, refresh every {REFRESH_SECONDS}s, modules: {sorted(MODULES) or '—'}",
           flush=True)
     httpd.serve_forever()
 
