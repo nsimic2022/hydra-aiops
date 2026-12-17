@@ -174,7 +174,7 @@ info "modules:        $(env_get HYDRA_MODULES)    profiles: $(env_get COMPOSE_PR
 disk_free="$(df -P . | awk 'NR==2 {print int($4/1024/1024)}')"
 mem_free="$(awk '/MemAvailable/ {print int($2/1024/1024)}' /proc/meminfo)"
 if [[ "${disk_free:-0}" -lt 10 ]]; then bad "free disk: ${disk_free} GB (less than 10 GB)"; else ok "free disk: ${disk_free} GB"; fi
-if [[ "${mem_free:-0}" -lt 2 ]]; then warn "slobodna memorija: ${mem_free} GB"; else ok "slobodna memorija: ${mem_free} GB"; fi
+if [[ "${mem_free:-0}" -lt 2 ]]; then warn "free memory: ${mem_free} GB"; else ok "free memory: ${mem_free} GB"; fi
 # Tačno vreme je uslov da logovi važe kao dokaz (revizija, DORA/NBS): NTP mora da radi
 if command -v timedatectl >/dev/null 2>&1; then
   ntp_sync="$(timedatectl show -p NTPSynchronized --value 2>/dev/null)"
