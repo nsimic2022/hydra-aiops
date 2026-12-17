@@ -647,3 +647,6 @@ body { zoom: var(--ui-zoom, 1); }
 .size-btns { display: inline-flex; gap: 4px; }
 /* Svetla tema: žuti tekstovi (ponavljanje) tamniji radi čitljivosti */
 :root[data-theme="day"] .inc-meta dd.warn, :root[data-theme="day"] .rep-badge { color: #a16207; border-color: #e5c56a; }
+
+/* WEB ispod INVESTIGATION: isti razmak kao između ostalih sekcija */
+.web-wrap { margin-top: 30px; }

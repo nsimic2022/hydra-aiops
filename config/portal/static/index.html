@@ -46,15 +46,6 @@
         <div class="sevbar" id="sevbar" role="list"></div>
       </section>
 
-      <section class="quick" aria-labelledby="quick-title">
-        <h2 class="divider section-divider mono" id="quick-title">
-          <span class="line"></span><span class="chev">›</span>
-          <span class="code">WEB</span>
-          <span class="chev">‹</span><span class="line"></span>
-        </h2>
-        <div class="cards" id="cards"></div>
-      </section>
-
       <!-- INCIDENTS: aktivni Zabbix problemi + HolmesGPT analiza (klik na karticu = analiza + chat) -->
       <section class="incidents" id="side-incidents" aria-labelledby="inc-title">
         <h2 class="divider section-divider mono" id="inc-title">
@@ -87,6 +78,18 @@
       </h2>
       <div id="main-chat"></div>
     </section>
+
+    <!-- ================= WEB: brzi pristup alatima ================= -->
+    <div class="main web-wrap">
+      <section class="quick" aria-labelledby="quick-title">
+        <h2 class="divider section-divider mono" id="quick-title">
+          <span class="line"></span><span class="chev">›</span>
+          <span class="code">WEB</span>
+          <span class="chev">‹</span><span class="line"></span>
+        </h2>
+        <div class="cards" id="cards"></div>
+      </section>
+    </div>
 
     <!-- ================= PIPELINE: mapa sistema (podrazumevano skupljena) ================= -->
     <div class="main pipe-wrap">
