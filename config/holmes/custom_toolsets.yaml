@@ -36,12 +36,17 @@ toolsets:
             token: "{{ env.ZABBIX_TOKEN }}"
       verify_ssl: "{{ env.ZABBIX_VERIFY_SSL }}"
       timeout_seconds: 30
+      # Primenjuje se POSLEDNJE (posle zaglavlja koja model sam pošalje): model ne može
+      # da pokvari prijavu (npr. "Authorization: Token <token>") ni tip sadržaja.
+      extra_headers:
+        Authorization: "Bearer {{ env.ZABBIX_TOKEN }}"
+        Content-Type: "application/json-rpc"
     llm_instructions: |
       ### Zabbix 7.0 JSON-RPC API (read-only)
       Call zabbix_request with POST to {{ env.ZABBIX_API_URL }}
       Request body:
         {"jsonrpc": "2.0", "method": "<method>", "params": {...}, "id": 1}
-      Do NOT send an "auth" field — the token is sent automatically in a header.
+      Do NOT send an "auth" field and do NOT send any headers — authentication is added automatically.
 
       ONLY methods ending in ".get" are allowed. Useful methods:
       - event.get     {"eventids": ["<id>"], "selectHosts": ["host","name"], "selectTags": "extend", "output": "extend"}
@@ -82,6 +87,9 @@ toolsets:
             value: "{{ env.NETBOX_AUTH_HEADER }}"
       verify_ssl: "{{ env.NETBOX_VERIFY_SSL }}"
       timeout_seconds: 30
+      # Primenjuje se POSLEDNJE — model ne može da zameni token svojim zaglavljem
+      extra_headers:
+        Authorization: "{{ env.NETBOX_AUTH_HEADER }}"
     llm_instructions: |
       ### NetBox REST API (GET only) — base URL: {{ env.NETBOX_URL }}
       All paths below are appended to the base URL (e.g. {{ env.NETBOX_URL }}/api/dcim/devices/).
@@ -97,7 +105,7 @@ toolsets:
       - Rack and site:          GET /api/dcim/racks/<id>/   GET /api/dcim/sites/<id>/
       - Virtual machines:       GET /api/virtualization/virtual-machines/?name=<name>
       - Text search:            GET /api/dcim/devices/?q=<text>
-      Do NOT use a jq filter on the response — read the JSON directly.
+      Do NOT use a jq filter on the response and do NOT send any headers — read the JSON directly.
       Device names in Zabbix and NetBox should match; if you cannot find a device
       by name, try its IP address or ?q=.
 
