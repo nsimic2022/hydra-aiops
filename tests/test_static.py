@@ -131,6 +131,12 @@ class AgreedRules(unittest.TestCase):
         hits = [f"{f}:{i}" for f, t in text_files().items() for i, line in enumerate(t.splitlines(), 1)
                 if rx.search(line) and "Petrović" not in line]
         self.assertEqual(hits, [])
+        # Serbian words without the letters above (inventory.py accepts Serbian column names on purpose)
+        words = re.compile(r"\b(korelacija|podesavanj\w*|greska|uputstvo|masin[ae]|nije|treba|mrez[ae]|korisni[ck]\w*|lozink[ae]|"
+                           r"pokreni|sacuvaj|obrisi|upozorenje|izvestaj\w*|pitanje|odgovor)\b", re.I)
+        hits = [f"{f}:{i}" for f, t in text_files().items() if f != "config/portal/inventory.py"
+                for i, line in enumerate(t.splitlines(), 1) if words.search(line) and "tests/test_static.py" != f]
+        self.assertEqual(hits, [])
 
     def test_the_page_loads_nothing_from_outside(self):
         """Air-gapped: no fonts, scripts or styles from the internet."""

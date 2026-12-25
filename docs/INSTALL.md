@@ -44,7 +44,7 @@ see **[CONFIGURATION.md](CONFIGURATION.md)**, and for diagrams and flows
 | 2 | Storage server | ClickHouse reachable from the Hydra server (*skipped if ClickHouse runs locally*) | DBA / infra |
 | 3 | AD | service account + groups `Hydra-Users`, `Hydra-Admins` | AD administrator |
 | 4 | DNS | subdomains `*.hydra.example.lan` → Hydra server | network team |
-| 5 | Firewall | rules from README §4 | network / security team |
+| 5 | Firewall | rules from REFERENCE.md §4 | network / security team |
 | 6 | Zabbix | read-only user and API token | Zabbix administrator |
 | 7 | Hydra server | Docker, `git clone`, **option 1**: guided installation (while the server is online, images are downloaded automatically) | you |
 | 8 | Storage server | run `clickhouse_init.sql` (*with a local ClickHouse the script does it*) | DBA / you |
