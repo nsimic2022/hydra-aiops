@@ -1,6 +1,6 @@
 # Hydra AIOps 2.0
 
-**AI-assisted incident investigation for data centers that cannot send data to the cloud.**
+**AI-assisted incident investigation for data centers strictly air-gapped for maximum security.**
 
 Hydra receives alerts from Zabbix and investigates each one with a local LLM. The LLM has read-only
 access to metrics, logs, inventory and the network map. For every alert the on-call engineer gets a
