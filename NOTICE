@@ -1,0 +1,17 @@
+Hydra AIOps
+Copyright 2026 The Hydra AIOps Authors
+
+This product is licensed under the Apache License, Version 2.0 (see LICENSE).
+
+Hydra AIOps orchestrates third-party open-source components (Keep, HolmesGPT,
+Vector, ClickHouse, Apache Superset, NetBox, Authelia, Traefik, PostgreSQL,
+Redis, Ollama, vLLM, Rundeck, StackStorm and others). They are NOT part of this
+product's source code: they run as separate, unmodified Docker images under
+their own licenses, listed in README.md (section "Licence").
+
+Bundled third-party code: config/portal/vendor/drain3/ is the core of Drain3 0.9.11 (MIT License,
+Copyright (c) 2020-2022 International Business Machines and the Drain3 project contributors; licence
+in vendor/drain3/LICENSE.txt; one change: the optional cachetools import).
+Bundled third-party code: the portal UI file config/portal/static/ui/hydra-ui.js
+(built from ui/) includes the Svelte runtime (MIT License, Copyright (c) 2016-2026
+Svelte contributors); the licence text is in ui/THIRD_PARTY_LICENSES.md.

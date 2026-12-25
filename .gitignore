@@ -1,0 +1,48 @@
+# ---------------------------------------------------------------------------
+# Hydra AIOps — files that NEVER go into git
+# ---------------------------------------------------------------------------
+
+# Environment configuration (IP addresses, user names, domains)
+.env
+
+# All secrets: passwords, tokens, keys, kubeconfig
+secrets/*
+!secrets/.gitkeep
+
+# TLS certificates and private keys
+certs/*
+!certs/.gitkeep
+
+# Generated files (rendered from templates, contain passwords or local data)
+runtime/
+out/
+
+# Offline bundle of Docker images (several GB)
+offline-bundle/*.tar.gz
+offline-bundle/*.sha256
+offline-bundle/*.txt
+
+# Local backup files
+*.bak
+*.swp
+*~
+.DS_Store
+
+# Python cache
+__pycache__/
+*.pyc
+
+# gum TUI (downloaded by install.sh)
+tools/
+
+# Models for the local LLM (tens of GB; moved together with the folder)
+models/
+
+# Diagnostics reports (diag.sh)
+diag/
+.paste_done
+.zabbix_ssh_user
+.update_applied
+
+# Words of a real site for hydra selftest (never in git)
+tests/.local-words

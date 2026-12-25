@@ -1,0 +1,331 @@
+"""Security as agreed: read-only AI, secrets only as Docker secrets, isolated networks, SSO in front of
+everything, a strict CSP, typed SQL parameters, least-privilege ClickHouse accounts — checked in the
+files AND against a running portal (a real HTTP server on a free port, no ClickHouse needed)."""
+from __future__ import annotations
+
+import http.client
+import json
+import os
+import re
+import subprocess
+import sys
+import tempfile
+import time
+import unittest
+
+from _common import PORTAL, ROOT, can_read_compose, free_port, load_yaml, read
+
+DB_SERVICES = {"postgres", "redis", "clickhouse", "st2-mongo", "st2-rabbitmq", "st2-redis"}
+INTERNAL_NETS = {"hydra_internal", "hydra_data", "hydra_automation", "hydra_rundeck"}
+
+
+@unittest.skipUnless(can_read_compose(), "PyYAML not installed (apt install python3-yaml)")
+class Compose(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.c = load_yaml("docker-compose.yml")
+
+    def test_internal_networks_have_no_way_out(self):
+        for name in INTERNAL_NETS:
+            with self.subTest(net=name):
+                self.assertTrue(self.c["networks"][name].get("internal"), f"{name} must be internal: true")
+
+    def test_databases_only_on_internal_networks(self):
+        for name in DB_SERVICES:
+            nets = set(self.c["services"][name].get("networks") or [])
+            with self.subTest(service=name):
+                self.assertTrue(nets, "no network")
+                self.assertLessEqual(nets, INTERNAL_NETS, f"{name} is on {nets - INTERNAL_NETS}")
+
+    def test_no_privileged_no_docker_socket_no_host_network(self):
+        for name, s in self.c["services"].items():
+            with self.subTest(service=name):
+                self.assertFalse(s.get("privileged"), "privileged")
+                self.assertNotEqual(s.get("network_mode"), "host")
+                self.assertNotEqual(s.get("pid"), "host")
+                vols = " ".join(v if isinstance(v, str) else str(v.get("source", "")) for v in s.get("volumes") or [])
+                self.assertNotIn("docker.sock", vols)
+                self.assertLessEqual(set(s.get("cap_add") or []), {"NET_BIND_SERVICE", "SYS_NICE"})
+
+    def test_only_the_edge_publishes_ports(self):
+        published = {n: s.get("ports") for n, s in self.c["services"].items() if s.get("ports")}
+        self.assertEqual(set(published), {"traefik", "vector"})
+        self.assertEqual(sorted(published["traefik"]), ["443:443", "80:80"])
+        self.assertEqual(sorted(published["vector"]), ["514:514/tcp", "514:514/udp", "8687:8687/tcp"])
+
+    def test_secrets_are_files_from_secrets_dir(self):
+        for name, sec in self.c["secrets"].items():
+            with self.subTest(secret=name):
+                self.assertTrue(str(sec.get("file", "")).startswith("./secrets/"), sec)
+
+    def test_no_password_values_in_environment(self):
+        bad = []
+        for name, s in self.c["services"].items():
+            env = s.get("environment") or {}
+            for k, v in (env.items() if isinstance(env, dict) else [tuple((e.split("=", 1) + [""])[:2]) for e in env]):
+                if re.search(r"(PASSWORD|SECRET|TOKEN|API_KEY)$", str(k)) and v and not re.match(r"^\$\{|^/run/secrets/", str(v)):
+                    bad.append(f"{name}: {k}={v}")
+        self.assertEqual(bad, [])
+
+    def test_portal_runs_unprivileged_and_read_only(self):
+        p = self.c["services"]["portal"]
+        self.assertTrue(p.get("read_only"))
+        self.assertTrue(p.get("user"))
+        self.assertIn("no-new-privileges:true", p.get("security_opt") or [])
+        rw = [v for v in p["volumes"] if isinstance(v, str) and not v.endswith(":ro")]
+        # the only writable mounts: skill editor, portal settings, the local users file (Settings → Users)
+        self.assertEqual(sorted(x.split(":")[0] for x in rw),
+                         ["./runtime/authelia/users.yml", "./runtime/portal", "./runtime/skills"])
+
+    def test_holmes_and_keep_get_config_read_only(self):
+        for svc in ("holmes", "keep-api"):
+            for v in self.c["services"][svc].get("volumes") or []:
+                if isinstance(v, str) and v.startswith("./config"):
+                    with self.subTest(service=svc, volume=v):
+                        self.assertTrue(v.endswith(":ro"))
+
+
+class EdgeAndSso(unittest.TestCase):
+    def test_every_browser_route_strips_identity_and_uses_authelia(self):
+        dyn = read("config/traefik/dynamic.yml")
+        routers = re.findall(r"(?ms)^    ([a-z0-9-]+):\n      rule: .*?\n      middlewares: \[([^\]]*)\]", dyn)
+        self.assertGreater(len(routers), 4)
+        for name, mws in routers:
+            with self.subTest(router=name):
+                self.assertIn("strip-identity-headers", mws)
+                if name != "keep-zabbix-webhook" and name != "authelia":
+                    self.assertIn("authelia", mws)
+        self.assertRegex(dyn, r'Remote-User: ""')
+        self.assertRegex(dyn, r'Remote-Groups: ""')
+
+    def test_no_route_to_holmes_or_internal_ports(self):
+        dyn = read("config/traefik/dynamic.yml")
+        self.assertNotRegex(dyn, r"url: \"http://holmes")
+        self.assertNotRegex(dyn, r"url: \"http://vector")
+
+    def test_webhook_only_from_zabbix_and_only_its_path(self):
+        dyn = read("config/traefik/dynamic.yml")
+        self.assertRegex(dyn, r"keep-zabbix-webhook:\n\s+rule: .*PathPrefix\(`/alerts/event/zabbix`\) && Method\(`POST`\)")
+        self.assertIn("zabbix-only", dyn)
+
+    def test_authelia_denies_by_default_and_protects_admin_paths(self):
+        a = read("config/authelia/configuration.yml")
+        self.assertIn("default_policy: 'deny'", a)
+        self.assertRegex(a, r"(?s)'\^/\+internal\.\*\$'\s+policy: 'deny'")
+        for path in ("settings", "api/+settings", "api/+users", "api/+inventory", "downloads/"):
+            self.assertIn(path, a)
+
+
+class PortalCode(unittest.TestCase):
+    def setUp(self):
+        import server
+        self.s = server
+
+    def test_csp_is_strict(self):
+        csp = self.s.SECURITY_HEADERS["Content-Security-Policy"]
+        self.assertIn("script-src 'self'", csp)
+        self.assertNotIn("unsafe-inline", csp.split("style-src")[0])
+        self.assertNotIn("unsafe-eval", csp)
+        self.assertIn("frame-ancestors 'self'", csp)
+        self.assertIn("base-uri 'none'", csp)
+        self.assertEqual(self.s.SECURITY_HEADERS["X-Content-Type-Options"], "nosniff")
+
+    def test_sql_never_formats_request_values(self):
+        """f-string SQL may only use known constants / validated fragments; values are {name:Type} parameters."""
+        allowed = {"LOG_PATTERN", "LOG_COLS", "window", "k", "upd", "ack", "where", "cols", "_INV_ORDER", "limit"}
+        src = read("config/portal/server.py") + read("config/portal/log_anomaly.py")
+        bad = []
+        for m in re.finditer(r'_ch_query\(\s*f("""|")(.*?)\1', src, re.S):
+            body = m.group(2).replace("{{", "").replace("}}", "")
+            for name in re.findall(r"\{([^{}:!]+)", body):
+                if name.strip() in ("' AND '.join(where)", "','.join(repr(i) for i in ids)"):
+                    continue   # conditions with {x:Type} placeholders / import ids checked by a regex first
+                root = re.split(r"[\[\.\(\s]", name.strip())[0]
+                if root not in allowed:
+                    bad.append(f"line {src[:m.start()].count(chr(10)) + 1}: {{{name}}}")
+        self.assertEqual(bad, [])
+
+    def test_hydra_only_reads_zabbix(self):
+        methods = set()
+        for f in ("config/portal/server.py", "install.sh", "hydra", "diag.sh", "testlinks.sh"):
+            methods |= set(re.findall(r'"method"\s*:\s*"([a-z]+\.[a-zA-Z]+)"', read(f)))
+            methods |= set(re.findall(r'\(\s*"([a-z]+\.(?:get|create|update|delete|acknowledge|massupdate|execute))"', read(f)))
+        self.assertTrue(methods)
+        self.assertEqual({m for m in methods if not (m.endswith(".get") or m == "apiinfo.version")}, set())
+
+    def test_holmes_tools_are_read_only(self):
+        t = read("config/holmes/custom_toolsets.yaml")
+        self.assertRegex(t, r'(?s)netbox_request.*?methods: \["GET"\]')
+        self.assertIn("ONLY methods ending in \".get\" are allowed", t)
+        self.assertIn("hydra_ro:", read("config/holmes/holmes-entrypoint.sh"))
+
+    def test_internal_endpoints_compare_keys_in_constant_time(self):
+        src = read("config/portal/server.py")
+        self.assertGreaterEqual(src.count("hmac.compare_digest(given.encode(), key.encode())"), 2)
+
+
+class ClickHouseGrants(unittest.TestCase):
+    def setUp(self):
+        self.sql = read("config/clickhouse/init_schema.sql")
+
+    def grants(self, user):
+        return re.findall(rf"GRANT\s+([A-Z ,()a-z_]+?)\s+ON\s+([a-z_.*]+)\s+TO\s+{user}\b", self.sql)
+
+    def test_writer_may_only_insert(self):
+        g = self.grants("hydra_writer")
+        self.assertTrue(g)
+        self.assertEqual({p.strip() for p, _ in g}, {"INSERT"})
+
+    def test_reader_may_only_select_and_is_read_only(self):
+        g = self.grants("hydra_ro")
+        self.assertEqual({p.strip() for p, _ in g}, {"SELECT"})
+        self.assertRegex(self.sql, r"(?s)CREATE USER IF NOT EXISTS hydra_ro.*?readonly")
+
+    def test_portal_account_inserts_into_its_tables_only(self):
+        g = self.grants("hydra_rating")
+        self.assertEqual({p.strip() for p, _ in g}, {"INSERT"})
+        self.assertEqual({t for _, t in g}, {"hydra.ai_ratings", "hydra.incident_dismissals", "hydra.inventory",
+                                             "hydra.inventory_imports", "hydra.case_vectors"})
+
+    def test_no_dangerous_grants(self):
+        self.assertNotRegex(self.sql, r"GRANT\s+(ALL|ALTER|DROP|TRUNCATE|CREATE|SYSTEM)")
+
+    def test_pattern_view_runs_as_definer(self):
+        """Without it, Vector's insert-only account would need SELECT and every log insert would fail."""
+        self.assertRegex(self.sql, r"mv_log_patterns_hourly TO hydra\.log_patterns_hourly\s+DEFINER = CURRENT_USER SQL SECURITY DEFINER")
+
+
+class Licences(unittest.TestCase):
+    def test_bundled_code_is_credited(self):
+        notice = read("NOTICE")
+        self.assertIn("Drain3", notice)
+        self.assertIn("Svelte", notice)
+        self.assertTrue((ROOT / "config/portal/vendor/drain3/LICENSE.txt").is_file())
+        self.assertTrue((ROOT / "ui/THIRD_PARTY_LICENSES.md").is_file())
+
+
+class RunningPortal(unittest.TestCase):
+    """A real portal process: who may call what, CSRF, internal keys, static files, headers."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.tmp = tempfile.TemporaryDirectory()
+        t = cls.tmp.name
+        secrets = os.path.join(t, "secrets")
+        os.makedirs(secrets)
+        with open(os.path.join(secrets, "holmes_api_key"), "w") as fh:
+            fh.write("test-internal-key-123")
+        cls.port = free_port()
+        env = dict(os.environ, PORTAL_PORT=str(cls.port), PORTAL_DATA_DIR=os.path.join(t, "pd"),
+                   HYDRA_SKILLS_DATA=os.path.join(t, "sk"), HYDRA_SECRETS_DIR=secrets, HYDRA_USERS_FILE=os.path.join(t, "users.yml"),
+                   CLICKHOUSE_HOST="", HYDRA_DOMAIN="hydra.test")
+        cls.proc = subprocess.Popen([sys.executable, str(PORTAL / "server.py")], cwd=str(PORTAL), env=env,
+                                    stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+        for _ in range(100):
+            try:
+                cls.req("GET", "/healthz")
+                break
+            except OSError:
+                time.sleep(0.1)
+        else:
+            raise RuntimeError("portal did not start: " + cls.proc.stdout.read(3000).decode(errors="replace"))
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.proc.terminate()
+        cls.proc.wait(5)
+        cls.tmp.cleanup()
+
+    @classmethod
+    def req(cls, method, path, headers=None, body=None):
+        c = http.client.HTTPConnection("127.0.0.1", cls.port, timeout=10)
+        h = {"Host": "portal.hydra.test"}
+        h.update(headers or {})
+        data = json.dumps(body).encode() if isinstance(body, (dict, list)) else body
+        if data is not None:
+            h.setdefault("Content-Type", "application/json")
+        c.request(method, path, body=data, headers=h)
+        r = c.getresponse()
+        out = (r.status, dict(r.getheaders()), r.read())
+        c.close()
+        return out
+
+    SUPER = {"Remote-User": "admin", "Remote-Groups": "Hydra-SuperAdmins"}
+    USER = {"Remote-User": "u1", "Remote-Groups": "Hydra-Users"}
+    ORIGIN = {"Origin": "https://portal.hydra.test"}
+
+    def test_security_headers_on_every_answer(self):
+        for path in ("/", "/healthz", "/api/status", "/nope", "/ui/hydra-ui.js"):
+            st, h, _ = self.req("GET", path, self.USER)
+            with self.subTest(path=path, status=st):
+                self.assertIn("script-src 'self'", h.get("Content-Security-Policy", ""))
+                self.assertEqual(h.get("X-Content-Type-Options"), "nosniff")
+
+    def test_admin_reads_need_a_super_admin(self):
+        paths = ["/api/settings", "/api/settings/skills", "/api/settings/anomaly", "/api/settings/skill?name=disk_space",
+                 "/api/users", "/api/inventory", "/api/inventory/template.csv", "/downloads/zabbix-hydra-keep.yaml",
+                 "/api/settings/x/../skills"]
+        for p in paths:
+            with self.subTest(path=p):
+                self.assertEqual(self.req("GET", p, self.USER)[0], 403)
+                self.assertEqual(self.req("GET", p)[0], 403)
+                self.assertNotEqual(self.req("GET", p, self.SUPER)[0], 403)
+
+    def test_admin_writes_need_super_admin_and_the_portal_origin(self):
+        for p, body in (("/api/settings/anomaly", {"action": "run"}), ("/api/settings/skills", {"action": "enable", "name": "x"}),
+                        ("/api/users", {"action": "disable", "username": "x"}), ("/api/inventory/remove", {"scope": "x"})):
+            with self.subTest(path=p):
+                self.assertEqual(self.req("POST", p, {**self.SUPER}, body)[0], 403, "no Origin must be refused")
+                self.assertEqual(self.req("POST", p, {**self.SUPER, "Origin": "https://evil.example"}, body)[0], 403)
+                self.assertEqual(self.req("POST", p, {**self.USER, **self.ORIGIN}, body)[0], 403)
+
+    def test_user_actions_need_the_portal_origin(self):
+        for p, body in (("/api/ask/stream", {"ask": "hi"}), ("/api/rating", {"id": "1", "rating": 5}),
+                        ("/api/ai/reanalyze", {"event": "1"}), ("/api/incident/dismiss", {"event": "1"}),
+                        ("/api/zabbix/sync", {}), ("/api/me/password", {"old": "a", "new": "b"})):
+            with self.subTest(path=p):
+                self.assertEqual(self.req("POST", p, {**self.USER, "Origin": "https://evil.example"}, body)[0], 403)
+
+    def test_internal_endpoints_need_the_key(self):
+        for method, p in (("POST", "/internal/ask"), ("POST", "/internal/ai/stop"), ("POST", "/internal/zabbix/sync"),
+                          ("GET", "/internal/ai")):
+            with self.subTest(path=p):
+                self.assertEqual(self.req(method, p, {**self.SUPER}, {} if method == "POST" else None)[0], 401)
+                self.assertEqual(self.req(method, p, {"X-API-KEY": "wrong"}, {} if method == "POST" else None)[0], 401)
+
+    def test_only_listed_files_are_served(self):
+        for p in ("/server.py", "/../server.py", "/static/index.html", "/%2e%2e/server.py", "/ui/../../server.py",
+                  "//etc/passwd", "/vendor/drain3/drain.py", "/index.html;/../server.py"):
+            with self.subTest(path=p):
+                st, _, body = self.req("GET", p, self.SUPER)
+                self.assertIn(st, (403, 404), p)
+                self.assertNotIn(b"def ", body)
+
+    def test_page_and_bundle_are_served(self):
+        st, h, body = self.req("GET", "/", self.USER)
+        self.assertEqual(st, 200)
+        self.assertIn(b'<script src="/ui/hydra-ui.js"></script>', body)
+        st, h, _ = self.req("GET", "/ui/hydra-ui.js", self.USER)
+        self.assertEqual(st, 200)
+        self.assertIn("javascript", h["Content-Type"])
+
+    def test_old_settings_page_redirects(self):
+        st, h, _ = self.req("GET", "/settings", self.SUPER)
+        self.assertEqual((st, h.get("Location")), (302, "/#settings"))
+
+    def test_unknown_methods_refused(self):
+        self.assertIn(self.req("PUT", "/api/status", self.SUPER, {})[0], (405, 501))
+        self.assertEqual(self.req("POST", "/api/status", {**self.SUPER, **self.ORIGIN}, {})[0], 405)
+
+    def test_bad_input_is_rejected_not_crashing(self):
+        st, _, body = self.req("POST", "/api/settings/anomaly", {**self.SUPER, **self.ORIGIN}, {"action": "save", "values": {"days": 999}})
+        self.assertEqual(st, 400)
+        self.assertIn(b"between 2 and 28", body)
+        st, _, _ = self.req("POST", "/api/settings/anomaly", {**self.SUPER, **self.ORIGIN}, b"{not json")
+        self.assertEqual(st, 400)
+        st, _, _ = self.req("GET", "/api/incident/memory?id=1;DROP", self.USER)
+        self.assertEqual(st, 404)
+
+
+if __name__ == "__main__":
+    unittest.main()

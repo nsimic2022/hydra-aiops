@@ -1,0 +1,379 @@
+# =============================================================================
+#  Vector 0.63 — receiving, filtering and batch-writing logs (Hydra AIOps)
+# =============================================================================
+#
+#  INPUTS (Hydra server)                    OUTPUTS (Storage server, ClickHouse)
+#  ───────────────────────────────────────  ─────────────────────────────────────
+#  :514/udp+tcp  syslog (devices, servers) ─┐
+#  :8687/tcp     JSON logs (applications) ─┴─► guard ─► noise filter ─► hydra.logs
+#  :8688/tcp     AI reports from Keep    ───────────────────► hydra.ai_reports
+#  :8689/tcp     alert states from Keep  ───────────────────► hydra.alert_events
+#  (8688/8689 are reachable ONLY on the Docker network hydra_edge, with a password; not published)
+#
+#  Tuned for a spinning HDD on the Storage server:
+#    - batch writes: every 10 s OR 5000 events (whichever comes first)
+#      → a few large INSERTs instead of many small ones (fewer "parts" in MergeTree)
+#    - gzip compression when sending
+#    - disk buffer (1 GiB per output): if the Storage server is down, logs are
+#      kept locally on the Hydra server and sent when it comes back
+#
+#  Noise filter: INFO (6) and DEBUG (7) messages are dropped.
+#  NOTICE (5) is KEPT — network devices send link up/down,
+#  BGP/OSPF changes and similar important events at that level.
+# =============================================================================
+
+data_dir = "/var/lib/vector"
+
+# -----------------------------------------------------------------------------
+# Secrets and the ClickHouse address
+# -----------------------------------------------------------------------------
+# Vector 0.63 does NOT substitute ${VARIABLES} in the configuration by default
+# (a security change). So vector-entrypoint.sh writes the values at start
+# into a temporary directory (tmpfs, memory only), and here we read them
+# through the "directory" secret backend:  SECRET[hydra.<file_name>]
+[secret.hydra]
+type = "directory"
+path = "/run/hydra-vector"
+remove_trailing_whitespace = true
+
+# Local API — used only by the Docker healthcheck (127.0.0.1, not published)
+[api]
+enabled = true
+address = "127.0.0.1:8686"
+
+# =============================================================================
+#  SOURCES
+# =============================================================================
+
+# --- Syslog over UDP (most network devices) ------------------------------------
+[sources.syslog_udp]
+type = "syslog"
+mode = "udp"
+address = "0.0.0.0:514"
+max_length = 102400
+
+# --- Syslog over TCP (Linux rsyslog/syslog-ng, more reliable delivery) --------
+[sources.syslog_tcp]
+type = "syslog"
+mode = "tcp"
+address = "0.0.0.0:514"
+max_length = 102400
+connection_limit = 2000
+
+# --- JSON logs from applications over HTTP ------------------------------------
+# Example: curl -X POST http://<hydra>:8687/ -d '{"host":"app01","severity":"err","message":"..."}'
+[sources.http_logs]
+type = "http_server"
+address = "0.0.0.0:8687"
+decoding.codec = "json"
+# Sender address goes to source_ip (allowlist, rate limit); the app's own "host" field is kept
+host_key = "source_ip"
+
+# --- AI reports from the Keep workflow (internal) -----------------------------
+[sources.keep_ai_reports]
+type = "http_server"
+address = "0.0.0.0:8688"
+decoding.codec = "json"
+# Only Keep knows this password (secrets/vector_ingest_password)
+auth.username = "keep"
+auth.password = "SECRET[hydra.ingest_password]"
+
+# --- Zabbix alert states from the Keep workflow (internal, for MTTR) ----------
+[sources.keep_alert_events]
+type = "http_server"
+address = "0.0.0.0:8689"
+decoding.codec = "json"
+# Only Keep knows this password (secrets/vector_ingest_password)
+auth.username = "keep"
+auth.password = "SECRET[hydra.ingest_password]"
+
+# =============================================================================
+#  TRANSFORMS
+# =============================================================================
+
+# --- Normalizing all logs into the shared schema of the hydra.logs table -----
+[transforms.normalize_logs]
+type = "remap"
+# log_guard (generated at start by vector-entrypoint.sh): allowed senders + rate limit
+inputs = ["log_guard"]
+# Broken events are not lost silently — they go to "normalize_logs.dropped" and are counted
+drop_on_error = true
+reroute_dropped = true
+source = '''
+  # --- Event time (UTC). If missing or invalid: the receive time ------------------
+  ts = now()
+  if is_timestamp(.timestamp) {
+    ts = timestamp!(.timestamp)
+  } else if is_string(.timestamp) {
+    ts = parse_timestamp(string!(.timestamp), "%+") ?? ts
+  }
+
+  # --- Host: name from the syslog header, then the "host" field, finally the sender IP ---
+  # string() returns an error for null/non-string, so "??" moves to the next option;
+  # empty strings are skipped explicitly.
+  host = string(.hostname) ?? ""
+  if host == "" { host = string(.host) ?? "" }
+  if host == "" { host = string(.source_ip) ?? "" }
+  if host == "" { host = "unknown" }
+
+  # --- Application / process -------------------------------------------------------
+  app = string(.appname) ?? ""
+  if app == "" { app = string(.app) ?? "" }
+
+  # --- Severity: syslog name or number → number 0-7 (RFC 5424) ----------------
+  # An unknown or missing severity is treated as NOTICE (5) — it is kept.
+  sev_map = {
+    "emerg": 0, "emergency": 0, "panic": 0,
+    "alert": 1,
+    "crit": 2, "critical": 2,
+    "err": 3, "error": 3,
+    "warning": 4, "warn": 4,
+    "notice": 5,
+    "info": 6, "informational": 6,
+    "debug": 7
+  }
+  sev_num = 5
+  if is_integer(.severity) {
+    sev_num = int!(.severity)
+  } else if is_string(.severity) {
+    sev_txt = downcase(string!(.severity))
+    sev_num = int(get(sev_map, [sev_txt]) ?? null) ?? (to_int(sev_txt) ?? 5)
+  }
+  if sev_num < 0 || sev_num > 7 { sev_num = 5 }
+  sev_names = ["emerg", "alert", "crit", "err", "warning", "notice", "info", "debug"]
+  sev_name = string(get(sev_names, [sev_num]) ?? "notice") ?? "notice"
+
+  # --- Build a NEW event with only the table columns (nothing extra) -----------
+  . = {
+    "timestamp":     format_timestamp!(ts, format: "%Y-%m-%d %H:%M:%S%.3f", timezone: "UTC"),
+    "host":          slice!(host, 0, 255),
+    "source_ip":     string(.source_ip) ?? "",
+    "app":           app,
+    "facility":      string(.facility) ?? "",
+    "severity":      sev_num,
+    "severity_name": sev_name,
+    "message":       string(.message) ?? encode_json(.),
+    "source_type":   string(.source_type) ?? "unknown"
+  }
+'''
+
+# --- NOISE FILTER: [transforms.drop_noise] is written at start by vector-entrypoint.sh
+#     from LOG_MIN_SEVERITY in .env (default info: keeps emerg … info, drops debug).
+
+# --- AI reports: allowed fields only, limited length -------------------------
+[transforms.normalize_ai_reports]
+type = "remap"
+inputs = ["keep_ai_reports"]
+drop_on_error = true
+reroute_dropped = true
+source = '''
+  . = {
+    "alert_fingerprint": to_string(.alert_fingerprint) ?? "",
+    "alert_name":        to_string(.alert_name) ?? "",
+    "alert_source":      to_string(.alert_source) ?? "zabbix",
+    "zabbix_event_id":   to_string(.zabbix_event_id) ?? "",
+    "zabbix_trigger_id": to_string(.zabbix_trigger_id) ?? "",
+    "host":              to_string(.host) ?? "",
+    "host_ip":           to_string(.host_ip) ?? "",
+    "severity":          to_string(.severity) ?? "",
+    "environment":       to_string(.environment) ?? "",
+    "alert_started_at":  to_string(.alert_started_at) ?? "",
+    "alert_description": to_string(.alert_description) ?? "",
+    "ai_analysis":       to_string(.ai_analysis) ?? "",
+    "ai_model":          to_string(.ai_model) ?? "",
+    "ai_tool_calls":     to_string(.ai_tool_calls) ?? "",
+    "notified_to":       to_string(.notified_to) ?? ""
+  }
+  # Investigation trace: at most 20 000 characters (list of tools and queries, no results)
+  .ai_tool_calls = truncate(strip_whitespace(.ai_tool_calls), 20000)
+  # The ClickHouse column is DateTime64 — an empty string is replaced with the receive time
+  if .alert_started_at == "" {
+    .alert_started_at = format_timestamp!(now(), format: "%Y-%m-%d %H:%M:%S%.3f", timezone: "UTC")
+  }
+'''
+
+# --- Log sources: "seen in this minute" per device, BEFORE the noise filter ---
+# Used to detect devices that stopped sending logs (see
+# hydra.log_sources). A separate branch: it does not change the events of the main flow.
+[transforms.log_source_minute]
+type = "remap"
+inputs = ["normalize_logs"]
+source = '''
+  . = {
+    "minute":    format_timestamp!(now(), format: "%Y-%m-%d %H:%M:00", timezone: "UTC"),
+    "host":      to_string(.host) ?? "unknown",
+    "source_ip": to_string(.source_ip) ?? "",
+    "events":    1
+  }
+'''
+
+[transforms.log_sources_per_minute]
+type = "reduce"
+inputs = ["log_source_minute"]
+group_by = ["host", "minute"]
+# A group (device + minute) closes ~70 s after its last event
+expire_after_ms = 70000
+merge_strategies.events = "sum"
+merge_strategies.source_ip = "retain"
+
+# --- Alert states: allowed fields only ----------------------------------------
+[transforms.normalize_alert_events]
+type = "remap"
+inputs = ["keep_alert_events"]
+drop_on_error = true
+reroute_dropped = true
+source = '''
+  . = {
+    "alert_fingerprint": to_string(.alert_fingerprint) ?? "",
+    "zabbix_event_id":   to_string(.zabbix_event_id) ?? "",
+    "zabbix_trigger_id": to_string(.zabbix_trigger_id) ?? "",
+    "alert_name":        to_string(.alert_name) ?? "",
+    "host":              to_string(.host) ?? "",
+    "host_ip":           to_string(.host_ip) ?? "",
+    "severity":          to_string(.severity) ?? "",
+    "zabbix_severity":   downcase(to_string(.zabbix_severity) ?? ""),
+    "status":            to_string(.status) ?? "",
+    "update_action":     truncate(to_string(.update_action) ?? "", 200),
+    "event_ack":         to_string(.event_ack) ?? "",
+    "ack_user":          truncate(to_string(.ack_user) ?? "", 128),
+    "environment":       to_string(.environment) ?? "",
+    "event_time":        to_string(.event_time) ?? ""
+  }
+  # Unrendered macros ("{EVENT.ACK.STATUS}", "{USER.FULLNAME}") → empty
+  if starts_with(.event_ack, "{") { .event_ack = "" }
+  if starts_with(.ack_user, "{") { .ack_user = "" }
+  if starts_with(.update_action, "{") { .update_action = "" }
+  # Only Zabbix level names; anything else (empty, "None", unrendered template) → derive from the Keep level
+  zs = .zabbix_severity
+  if !includes(["not classified", "information", "warning", "average", "high", "disaster"], zs) {
+    sev = downcase(.severity)
+    .zabbix_severity = if sev == "critical" { "disaster" } else if sev == "high" { "high" } else if sev == "warning" { "warning" } else if sev == "info" { "information" } else { "not classified" }
+  }
+  if .event_time == "" {
+    .event_time = format_timestamp!(now(), format: "%Y-%m-%d %H:%M:%S%.3f", timezone: "UTC")
+  }
+'''
+
+# --- Broken events: only a warning in the Vector log (no data) -----------------
+[transforms.dropped_events_counter]
+type = "remap"
+inputs = [
+  "normalize_logs.dropped",
+  "normalize_ai_reports.dropped",
+  "normalize_alert_events.dropped",
+]
+source = '''
+  . = { "hydra_dropped_event": true, "metadata": %vector.dropped }
+'''
+
+[sinks.dropped_events_log]
+type = "console"
+inputs = ["dropped_events_counter"]
+encoding.codec = "json"
+
+# =============================================================================
+#  OUTPUTS — ClickHouse on the Storage server (or the local one)
+# =============================================================================
+
+# --- hydra.logs ------------------------------------------------------------------
+[sinks.clickhouse_logs]
+type = "clickhouse"
+inputs = ["drop_noise"]
+endpoint = "SECRET[hydra.clickhouse_endpoint]"
+database = "hydra"
+table = "logs"
+compression = "gzip"
+skip_unknown_fields = true
+date_time_best_effort = true
+auth.strategy = "basic"
+auth.user = "hydra_writer"
+auth.password = "SECRET[hydra.clickhouse_writer_password]"
+# Batch: 10 seconds or 5000 events — whichever comes first
+batch.max_events = 5000
+batch.timeout_secs = 10
+# Retries on error (Storage server restart, network)
+request.retry_attempts = 1000
+request.retry_initial_backoff_secs = 2
+request.retry_max_duration_secs = 60
+request.timeout_secs = 60
+# Disk buffer — logs survive a Storage server outage
+buffer.type = "disk"
+buffer.max_size = 1073741824
+buffer.when_full = "block"
+healthcheck.enabled = true
+
+# --- hydra.ai_reports --------------------------------------------------------------
+[sinks.clickhouse_ai_reports]
+type = "clickhouse"
+inputs = ["normalize_ai_reports"]
+endpoint = "SECRET[hydra.clickhouse_endpoint]"
+database = "hydra"
+table = "ai_reports"
+compression = "gzip"
+skip_unknown_fields = true
+date_time_best_effort = true
+auth.strategy = "basic"
+auth.user = "hydra_writer"
+auth.password = "SECRET[hydra.clickhouse_writer_password]"
+# There are few reports — send fast (every 2 s), so they show up in Superset at once
+batch.max_events = 500
+batch.timeout_secs = 2
+request.retry_attempts = 1000
+request.retry_initial_backoff_secs = 2
+request.retry_max_duration_secs = 60
+buffer.type = "disk"
+buffer.max_size = 268435488
+buffer.when_full = "block"
+healthcheck.enabled = true
+
+# --- hydra.log_sources (log source activity) --------------------------------------
+# Side output: if the table does not exist or ClickHouse is down, these records are
+# DROPPED (drop_newest) — the main log flow never waits for them.
+[sinks.clickhouse_log_sources]
+type = "clickhouse"
+inputs = ["log_sources_per_minute"]
+endpoint = "SECRET[hydra.clickhouse_endpoint]"
+database = "hydra"
+table = "log_sources"
+compression = "gzip"
+skip_unknown_fields = true
+date_time_best_effort = true
+auth.strategy = "basic"
+auth.user = "hydra_writer"
+auth.password = "SECRET[hydra.clickhouse_writer_password]"
+batch.max_events = 5000
+batch.timeout_secs = 30
+request.retry_attempts = 3
+buffer.type = "memory"
+buffer.max_events = 20000
+buffer.when_full = "drop_newest"
+healthcheck.enabled = false
+
+# --- hydra.alert_events ------------------------------------------------------------
+# Test messages from Zabbix (the "Test" button: {EVENT.ID} not filled in) are not stored
+[transforms.real_alert_events]
+type = "filter"
+inputs = ["normalize_alert_events"]
+condition = '''match(string!(.zabbix_event_id), r'^[0-9]+$')'''
+
+[sinks.clickhouse_alert_events]
+type = "clickhouse"
+inputs = ["real_alert_events"]
+endpoint = "SECRET[hydra.clickhouse_endpoint]"
+database = "hydra"
+table = "alert_events"
+compression = "gzip"
+skip_unknown_fields = true
+date_time_best_effort = true
+auth.strategy = "basic"
+auth.user = "hydra_writer"
+auth.password = "SECRET[hydra.clickhouse_writer_password]"
+batch.max_events = 5000
+batch.timeout_secs = 10
+request.retry_attempts = 1000
+request.retry_initial_backoff_secs = 2
+request.retry_max_duration_secs = 60
+buffer.type = "disk"
+buffer.max_size = 268435488
+buffer.when_full = "block"
+healthcheck.enabled = true

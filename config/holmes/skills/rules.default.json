@@ -1,0 +1,289 @@
+{
+  "_comment": "Default rules of the standard skills (Settings -> Skills). Whole words, case-insensitive; '*' = any text. Your changes in the editor are stored in runtime/skills/state.json and win over these.",
+  "l2_network": {
+    "zabbix_templates": [
+      "Cisco*",
+      "Juniper*",
+      "Arista*",
+      "Aruba*",
+      "HP Comware*",
+      "Huawei*",
+      "Mikrotik*",
+      "Fortinet*",
+      "FortiGate*",
+      "Palo Alto*",
+      "Extreme*",
+      "Network interfaces*"
+    ],
+    "zabbix_groups": [
+      "Network*",
+      "Switch*",
+      "Router*",
+      "Firewall*"
+    ],
+    "alert_words": [
+      "Link down",
+      "Interface",
+      "ifOperStatus",
+      "BGP",
+      "OSPF",
+      "flapping",
+      "port-channel",
+      "STP",
+      "CRC"
+    ],
+    "inventory_role": [
+      "switch",
+      "router",
+      "firewall"
+    ]
+  },
+  "host_unreachable": {
+    "alert_words": [
+      "unavailable",
+      "unreachable",
+      "not available",
+      "no data",
+      "ICMP",
+      "ping",
+      "agent is not available",
+      "SNMP agent",
+      "has been restarted"
+    ]
+  },
+  "linux_server": {
+    "zabbix_templates": [
+      "Linux*"
+    ],
+    "zabbix_groups": [
+      "Linux*"
+    ],
+    "os_words": [
+      "Linux",
+      "Ubuntu",
+      "Debian",
+      "Red Hat",
+      "RHEL",
+      "CentOS",
+      "Rocky",
+      "Alma",
+      "SUSE",
+      "Oracle Linux"
+    ]
+  },
+  "windows_server": {
+    "zabbix_templates": [
+      "Windows*"
+    ],
+    "zabbix_groups": [
+      "Windows*"
+    ],
+    "os_words": [
+      "Windows"
+    ]
+  },
+  "disk_space": {
+    "alert_words": [
+      "disk space",
+      "space is low",
+      "free space",
+      "filesystem",
+      "inodes",
+      "read-only",
+      "volume",
+      "FS ["
+    ]
+  },
+  "postgresql": {
+    "zabbix_templates": [
+      "PostgreSQL*"
+    ],
+    "zabbix_tags": [
+      "service:postgres",
+      "service:postgresql",
+      "component:postgresql"
+    ],
+    "alert_words": [
+      "PostgreSQL",
+      "pgsql",
+      "postgres"
+    ]
+  },
+  "mssql": {
+    "zabbix_templates": [
+      "MSSQL*",
+      "Microsoft SQL*"
+    ],
+    "zabbix_tags": [
+      "service:mssql",
+      "component:mssql"
+    ],
+    "alert_words": [
+      "MSSQL",
+      "SQL Server",
+      "MSSQLSERVER",
+      "availability group"
+    ]
+  },
+  "web_service": {
+    "zabbix_templates": [
+      "Nginx*",
+      "Apache*",
+      "IIS*",
+      "Tomcat*",
+      "Website*",
+      "HAProxy*",
+      "F5*"
+    ],
+    "alert_words": [
+      "HTTP",
+      "web scenario",
+      "certificate",
+      "SSL",
+      "TLS",
+      "response time",
+      "5xx",
+      "nginx",
+      "apache",
+      "IIS"
+    ]
+  },
+  "vmware": {
+    "zabbix_templates": [
+      "VMware*"
+    ],
+    "inventory_kind": [
+      "vm",
+      "esxi"
+    ],
+    "alert_words": [
+      "VMware",
+      "ESXi",
+      "vCenter",
+      "datastore",
+      "snapshot",
+      "hypervisor",
+      "balloon",
+      "CPU ready"
+    ]
+  },
+  "kubernetes": {
+    "zabbix_templates": [
+      "Kubernetes*",
+      "OpenShift*"
+    ],
+    "alert_words": [
+      "Kubernetes",
+      "pod",
+      "kubelet",
+      "NotReady",
+      "CrashLoop",
+      "deployment",
+      "namespace"
+    ]
+  },
+  "hardware_oob": {
+    "zabbix_templates": [
+      "*iDRAC*",
+      "*iLO*",
+      "*XCC*",
+      "Lenovo*",
+      "Supermicro*",
+      "IPMI*",
+      "Redfish*",
+      "Dell*",
+      "HPE*",
+      "Cisco UCS*"
+    ],
+    "alert_words": [
+      "power supply",
+      "PSU",
+      "fan",
+      "temperature",
+      "ECC",
+      "memory error",
+      "RAID",
+      "virtual disk",
+      "physical disk",
+      "RAID battery",
+      "overall system",
+      "BBU",
+      "cache battery"
+    ]
+  },
+  "power_cooling": {
+    "zabbix_templates": [
+      "APC*",
+      "Eaton*",
+      "Vertiv*",
+      "Liebert*",
+      "Schneider*",
+      "Riello*",
+      "*UPS*",
+      "*PDU*",
+      "*CRAC*",
+      "*Environment*"
+    ],
+    "inventory_role": [
+      "UPS",
+      "PDU",
+      "CRAC",
+      "CRAH",
+      "chiller",
+      "generator",
+      "sensor"
+    ],
+    "alert_words": [
+      "on battery",
+      "UPS",
+      "PDU",
+      "runtime",
+      "overload",
+      "humidity",
+      "leak",
+      "generator",
+      "input power",
+      "cooling"
+    ]
+  },
+  "storage": {
+    "zabbix_templates": [
+      "NetApp*",
+      "Pure*",
+      "Dell EMC*",
+      "*PowerStore*",
+      "*Unity*",
+      "HPE 3PAR*",
+      "HPE Primera*",
+      "HPE MSA*",
+      "Ceph*",
+      "Brocade*",
+      "Cisco MDS*",
+      "Huawei OceanStor*"
+    ],
+    "inventory_role": [
+      "storage",
+      "SAN",
+      "NAS",
+      "fc switch"
+    ],
+    "alert_words": [
+      "latency",
+      "aggregate",
+      "LUN",
+      "OSD",
+      "Ceph",
+      "FC port",
+      "takeover",
+      "rebuild"
+    ]
+  },
+  "metric_anomaly": {
+    "zabbix_tags": [
+      "hydra:anomaly"
+    ],
+    "alert_words": [
+      "Unusual"
+    ]
+  }
+}

@@ -1,0 +1,181 @@
+# =============================================================================
+#  Authelia 4.39 — SSO for Hydra AIOps (Active Directory)
+# =============================================================================
+#  - Templates {{ env "..." }} are enabled (X_AUTHELIA_CONFIG_FILTERS=template).
+#  - There are NO passwords in this file. All secrets come from /run/secrets through
+#    AUTHELIA_*_FILE variables (see docker-compose.yml).
+#  - Only members of the groups LDAP_USERS_GROUP and LDAP_ADMINS_GROUP have access
+#    (AD groups, or the groups of the local admin account until AD is set up).
+# =============================================================================
+
+theme: auto
+
+server:
+  address: 'tcp://:9091/'
+  endpoints:
+    authz:
+      # Traefik checks ONLY the Hydra session (cookie). The "Authorization" header
+      # is NOT treated as an Authelia sign-in but passes through to the tool — needed for
+      # StackStorm (Basic auth on /auth/tokens), Rundeck/NetBox API tokens etc.
+      forward-auth-session:
+        implementation: 'ForwardAuth'
+        authn_strategies:
+          - name: 'CookieSession'
+
+log:
+  level: info
+  format: text
+
+# If AD uses an internal CA, put its certificate (.crt/.pem) into certs/trusted/
+certificates_directory: '/config/certificates/'
+
+totp:
+  issuer: 'Hydra AIOps'
+
+identity_validation:
+  reset_password:
+    # jwt_secret: loaded from AUTHELIA_IDENTITY_VALIDATION_RESET_PASSWORD_JWT_SECRET_FILE
+    jwt_lifespan: '5 minutes'
+
+# -----------------------------------------------------------------------------
+# Sign-in: Active Directory, or a local admin account until AD is set up
+# -----------------------------------------------------------------------------
+#  LDAP_URL or the AD account password empty (AD skipped) → file /config/users.yml with
+#  one administrator (password: secrets/authelia_local_admin_password,
+#  shown by option 4). Once you enter AD (option 1), only AD is used.
+authentication_backend:
+  # Passwords are changed in AD, not in Hydra
+  password_reset:
+    disable: true
+{{- if and (env "LDAP_URL") (secret "/run/secrets/ldap_bind_password") }}
+  refresh_interval: '5 minutes'
+  ldap:
+    implementation: 'activedirectory'   # sAMAccountName, memberOf, disabled accounts are rejected
+    address: '{{ env "LDAP_URL" }}'
+    timeout: '5 seconds'
+    # ldap:// → StartTLS (the password never travels unencrypted); ldaps:// is TLS already
+    start_tls: {{ env "LDAP_START_TLS" }}
+    tls:
+      server_name: '{{ env "LDAP_TLS_SERVER_NAME" }}'
+      skip_verify: {{ env "LDAP_TLS_SKIP_VERIFY" }}
+      minimum_version: 'TLS1.2'
+    base_dn: '{{ env "LDAP_BASE_DN" }}'
+    user: '{{ env "LDAP_BIND_USER" }}'
+    # The password is read from the Docker secret at start (it is not in this file)
+    # (block |- : the password may contain any characters, including ' and ")
+    password: |-
+      {{ secret "/run/secrets/ldap_bind_password" }}
+{{- else }}
+  file:
+    path: '/config/users.yml'
+    # The portal's Users page edits this file; Authelia reloads it without a restart
+    watch: true
+{{- end }}
+
+# -----------------------------------------------------------------------------
+# Who may do what
+# -----------------------------------------------------------------------------
+access_control:
+  default_policy: 'deny'
+  rules:
+    # Keep -> portal only (inside Docker); never from a browser
+    - domain: 'portal.{{ env "HYDRA_DOMAIN" }}'
+      resources:
+        - '^/+internal.*$'
+      policy: 'deny'
+    # Portal: Settings, the Users page, inventory import and downloads (media type with the API key) SUPER ADMINS ONLY.
+    # Rules are checked in order: a super admin matches the first one, everyone else falls to "deny".
+    - domain: 'portal.{{ env "HYDRA_DOMAIN" }}'
+      resources:
+        - '^/+settings.*$'
+        - '^/+api/+settings.*$'
+        - '^/+api/+users.*$'
+        - '^/+api/+inventory.*$'
+        - '^/+downloads/.*$'
+      subject:
+        - 'group:{{ env "HYDRA_SUPERADMINS_GROUP" }}'
+      policy: '{{ if or (eq (env "HYDRA_2FA") "admin") (eq (env "HYDRA_2FA") "all") }}two_factor{{ else }}one_factor{{ end }}'
+    - domain: 'portal.{{ env "HYDRA_DOMAIN" }}'
+      resources:
+        - '^/+settings.*$'
+        - '^/+api/+settings.*$'
+        - '^/+api/+users.*$'
+        - '^/+api/+inventory.*$'
+        - '^/+downloads/.*$'
+      policy: 'deny'
+    # All Hydra tools: members of the two AD groups only, sign-in with the AD password.
+    # Two-factor (TOTP) is set with HYDRA_2FA in .env: off | admin | all (hydra update).
+    - domain:
+        - 'portal.{{ env "HYDRA_DOMAIN" }}'
+        - 'keep.{{ env "HYDRA_DOMAIN" }}'
+        - 'netbox.{{ env "HYDRA_DOMAIN" }}'
+        - 'superset.{{ env "HYDRA_DOMAIN" }}'
+      subject:
+        - 'group:{{ env "LDAP_USERS_GROUP" }}'
+        - 'group:{{ env "LDAP_ADMINS_GROUP" }}'
+        - 'group:{{ env "HYDRA_SUPERADMINS_GROUP" }}'
+      policy: '{{ if eq (env "HYDRA_2FA") "all" }}two_factor{{ else }}one_factor{{ end }}'
+    # Optional — Rundeck: L2/L3 run jobs, admins create them (ACL in Rundeck)
+    - domain: 'rundeck.{{ env "HYDRA_DOMAIN" }}'
+      subject:
+        - 'group:{{ env "LDAP_USERS_GROUP" }}'
+        - 'group:{{ env "LDAP_ADMINS_GROUP" }}'
+        - 'group:{{ env "HYDRA_SUPERADMINS_GROUP" }}'
+      policy: '{{ if or (eq (env "HYDRA_2FA") "admin") (eq (env "HYDRA_2FA") "all") }}two_factor{{ else }}one_factor{{ end }}'
+    # Optional — StackStorm: can change the infrastructure → ADMINISTRATORS ONLY
+    - domain: 'st2.{{ env "HYDRA_DOMAIN" }}'
+      subject:
+        - 'group:{{ env "LDAP_ADMINS_GROUP" }}'
+      policy: '{{ if or (eq (env "HYDRA_2FA") "admin") (eq (env "HYDRA_2FA") "all") }}two_factor{{ else }}one_factor{{ end }}'
+
+# -----------------------------------------------------------------------------
+# Sessions (the cookie is valid for all subdomains of HYDRA_DOMAIN)
+# -----------------------------------------------------------------------------
+session:
+  name: 'hydra_session'
+  same_site: 'lax'
+  inactivity: '1 hour'
+  expiration: '12 hours'
+  # -1 (a number, NO quotes) = "remember me" off; '-1' in quotes is read as a duration and fails
+  remember_me: -1
+  # secret: loaded from AUTHELIA_SESSION_SECRET_FILE
+  cookies:
+    - domain: '{{ env "HYDRA_DOMAIN" }}'
+      authelia_url: 'https://auth.{{ env "HYDRA_DOMAIN" }}'
+      default_redirection_url: 'https://portal.{{ env "HYDRA_DOMAIN" }}'
+  redis:
+    host: 'redis'
+    port: 6379
+    database_index: 4                   # 0/1 NetBox, 2/3 Superset, 4 Authelia
+    # password: loaded from AUTHELIA_SESSION_REDIS_PASSWORD_FILE
+
+# Protection against password guessing
+regulation:
+  max_retries: 5
+  find_time: '2 minutes'
+  ban_time: '15 minutes'
+
+# -----------------------------------------------------------------------------
+# Storage (PostgreSQL)
+# -----------------------------------------------------------------------------
+storage:
+  # encryption_key: loaded from AUTHELIA_STORAGE_ENCRYPTION_KEY_FILE
+  postgres:
+    address: 'tcp://{{ env "PG_HOST" }}:{{ env "PG_PORT" }}'
+    database: 'authelia'
+    username: 'authelia'
+    # password: loaded from AUTHELIA_STORAGE_POSTGRES_PASSWORD_FILE
+    timeout: '5 seconds'
+
+# -----------------------------------------------------------------------------
+# Notifications (needed only for 2FA registration)
+# -----------------------------------------------------------------------------
+# Default: written to a file inside the container (/data/notification.txt; hydra 2fa code).
+# For 2FA through email replace the block with:
+#   notifier:
+#     smtp:
+#       address: 'submission://smtp.example.lan:587'
+#       sender: 'Hydra AIOps <hydra-aiops@example.lan>'
+notifier:
+  filesystem:
+    filename: '/data/notification.txt'

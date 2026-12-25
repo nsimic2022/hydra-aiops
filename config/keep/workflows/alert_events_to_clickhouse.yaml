@@ -1,0 +1,51 @@
+# =============================================================================
+#  Keep workflow — archive of the Zabbix alert life cycle (for MTTR)
+# =============================================================================
+#  Every state change of a Zabbix alert (firing / acknowledged / resolved) is
+#  written to the ClickHouse table hydra.alert_events through Vector.
+#  From it the ClickHouse view hydra.v_incident_mttr computes the time to
+#  resolve (MTTR), which Superset shows on a dashboard.
+#
+#  This workflow does NOT call the AI — it runs for ALL severities and puts no load on
+#  AI server.
+# =============================================================================
+workflow:
+  id: hydra-alert-events-archive
+  name: "Hydra: Zabbix alert archive (MTTR)"
+  description: >-
+    Writes every Zabbix alert state change to ClickHouse (hydra.alert_events)
+    to compute MTTR and trends in Superset.
+  disabled: false
+
+  triggers:
+    - type: alert
+      cel: 'source.contains("zabbix")'
+
+  actions:
+    - name: archive-alert-event
+      provider:
+        type: http
+        with:
+          url: "http://vector:8689/"
+          method: POST
+          timeout: 30
+          headers:
+            Content-Type: "application/json"
+            Authorization: "Basic __HYDRA_VECTOR_INGEST_BASIC__"
+          body:
+            alert_fingerprint: "{{ alert.fingerprint }}"
+            zabbix_event_id: "{{ alert.id }}"
+            zabbix_trigger_id: "{{ alert.triggerId }}"
+            alert_name: "{{{ alert.name }}}"
+            host: "{{ alert.hostname }}"
+            host_ip: "{{ alert.ip_address }}"
+            severity: "{{ alert.severity }}"
+            # Original Zabbix level (Not classified … Disaster) — sent by the Hydra webhook
+            zabbix_severity: "{{ alert.zabbixSeverity }}"
+            status: "{{ alert.status }}"
+            # Zabbix problem updates (Hydra webhook): original action, ack state, who did it
+            update_action: "{{ alert.hydraAction }}"
+            event_ack: "{{ alert.event_ack }}"
+            ack_user: "{{{ alert.ackUser }}}"
+            environment: "{{ alert.environment }}"
+            event_time: "{{ alert.lastReceived }}"

@@ -1,0 +1,67 @@
+# =============================================================================
+#  Traefik v3 — STATIC configuration (Hydra server)
+# =============================================================================
+#  - The only way into the system: HTTPS :443 (HTTP :80 only redirects to HTTPS).
+#  - Routes, middlewares and certificates are in dynamic.yml (file provider).
+#  - The Docker socket is NOT used (smaller attack surface).
+#  - The dashboard is off.
+# =============================================================================
+
+global:
+  checkNewVersion: false        # air-gapped: no connections to the internet
+  sendAnonymousUsage: false
+
+log:
+  level: INFO
+  format: common
+
+accessLog:
+  # The access log goes to stdout (see: docker compose logs traefik)
+  bufferingSize: 100
+  fields:
+    headers:
+      defaultMode: drop          # do not log headers (they may contain tokens)
+
+api:
+  dashboard: false
+  insecure: false
+
+ping:
+  entryPoint: ping               # used by the healthcheck ("traefik healthcheck --ping")
+
+entryPoints:
+  web:
+    address: ":80"
+    http:
+      redirections:
+        entryPoint:
+          to: websecure
+          scheme: https
+          permanent: true
+
+  websecure:
+    address: ":443"
+    http:
+      tls: {}
+    transport:
+      respondingTimeouts:
+        # readTimeout: reading the REQUEST (uploads, large Superset queries)
+        readTimeout: 300s
+        # writeTimeout: the whole RESPONSE. An AI chat answer is one long stream: up to
+        # 15 min in the queue + AI_MAX_RUN_MINUTES (30) on a CPU model. 300 s cut it off
+        # ("Error in input stream" in the browser).
+        writeTimeout: 3600s
+        idleTimeout: 180s
+
+  ping:
+    # Internal port for the healthcheck only; NOT published on the host
+    address: "127.0.0.1:8082"
+
+providers:
+  file:
+    directory: /etc/traefik/dynamic
+    watch: true
+
+serversTransport:
+  # All backend services are on internal Docker networks and use plain HTTP
+  insecureSkipVerify: false

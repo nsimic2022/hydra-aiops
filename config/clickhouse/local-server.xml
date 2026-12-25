@@ -1,0 +1,21 @@
+<!--
+  Hydra AIOps — lokalni ClickHouse (profil "localch")
+  The container is only on the isolated network hydra_data; the port is NOT published on the host.
+-->
+<clickhouse>
+    <listen_host>0.0.0.0</listen_host>
+    <!-- No error reports or telemetry leave the server (air-gapped) -->
+    <send_crash_reports>
+        <enabled>false</enabled>
+    </send_crash_reports>
+    <!-- Fewer server logs -->
+    <logger>
+        <level>warning</level>
+        <size>100M</size>
+        <count>5</count>
+    </logger>
+    <!-- System tables with query logs: keep only 7 days -->
+    <query_log>
+        <ttl>event_date + INTERVAL 7 DAY DELETE</ttl>
+    </query_log>
+</clickhouse>

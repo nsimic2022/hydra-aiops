@@ -1,0 +1,40 @@
+# =============================================================================
+#  HolmesGPT 0.49 — main configuration (Hydra AIOps)
+# =============================================================================
+#  Model, API address and context limits come from environment variables
+#  (MODEL, OPENAI_API_BASE, OVERRIDE_MAX_CONTENT_SIZE, OVERRIDE_MAX_OUTPUT_TOKEN)
+#  — see docker-compose.yml.
+# =============================================================================
+
+# Maximum number of steps (tool calls) per investigation.
+# Qwen3.6-35B-A3B is fast (3B active parameters), but long loops increase
+# the risk of broken tool calls — 30 is a good balance (AI_MAX_STEPS overrides it).
+max_steps: 30
+
+# Hydra tools: Zabbix, NetBox (HTTP, allowed methods only) and ClickHouse (read-only SQL)
+custom_toolsets:
+  - /etc/holmes/custom_toolsets.yaml
+
+# Hydra "skills" (formerly runbooks) — <name>/SKILL.md
+custom_skill_paths:
+  - /etc/holmes/skills
+
+# Built-in tools — everything that writes or goes to the internet is turned off explicitly
+toolsets:
+  # Running shell commands — OFF (zero-trust, read-only)
+  bash:
+    enabled: false
+  # Downloading web pages — OFF (air-gapped)
+  internet:
+    enabled: false
+  # Commercial Robusta platform — not used
+  robusta:
+    enabled: false
+  # Prometheus does not exist in this architecture (metrics are in Zabbix)
+  prometheus/metrics:
+    enabled: false
+  # Kubernetes — read-only; works only when a read-only kubeconfig exists
+  kubernetes/core:
+    enabled: true
+  kubernetes/logs:
+    enabled: true

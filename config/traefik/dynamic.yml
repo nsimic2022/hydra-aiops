@@ -1,0 +1,223 @@
+# =============================================================================
+#  Traefik v3 — DYNAMIC configuration (routes, middlewares, TLS)
+# =============================================================================
+#  This file uses Go templates: {{ env "HYDRA_DOMAIN" }} is filled in from the
+#  environment variables of the Traefik container (see docker-compose.yml).
+#
+#  Addresses (example HYDRA_DOMAIN=hydra.example.lan):
+#    https://portal.hydra.example.lan    → Hydra portal (incidents, AI chat, system map)
+#    https://st2.hydra.example.lan       → StackStorm (OPTIONAL, HYDRA_MODULES)
+#    https://rundeck.hydra.example.lan   → Rundeck (OPTIONAL, HYDRA_MODULES)
+#    https://auth.hydra.example.lan      → Authelia (sign-in)
+#    https://keep.hydra.example.lan      → Keep UI
+#    https://netbox.hydra.example.lan    → NetBox (only if NETBOX_MODE=local)
+#    https://superset.hydra.example.lan  → Superset
+#    https://keep-api.hydra.example.lan/alerts/event/zabbix → receiving the Zabbix webhook
+#
+#  HolmesGPT and the internal Vector ports have NO route on purpose.
+# =============================================================================
+{{ $domain := env "HYDRA_DOMAIN" }}
+http:
+  routers:
+
+    # --- Authelia sign-in page (public, no forward-auth) ----------------------
+    authelia:
+      rule: "Host(`auth.{{ $domain }}`)"
+      entryPoints: [websecure]
+      middlewares: [strip-identity-headers, security-headers]
+      service: authelia
+      tls: {}
+
+    # --- Portal ---------------------------------------------------------------
+    portal:
+      rule: "Host(`portal.{{ $domain }}`)"
+      entryPoints: [websecure]
+      middlewares: [strip-identity-headers, authelia, security-headers]
+      service: portal
+      tls: {}
+
+    # --- Keep UI --------------------------------------------------------------
+    keep:
+      rule: "Host(`keep.{{ $domain }}`)"
+      entryPoints: [websecure]
+      middlewares: [strip-identity-headers, authelia, security-headers]
+      service: keep-ui
+      tls: {}
+
+    # --- Keep API: ONLY receiving the Zabbix webhook -------------------------
+    # No SSO (Zabbix is not a user), but:
+    #   1) only the IPs of the Zabbix server/proxies are allowed (ipAllowList)
+    #   2) only the path /alerts/event/zabbix is allowed
+    #   3) Keep checks X-API-KEY (secrets/keep_zabbix_api_key)
+    #   4) Remote-* headers are removed so nobody can fake an identity
+    keep-zabbix-webhook:
+      rule: "Host(`keep-api.{{ $domain }}`) && PathPrefix(`/alerts/event/zabbix`) && Method(`POST`)"
+      entryPoints: [websecure]
+      middlewares: [strip-identity-headers, zabbix-only, webhook-ratelimit, security-headers]
+      service: keep-api
+      tls: {}
+
+{{- if eq (env "NETBOX_MODE") "local" }}
+    # --- NetBox (only when the NetBox container runs on the Hydra server) ------
+    netbox:
+      rule: "Host(`netbox.{{ $domain }}`)"
+      entryPoints: [websecure]
+      middlewares: [strip-identity-headers, authelia, security-headers]
+      service: netbox
+      tls: {}
+{{- end }}
+
+{{- if contains "stackstorm" (env "HYDRA_MODULES") }}
+    # --- StackStorm (optional) -------------------------------------------------
+    stackstorm:
+      rule: "Host(`st2.{{ $domain }}`)"
+      entryPoints: [websecure]
+      middlewares: [strip-identity-headers, authelia, security-headers]
+      service: stackstorm
+      tls: {}
+{{- end }}
+{{- if contains "rundeck" (env "HYDRA_MODULES") }}
+    # --- Rundeck (optional) ----------------------------------------------------
+    rundeck:
+      rule: "Host(`rundeck.{{ $domain }}`)"
+      entryPoints: [websecure]
+      middlewares: [strip-identity-headers, authelia, security-headers]
+      service: rundeck
+      tls: {}
+{{- end }}
+
+    # --- Superset -------------------------------------------------------------
+    superset:
+      rule: "Host(`superset.{{ $domain }}`)"
+      entryPoints: [websecure]
+      middlewares: [strip-identity-headers, authelia, security-headers]
+      service: superset
+      tls: {}
+
+  middlewares:
+
+    # Removes identity headers sent by the CLIENT. If the user is
+    # signed in, Authelia then sets them again (authResponseHeaders).
+    # Without this anybody could send "Remote-User: admin" directly.
+    strip-identity-headers:
+      headers:
+        customRequestHeaders:
+          Remote-User: ""
+          Remote-Groups: ""
+          Remote-Email: ""
+          Remote-Name: ""
+          X-Forwarded-User: ""
+          X-Forwarded-Email: ""
+          X-Forwarded-Groups: ""
+
+    # SSO: every request is checked with Authelia
+    authelia:
+      forwardAuth:
+        address: "http://authelia:9091/api/authz/forward-auth-session"
+        trustForwardHeader: true
+        maxResponseBodySize: 8192
+        authResponseHeaders:
+          - Remote-User
+          - Remote-Groups
+          - Remote-Email
+          - Remote-Name
+
+    # Security headers. The CSP contains ONLY frame-ancestors (allows
+    # embedding in an iFrame only from the same domain/portal) and does not change
+    # the other CSP policies the applications set themselves.
+    security-headers:
+      headers:
+        stsSeconds: 31536000
+        stsIncludeSubdomains: true
+        forceSTSHeader: true
+        contentTypeNosniff: true
+        referrerPolicy: "same-origin"
+        customFrameOptionsValue: "SAMEORIGIN"
+        contentSecurityPolicy: "frame-ancestors 'self' https://portal.{{ $domain }}"
+        permissionsPolicy: "camera=(), microphone=(), geolocation=(), payment=(), usb=()"
+        customResponseHeaders:
+          Server: ""
+          X-Powered-By: ""
+
+    # Only the Zabbix server(s) may send the webhook
+    zabbix-only:
+      ipAllowList:
+        sourceRange:
+{{- /* Empty (Zabbix not set up yet) = webhook closed for everyone except the host itself */}}
+{{- range $cidr := splitList "," (env "ZABBIX_SOURCE_CIDRS" | default "127.0.0.1/32") }}
+          - "{{ trim $cidr }}"
+{{- end }}
+
+    # Flood protection for webhooks (e.g. a misconfigured Zabbix action)
+    webhook-ratelimit:
+      rateLimit:
+        average: 50
+        period: 1s
+        burst: 200
+
+  services:
+    authelia:
+      loadBalancer:
+        servers:
+          - url: "http://authelia:9091"
+    portal:
+      loadBalancer:
+        servers:
+          - url: "http://portal:8080"
+    keep-ui:
+      loadBalancer:
+        servers:
+          - url: "http://keep-ui:3000"
+    keep-api:
+      loadBalancer:
+        servers:
+          - url: "http://keep-api:8080"
+{{- if eq (env "NETBOX_MODE") "local" }}
+    netbox:
+      loadBalancer:
+        servers:
+          - url: "http://netbox:8080"
+{{- end }}
+    superset:
+      loadBalancer:
+        servers:
+          - url: "http://superset:8088"
+{{- if contains "stackstorm" (env "HYDRA_MODULES") }}
+    stackstorm:
+      loadBalancer:
+        servers:
+          - url: "http://st2web:80"
+{{- end }}
+{{- if contains "rundeck" (env "HYDRA_MODULES") }}
+    rundeck:
+      loadBalancer:
+        servers:
+          - url: "http://rundeck:4440"
+{{- end }}
+
+# -----------------------------------------------------------------------------
+# TLS — internal certificate (wildcard *.HYDRA_DOMAIN)
+#   certs/hydra.crt  — certificate (+ internal CA chain)
+#   certs/hydra.key  — private key
+# install.sh creates an internal CA and a certificate unless you provide your own.
+# -----------------------------------------------------------------------------
+tls:
+  certificates:
+    - certFile: /certs/hydra.crt
+      keyFile: /certs/hydra.key
+  stores:
+    default:
+      defaultCertificate:
+        certFile: /certs/hydra.crt
+        keyFile: /certs/hydra.key
+  options:
+    default:
+      minVersion: VersionTLS12
+      sniStrict: true
+      cipherSuites:
+        - TLS_ECDHE_ECDSA_WITH_AES_256_GCM_SHA384
+        - TLS_ECDHE_RSA_WITH_AES_256_GCM_SHA384
+        - TLS_ECDHE_ECDSA_WITH_CHACHA20_POLY1305
+        - TLS_ECDHE_RSA_WITH_CHACHA20_POLY1305
+        - TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256
+        - TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256

@@ -1,0 +1,1278 @@
+# =============================================================================
+#  HYDRA AIOps — Hydra server (Docker Compose)
+# =============================================================================
+#  Start:        ./install.sh  (option 1)   or   docker compose up -d   (hydra start)
+#  Requires:     Docker Engine 24+ and Docker Compose v2.24+
+#
+#  Networks:
+#    hydra_edge      — Traefik and applications; outgoing traffic to the AI server,
+#                      Storage server, Zabbix, AD, SMTP and the K8s API.
+#    hydra_internal  — internal: true (NO way out of the host). Only PostgreSQL,
+#                      Redis and the applications that use them.
+#    hydra_automation— internal: true. Only for the optional StackStorm: its
+#                      MongoDB, RabbitMQ and Redis are separated from the rest of Hydra.
+#    hydra_data      — internal: true. Optional local ClickHouse and local LLM.
+#    hydra_jobs      — Rundeck and StackStorm runners (out to devices only); hydra_rundeck — internal.
+#  Profiles (COMPOSE_PROFILES in .env, chosen by install.sh):
+#    localdb      — PostgreSQL container (leave out if the database is on a DB server)
+#    localnetbox  — NetBox container (leave out if you already have a NetBox server)
+#    stackstorm   — OPTIONAL: StackStorm (event-driven automation)
+#    rundeck      — OPTIONAL: Rundeck (push-button runbooks with approval)
+#    localch      — OPTIONAL: ClickHouse on the Hydra server (instead of a Storage server)
+#    localvllm / localollama / localollamacpu — OPTIONAL: LLM on the Hydra server
+#
+#  Secrets: all passwords and keys are files in ./secrets/ (folder chmod 700) and go
+#          into the containers only as Docker Secrets (/run/secrets/<name>).
+#          For images that do not read *_FILE variables a small wrapper
+#          script loads the secret from /run/secrets only at start.
+# =============================================================================
+
+name: ${COMPOSE_PROJECT_NAME:-hydra-aiops}
+
+# -----------------------------------------------------------------------------
+# Shared settings (YAML anchors)
+# -----------------------------------------------------------------------------
+x-logging: &default-logging
+  driver: json-file
+  options:
+    max-size: "20m"
+    max-file: "5"
+
+x-hardening: &hardening
+  restart: unless-stopped
+  logging: *default-logging
+  security_opt:
+    - no-new-privileges:true
+
+# Local Ollama (the GPU and CPU variants share everything except the GPU reservation)
+x-ollama: &ollama-base
+  restart: unless-stopped
+  logging: *default-logging
+  security_opt:
+    - no-new-privileges:true
+  image: ${OLLAMA_IMAGE:-docker.io/ollama/ollama:0.40.19}
+  environment:
+    TZ: ${TZ:-UTC}
+    OLLAMA_HOST: 0.0.0.0:11434
+    # Without this Ollama uses a small context and HolmesGPT loses part of the data
+    OLLAMA_CONTEXT_LENGTH: ${AI_MAX_CONTEXT:-131072}
+    OLLAMA_KEEP_ALIVE: "-1"
+    # Every parallel request reserves the whole context in RAM: 1 on CPU (install.sh)
+    OLLAMA_NUM_PARALLEL: ${OLLAMA_NUM_PARALLEL:-4}
+    OLLAMA_NOPRUNE: "1"
+    # Less memory per request and faster on CPU (falls back by itself if a model cannot use it)
+    OLLAMA_FLASH_ATTENTION: ${OLLAMA_FLASH_ATTENTION:-1}
+    OLLAMA_KV_CACHE_TYPE: ${OLLAMA_KV_CACHE_TYPE:-q8_0}
+  volumes:
+    - ./models/ollama:/root/.ollama
+  healthcheck:
+    test: ["CMD", "ollama", "list"]
+    interval: 30s
+    timeout: 10s
+    retries: 5
+    start_period: 60s
+  networks:
+    hydra_data:
+      aliases: [llm]
+
+x-pg-dependency: &pg-dependency
+  postgres:
+    condition: service_healthy
+    # If PostgreSQL is on an external DB server (profile "localdb" off),
+    # this dependency is skipped.
+    required: false
+
+# NetBox and netbox-worker share the same configuration
+x-netbox: &netbox-base
+  <<: *hardening
+  image: ${NETBOX_IMAGE}
+  # Profile "localnetbox": leave it out (see COMPOSE_PROFILES) if HolmesGPT
+  # uses an existing NetBox outside Docker (NETBOX_URL in .env)
+  profiles: ["localnetbox"]
+  user: "netbox:root"
+  environment: &netbox-env
+    TZ: ${TZ:-UTC}
+    # --- Database and Redis ---
+    DB_HOST: ${PG_HOST:-postgres}
+    DB_PORT: ${PG_PORT:-5432}
+    DB_NAME: netbox
+    DB_USER: netbox
+    REDIS_HOST: redis
+    REDIS_DATABASE: "0"
+    REDIS_CACHE_HOST: redis
+    REDIS_CACHE_DATABASE: "1"
+    # --- Web ---
+    ALLOWED_HOSTS: "netbox.${HYDRA_DOMAIN} netbox localhost"
+    CSRF_TRUSTED_ORIGINS: "https://netbox.${HYDRA_DOMAIN}"
+    LOGIN_REQUIRED: "True"
+    SKIP_SUPERUSER: "true"
+    # --- SSO: the user comes from the Authelia header through Traefik ---
+    REMOTE_AUTH_ENABLED: "True"
+    REMOTE_AUTH_BACKEND: "netbox.authentication.RemoteUserBackend"
+    REMOTE_AUTH_HEADER: "HTTP_REMOTE_USER"
+    REMOTE_AUTH_USER_EMAIL: "HTTP_REMOTE_EMAIL"
+    REMOTE_AUTH_AUTO_CREATE_USER: "True"
+    REMOTE_AUTH_GROUP_SYNC_ENABLED: "True"
+    REMOTE_AUTH_GROUP_HEADER: "HTTP_REMOTE_GROUPS"
+    REMOTE_AUTH_GROUP_SEPARATOR: ","
+    REMOTE_AUTH_AUTO_CREATE_GROUPS: "True"
+    REMOTE_AUTH_SUPERUSER_GROUPS: ${LDAP_ADMINS_GROUP}
+    REMOTE_AUTH_STAFF_GROUPS: ${LDAP_ADMINS_GROUP}
+  secrets: &netbox-secrets
+    # netbox-docker reads exactly these names from /run/secrets/
+    - source: pg_netbox_password
+      target: db_password
+    - source: redis_password
+      target: redis_password
+    - source: redis_password
+      target: redis_cache_password
+    - source: netbox_secret_key
+      target: secret_key
+    - source: netbox_api_token_pepper
+      target: api_token_pepper_1
+  volumes:
+    - ./config/netbox/extra.py:/etc/netbox/config/extra.py:ro
+    - netbox_media:/opt/netbox/netbox/media:rw
+    - netbox_reports:/opt/netbox/netbox/reports:rw
+    - netbox_scripts:/opt/netbox/netbox/scripts:rw
+  networks:
+    - hydra_edge
+    - hydra_internal
+
+# Superset and superset-init share the same image and configuration
+x-superset: &superset-base
+  <<: *hardening
+  image: ${SUPERSET_IMAGE}
+  build:
+    context: ./config/superset
+    args:
+      SUPERSET_BASE_IMAGE: ${SUPERSET_BASE_IMAGE}
+  environment: &superset-env
+    TZ: ${TZ:-UTC}
+    SUPERSET_CONFIG_PATH: /app/pythonpath/superset_config.py
+    HYDRA_DOMAIN: ${HYDRA_DOMAIN}
+    HYDRA_ADMIN_USER: ${HYDRA_ADMIN_USER}
+    PG_HOST: ${PG_HOST:-postgres}
+    PG_PORT: ${PG_PORT:-5432}
+    CLICKHOUSE_HOST: ${CLICKHOUSE_HOST}
+    CLICKHOUSE_HTTP_PORT: ${CLICKHOUSE_HTTP_PORT:-8123}
+    CLICKHOUSE_SECURE: ${CLICKHOUSE_SECURE:-false}
+  secrets:
+    - superset_secret_key
+    - pg_superset_password
+    - redis_password
+    - ch_ro_password
+  volumes:
+    - ./config/superset/superset_config.py:/app/pythonpath/superset_config.py:ro
+    - ./config/superset/superset-init.sh:/hydra/superset-init.sh:ro
+  networks:
+    - hydra_edge
+    - hydra_internal
+    - hydra_data
+
+# StackStorm services share configuration and network (profile "stackstorm")
+x-st2: &st2-base
+  <<: *hardening
+  profiles: ["stackstorm"]
+  environment:
+    TZ: ${TZ:-UTC}
+    ST2_AUTH_URL: http://st2auth:9100/
+    ST2_API_URL: http://st2api:9101/
+    ST2_STREAM_URL: http://st2stream:9102/
+  depends_on:
+    st2-mongo:
+      condition: service_healthy
+    st2-rabbitmq:
+      condition: service_healthy
+    st2-redis:
+      condition: service_healthy
+  volumes:
+    - ./runtime/stackstorm/st2.docker.conf:/etc/st2/st2.docker.conf:ro
+    - ./config/stackstorm/st2.user.conf:/etc/st2/st2.user.conf:ro
+  networks:
+    - hydra_automation
+
+# Memory limits: a runaway service is stopped/restarted alone instead of taking
+# the whole server down. Override any of them in .env, e.g. MEM_CLICKHOUSE=8g.
+services:
+
+  # ===========================================================================
+  #  ENTRY: Traefik (the only service exposed on ports 80/443)
+  # ===========================================================================
+  traefik:
+    mem_limit: ${MEM_TRAEFIK:-256m}
+    <<: *hardening
+    image: ${TRAEFIK_IMAGE}
+    # No Linux capabilities except binding low ports (80/443, 514)
+    cap_drop:
+      - ALL
+    cap_add:
+      - NET_BIND_SERVICE
+    read_only: true
+    # On purpose WITHOUT mounting /var/run/docker.sock — routes are defined in
+    # config/traefik/dynamic.yml (file provider), which is safer.
+    environment:
+      TZ: ${TZ:-UTC}
+      HYDRA_DOMAIN: ${HYDRA_DOMAIN}
+      ZABBIX_SOURCE_CIDRS: ${ZABBIX_SOURCE_CIDRS}
+      # "local" = Traefik creates the route netbox.<domain>; "external" = no route
+      NETBOX_MODE: ${NETBOX_MODE:-local}
+      # Optional modules (stackstorm, rundeck) → routes st2.<domain> and rundeck.<domain>
+      HYDRA_MODULES: ${HYDRA_MODULES:-}
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./config/traefik/traefik.yml:/etc/traefik/traefik.yml:ro
+      - ./config/traefik/dynamic.yml:/etc/traefik/dynamic/dynamic.yml:ro
+      - ./certs:/certs:ro
+    healthcheck:
+      test: ["CMD", "traefik", "healthcheck", "--ping"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+    networks:
+      - hydra_edge
+      - hydra_rundeck
+
+  # ===========================================================================
+  #  SSO: Authelia (Active Directory / LDAP, optional 2FA)
+  # ===========================================================================
+  authelia:
+    mem_limit: ${MEM_AUTHELIA:-256m}
+    <<: *hardening
+    image: ${AUTHELIA_IMAGE}
+    depends_on:
+      <<: *pg-dependency
+      redis:
+        condition: service_healthy
+    environment:
+      TZ: ${TZ:-UTC}
+      # Enables {{ env "..." }} templates in configuration.yml
+      X_AUTHELIA_CONFIG_FILTERS: template
+      HYDRA_DOMAIN: ${HYDRA_DOMAIN}
+      PG_HOST: ${PG_HOST:-postgres}
+      PG_PORT: ${PG_PORT:-5432}
+      LDAP_URL: ${LDAP_URL}
+      LDAP_TLS_SERVER_NAME: ${LDAP_TLS_SERVER_NAME}
+      LDAP_TLS_SKIP_VERIFY: ${LDAP_TLS_SKIP_VERIFY:-false}
+      LDAP_START_TLS: ${LDAP_START_TLS:-false}
+      HYDRA_2FA: ${HYDRA_2FA:-off}
+      LDAP_BASE_DN: ${LDAP_BASE_DN}
+      LDAP_BIND_USER: ${LDAP_BIND_USER}
+      LDAP_USERS_GROUP: ${LDAP_USERS_GROUP}
+      LDAP_ADMINS_GROUP: ${LDAP_ADMINS_GROUP}
+      HYDRA_SUPERADMINS_GROUP: ${HYDRA_SUPERADMINS_GROUP:-Hydra-SuperAdmins}
+      # Secrets are read from files (Authelia supports *_FILE natively)
+      AUTHELIA_IDENTITY_VALIDATION_RESET_PASSWORD_JWT_SECRET_FILE: /run/secrets/authelia_jwt_secret
+      AUTHELIA_SESSION_SECRET_FILE: /run/secrets/authelia_session_secret
+      AUTHELIA_STORAGE_ENCRYPTION_KEY_FILE: /run/secrets/authelia_storage_encryption_key
+      AUTHELIA_STORAGE_POSTGRES_PASSWORD_FILE: /run/secrets/pg_authelia_password
+      AUTHELIA_SESSION_REDIS_PASSWORD_FILE: /run/secrets/redis_password
+      # AD account password: {{ secret "/run/secrets/ldap_bind_password" }} in configuration.yml
+    secrets:
+      - authelia_jwt_secret
+      - authelia_session_secret
+      - authelia_storage_encryption_key
+      - pg_authelia_password
+      - redis_password
+      - ldap_bind_password
+    volumes:
+      - ./config/authelia/configuration.yml:/config/configuration.yml:ro
+      # Local admin account (used only until AD is set up; created by install.sh)
+      # Local accounts: the installation admin + users added on the portal's Users page
+      - ./runtime/authelia/users.yml:/config/users.yml:ro
+      # CA certificate of the AD domain controller (for LDAPS). Put the .crt/.pem into certs/trusted/
+      - ./certs/trusted:/config/certificates:ro
+      - authelia_data:/data
+    networks:
+      - hydra_edge
+      - hydra_internal
+
+  # ===========================================================================
+  #  PORTAL: incidents, AI chat, system map + read-only status API
+  # ===========================================================================
+  #  Static page (no CDN) + a small Python service (standard library
+  #  only) that checks all components every 10 s and reads numbers from
+  #  ClickHouse with the hydra_ro account. Changes nothing (except star ratings).
+  portal:
+    mem_limit: ${MEM_PORTAL:-512m}
+    <<: *hardening
+    image: ${PORTAL_IMAGE}
+    read_only: true
+    user: "65534:65534"
+    cap_drop:
+      - ALL
+    working_dir: /app
+    command: ["python", "-u", "/app/server.py"]
+    # The "Settings" page shows the settings from .env (.env has NO passwords — they are in secrets/)
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      TZ: ${TZ:-UTC}
+      PYTHONDONTWRITEBYTECODE: "1"
+      HYDRA_DOMAIN: ${HYDRA_DOMAIN}
+      HYDRA_MODULES: ${HYDRA_MODULES:-}
+      ZABBIX_API_URL: ${ZABBIX_API_URL}
+      ZABBIX_WEB_URL: ${ZABBIX_WEB_URL}
+      ZABBIX_VERIFY_SSL: ${ZABBIX_VERIFY_SSL:-true}
+      AI_LLM_BASE_URL: ${AI_LLM_BASE_URL}
+      AI_LLM_MODEL: ${AI_LLM_MODEL}
+      AI_MODE: ${AI_MODE:-external}
+      AI_ENGINE: ${AI_ENGINE:-vllm}
+      OLLAMA_GPU: ${OLLAMA_GPU:-true}
+      CLICKHOUSE_MODE: ${CLICKHOUSE_MODE:-external}
+      CLICKHOUSE_HOST: ${CLICKHOUSE_HOST}
+      CLICKHOUSE_HTTP_PORT: ${CLICKHOUSE_HTTP_PORT:-8123}
+      CLICKHOUSE_SECURE: ${CLICKHOUSE_SECURE:-false}
+      NETBOX_MODE: ${NETBOX_MODE:-local}
+      NETBOX_URL: ${NETBOX_URL:-http://netbox:8080}
+      NETBOX_WEB_URL: ${NETBOX_WEB_URL:-}
+      NETBOX_VERIFY_SSL: ${NETBOX_VERIFY_SSL:-true}
+      SMTP_HOST: ${SMTP_HOST}
+      SMTP_PORT: ${SMTP_PORT:-587}
+      LDAP_URL: ${LDAP_URL}
+      K8S_ENABLED: ${K8S_ENABLED:-false}
+    secrets:
+      - ch_ro_password
+      - llm_api_key
+      - holmes_api_key
+      - keep_zabbix_api_key
+      - ch_rating_password
+      # Read-only Zabbix token: sync with Zabbix (catches up on missed / resolved problems)
+      - zabbix_api_token
+      # Re-analyze from the portal: the report is archived through Vector like Keep's
+      - vector_ingest_password
+    volumes:
+      # Backup status for Settings (written by backup.sh; no secrets)
+      - ./runtime/backup:/hydra/backup:ro
+      - ./config/portal:/app:ro
+      # Zabbix webhook script → ready media type to import (Settings, administrators only)
+      - ./config/zabbix:/hydra/zabbix:ro
+      - ./certs/trusted:/hydra/trusted:ro
+      # List of HolmesGPT skills for the portal panel (read-only)
+      - ./config/holmes/skills:/hydra/skills:ro
+      # Skill editor (Settings → Skills): your skills, versions, rules, and the active folder
+      - ./runtime/skills:/hydra/skills-data
+      # Settings saved in the portal (Settings → Unusual logs / Drain3); .env stays the default
+      - ./runtime/portal:/hydra/portal-data
+      # Re-analyze asks the same question as Keep: the template (no secrets, placeholders only)
+      - ./config/keep/workflows:/hydra/keep-workflows:ro
+      # Settings → Users (super admins): local accounts, password HASHES only. The only file the
+      # portal may write; Authelia reloads it by itself (watch: true)
+      - ./runtime/authelia/users.yml:/hydra/authelia/users.yml
+    tmpfs:
+      - /tmp:size=16m
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/healthz', timeout=5)"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 15s
+    networks:
+      - hydra_edge
+      - hydra_data
+
+  # ===========================================================================
+  #  ALERT MANAGER: Keep (API + UI)
+  # ===========================================================================
+  # One-time: Docker creates the /state volume as root, but Keep runs as the user
+  # "keep" (UID 1000). Without this Keep cannot write its keys
+  # ("Permission denied: '/state/keep-webhook'"). The owner is read from the image (/venv).
+  keep-state-init:
+    image: ${KEEP_API_IMAGE}
+    user: "0:0"
+    restart: "no"
+    logging: *default-logging
+    security_opt:
+      - no-new-privileges:true
+    network_mode: none
+    entrypoint:
+      - /bin/sh
+      - -c
+      - 'o="$$(stat -c %u:%g /venv 2>/dev/null || echo 1000:1000)"; chown -R "$$o" /state && chmod 700 /state && echo "[hydra] /state -> $$o"'
+    volumes:
+      - keep_state:/state
+
+  keep-api:
+    mem_limit: ${MEM_KEEP_API:-2g}
+    <<: *hardening
+    image: ${KEEP_API_IMAGE}
+    depends_on:
+      <<: *pg-dependency
+      keep-state-init:
+        condition: service_completed_successfully
+    # The wrapper loads secrets from /run/secrets and then starts the original Keep entrypoint
+    entrypoint: ["/bin/sh", "/hydra/keep-api-entrypoint.sh"]
+    environment:
+      TZ: ${TZ:-UTC}
+      PORT: "8080"
+      PG_HOST: ${PG_HOST:-postgres}
+      PG_PORT: ${PG_PORT:-5432}
+      # --- SSO through the Authelia headers (Keep "OAuth2Proxy" mode) ---
+      AUTH_TYPE: OAUTH2PROXY
+      KEEP_OAUTH2_PROXY_USER_HEADER: remote-user
+      KEEP_OAUTH2_PROXY_ROLE_HEADER: remote-groups
+      KEEP_OAUTH2_PROXY_AUTO_CREATE_USER: "true"
+      KEEP_OAUTH2_PROXY_ADMIN_ROLES: ${LDAP_ADMINS_GROUP}
+      KEEP_OAUTH2_PROXY_NOC_ROLES: ${LDAP_USERS_GROUP}
+      # --- Storage and provisioning ---
+      SECRET_MANAGER_TYPE: FILE
+      SECRET_MANAGER_DIRECTORY: /state
+      KEEP_WORKFLOWS_DIRECTORY: /hydra/workflows
+      KEEP_PROVIDERS: /tmp/hydra/providers.json
+      KEEP_PROVIDERS_INSTALL_WEBHOOKS: "false"
+      # At most 4 workflows in parallel → protects the AI server from alert "storms"
+      KEEP_MAX_WORKFLOW_WORKERS: "4"
+      # --- SMTP (the password comes from secrets/smtp_password) ---
+      SMTP_HOST: ${SMTP_HOST}
+      SMTP_PORT: ${SMTP_PORT:-587}
+      SMTP_ENCRYPTION: ${SMTP_ENCRYPTION:-TLS}
+      SMTP_USER: ${SMTP_USER:-}
+      # --- Air-gapped: no telemetry and no external services ---
+      PUSHER_DISABLED: "true"
+      POSTHOG_DISABLED: "true"
+      SENTRY_DISABLED: "true"
+    secrets:
+      - pg_keep_password
+      - keep_zabbix_api_key
+      - smtp_password
+    volumes:
+      - ./config/keep/keep-api-entrypoint.sh:/hydra/keep-api-entrypoint.sh:ro
+      # Rendered by install.sh from config/keep/workflows/
+      - ./runtime/keep/workflows:/hydra/workflows:ro
+      - keep_state:/state
+    healthcheck:
+      test: ["CMD", "python3", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/', timeout=5)"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 120s
+    networks:
+      - hydra_edge
+      - hydra_internal
+
+  keep-ui:
+    mem_limit: ${MEM_KEEP_UI:-1g}
+    <<: *hardening
+    image: ${KEEP_UI_IMAGE}
+    depends_on:
+      - keep-api
+    entrypoint:
+      - /bin/sh
+      - -c
+      - 'NEXTAUTH_SECRET="$$(cat /run/secrets/keep_nextauth_secret)"; export NEXTAUTH_SECRET; exec /app/entrypoint.sh'
+    environment:
+      TZ: ${TZ:-UTC}
+      AUTH_TYPE: OAUTH2PROXY
+      API_URL: http://keep-api:8080
+      NEXTAUTH_URL: https://keep.${HYDRA_DOMAIN}
+      KEEP_OAUTH2_PROXY_USER_HEADER: remote-user
+      KEEP_OAUTH2_PROXY_EMAIL_HEADER: remote-email
+      KEEP_OAUTH2_PROXY_ROLE_HEADER: remote-groups
+      PUSHER_DISABLED: "true"
+      POSTHOG_DISABLED: "true"
+      SENTRY_DISABLED: "true"
+      NEXT_TELEMETRY_DISABLED: "1"
+    secrets:
+      - keep_nextauth_secret
+    networks:
+      - hydra_edge
+
+  # ===========================================================================
+  #  AI AGENT: HolmesGPT (STRICTLY read-only; NOT exposed through Traefik)
+  # ===========================================================================
+  holmes:
+    mem_limit: ${MEM_HOLMES:-2g}
+    <<: *hardening
+    image: ${HOLMES_IMAGE}
+    working_dir: /app
+    entrypoint: ["/bin/sh", "/hydra/holmes-entrypoint.sh"]
+    cap_drop:
+      - ALL
+    environment:
+      TZ: ${TZ:-UTC}
+      HOLMES_HOST: 0.0.0.0
+      HOLMES_PORT: "5050"
+      HOLMES_CONFIGPATH_DIR: /etc/holmes
+      # Max investigation steps (CPU: 15, GPU/AI server: 30) — fewer steps = faster answers
+      AI_MAX_STEPS: ${AI_MAX_STEPS:-30}
+      # One model call may take very long on CPU; HolmesGPT's default (600 s) failed analyses.
+      # The real limit is the portal's AI_MAX_RUN_MINUTES (default 30), which stops the whole analysis.
+      LLM_REQUEST_TIMEOUT: "3600"
+      # --- LLM: AI server or local container "llm" (OpenAI-compatible API: vLLM or Ollama) ---
+      MODEL: openai/${AI_LLM_MODEL}
+      OPENAI_API_BASE: ${AI_LLM_BASE_URL}
+      OVERRIDE_MAX_CONTENT_SIZE: ${AI_MAX_CONTEXT:-131072}
+      OVERRIDE_MAX_OUTPUT_TOKEN: ${AI_MAX_OUTPUT:-16384}
+      # Built-in tools enabled by default: ONLY Kubernetes reading.
+      # (no "internet", "robusta" etc. — air-gapped and read-only)
+      ENABLED_BY_DEFAULT_TOOLSETS: "kubernetes/core,kubernetes/logs"
+      # --- Data sources (tokens/passwords come from /run/secrets) ---
+      ZABBIX_ORIGIN: ${ZABBIX_ORIGIN}
+      ZABBIX_API_PATH: ${ZABBIX_API_PATH}
+      ZABBIX_API_URL: ${ZABBIX_API_URL}
+      ZABBIX_VERIFY_SSL: ${ZABBIX_VERIFY_SSL:-true}
+      # Local NetBox: http://netbox:8080 ; external: e.g. https://netbox.example.lan
+      NETBOX_URL: ${NETBOX_URL:-http://netbox:8080}
+      NETBOX_VERIFY_SSL: ${NETBOX_VERIFY_SSL:-true}
+      CLICKHOUSE_HOST: ${CLICKHOUSE_HOST}
+      CLICKHOUSE_HTTP_PORT: ${CLICKHOUSE_HTTP_PORT:-8123}
+      CLICKHOUSE_SECURE: ${CLICKHOUSE_SECURE:-false}
+      K8S_ENABLED: ${K8S_ENABLED:-false}
+    secrets:
+      - zabbix_api_token
+      - netbox_ro_token
+      - ch_ro_password
+      - llm_api_key
+      - kubeconfig
+      - holmes_api_key
+    volumes:
+      - ./config/holmes/holmes-entrypoint.sh:/hydra/holmes-entrypoint.sh:ro
+      - ./config/holmes/config.yaml:/etc/holmes/config.yaml:ro
+      - ./config/holmes/custom_toolsets.yaml:/etc/holmes/custom_toolsets.yaml:ro
+      # Skills the AI uses: standard + made/edited in Settings → Skills, minus the ones turned off
+      # (the portal keeps this folder up to date; HolmesGPT reads it at every question)
+      - ./runtime/skills/active:/etc/holmes/skills:ro
+      # Certificates of internal CAs (AD, Zabbix, external NetBox) — added to the trust store
+      - ./certs/trusted:/hydra/trusted:ro
+    tmpfs:
+      - /tmp:size=512m
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:5050/healthz', timeout=5)"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 60s
+    networks:
+      - hydra_edge
+      - hydra_data
+
+  # ===========================================================================
+  #  SOURCE OF TRUTH: NetBox
+  # ===========================================================================
+  netbox:
+    mem_limit: ${MEM_NETBOX:-1g}
+    <<: *netbox-base
+    depends_on:
+      <<: *pg-dependency
+      redis:
+        condition: service_healthy
+    healthcheck:
+      test: /opt/netbox/health.sh
+      # The first start (database migrations, static files, search index) can take
+      # 5–10 minutes on a smaller server; errors during that time are not counted.
+      start_period: 900s
+      start_interval: 10s
+      timeout: 10s
+      interval: 30s
+      retries: 5
+
+  netbox-worker:
+    mem_limit: ${MEM_NETBOX_WORKER:-512m}
+    <<: *netbox-base
+    depends_on:
+      netbox:
+        condition: service_healthy
+    command:
+      - /opt/netbox/venv/bin/python
+      - /opt/netbox/netbox/manage.py
+      - rqworker
+    healthcheck:
+      test: ps -aux | grep -v grep | grep -q rqworker || exit 1
+      start_period: 20s
+      timeout: 3s
+      interval: 15s
+
+  # ===========================================================================
+  #  BI: Apache Superset (+ one-time initialization)
+  # ===========================================================================
+  superset-init:
+    mem_limit: ${MEM_SUPERSET_INIT:-1g}
+    <<: *superset-base
+    restart: "no"
+    depends_on:
+      <<: *pg-dependency
+      redis:
+        condition: service_healthy
+    command: ["/bin/sh", "/hydra/superset-init.sh"]
+
+  superset:
+    mem_limit: ${MEM_SUPERSET:-1536m}
+    <<: *superset-base
+    depends_on:
+      superset-init:
+        condition: service_completed_successfully
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8088/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 60s
+
+  # ===========================================================================
+  #  LOGS: Vector (syslog/HTTP → guard → filter → batch → ClickHouse)
+  # ===========================================================================
+  vector:
+    mem_limit: ${MEM_VECTOR:-512m}
+    <<: *hardening
+    image: ${VECTOR_IMAGE}
+    # No Linux capabilities except binding low ports (80/443, 514)
+    cap_drop:
+      - ALL
+    cap_add:
+      - NET_BIND_SERVICE
+    entrypoint: ["/bin/sh", "/hydra/vector-entrypoint.sh"]
+    environment:
+      TZ: ${TZ:-UTC}
+      CLICKHOUSE_HOST: ${CLICKHOUSE_HOST}
+      CLICKHOUSE_HTTP_PORT: ${CLICKHOUSE_HTTP_PORT:-8123}
+      CLICKHOUSE_SECURE: ${CLICKHOUSE_SECURE:-false}
+      VECTOR_LOG: info
+      # Optional: copy of the logs to an external SIEM (nothing depends on it)
+      SIEM_ENABLED: ${SIEM_ENABLED:-false}
+      SIEM_ENDPOINT: ${SIEM_ENDPOINT:-}
+      SIEM_PROTOCOL: ${SIEM_PROTOCOL:-tcp}
+      SIEM_CA_FILE: ${SIEM_CA_FILE:-}
+      # Who may send logs, and how many per minute per sender (see .env)
+      LOG_SOURCE_CIDRS: ${LOG_SOURCE_CIDRS:-}
+      LOG_MAX_PER_MIN_PER_SOURCE: ${LOG_MAX_PER_MIN_PER_SOURCE:-30000}
+      LOG_MIN_SEVERITY: ${LOG_MIN_SEVERITY:-info}
+      HYDRA_DOCKER_NET: ${HYDRA_DOCKER_NET:-192.168.252}
+    secrets:
+      - ch_writer_password
+      - vector_ingest_password
+    ports:
+      # Syslog from network devices and servers
+      - "514:514/udp"
+      - "514:514/tcp"
+      # JSON logs from applications (HTTP POST)
+      - "8687:8687/tcp"
+      # NOTE: 8688/8689 (AI reports and events from Keep) are NOT exposed
+      # on the host — only containers on hydra_edge can reach them, with a password.
+    volumes:
+      - ./config/vector/vector.toml:/etc/vector/vector.toml:ro
+      - ./config/vector/vector-entrypoint.sh:/hydra/vector-entrypoint.sh:ro
+      - ./certs/trusted:/etc/hydra/trusted:ro
+      - vector_data:/var/lib/vector
+    tmpfs:
+      # ClickHouse address and password for Vector's "directory" secret backend (RAM only)
+      - /run/hydra-vector:size=1m,mode=0700
+    healthcheck:
+      # Vector API (gRPC, only 127.0.0.1 inside the container) accepts connections → Vector works
+      test: ["CMD", "bash", "-c", "exec 3<>/dev/tcp/127.0.0.1/8686"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 20s
+    networks:
+      - hydra_edge
+      - hydra_data
+
+  # ===========================================================================
+  #  OPTIONAL — AUTOMATION: StackStorm (profile "stackstorm")
+  # ===========================================================================
+  #  Event-driven automation (rules, workflows, packs). Hydra does
+  #  NOT call it automatically — actions on the infrastructure are started by an engineer or
+  #  a workflow with human approval (StackStorm "Inquiry").
+  #  Web: https://st2.<HYDRA_DOMAIN> (Authelia SSO, administrators group only)
+  #  + StackStorm sign-in (user st2admin, password in secrets/st2_admin_password).
+  st2makesecrets:
+    mem_limit: ${MEM_ST2MAKESECRETS:-256m}
+    <<: *st2-base
+    image: ${ST2_IMAGE_PREFIX}st2actionrunner:${ST2_VERSION}
+    restart: "no"
+    user: root
+    command: ["/bin/bash", "/hydra/makesecrets.sh"]
+    volumes:
+      - ./config/stackstorm/makesecrets.sh:/hydra/makesecrets.sh:ro
+      - stackstorm_keys:/etc/st2/keys:rw
+
+  st2api:
+    mem_limit: ${MEM_ST2API:-512m}
+    <<: *st2-base
+    image: ${ST2_IMAGE_PREFIX}st2api:${ST2_VERSION}
+    depends_on:
+      st2-mongo:
+        condition: service_healthy
+      st2-rabbitmq:
+        condition: service_healthy
+      st2-redis:
+        condition: service_healthy
+      st2makesecrets:
+        condition: service_completed_successfully
+    volumes:
+      - ./runtime/stackstorm/st2.docker.conf:/etc/st2/st2.docker.conf:ro
+      - ./config/stackstorm/st2.user.conf:/etc/st2/st2.user.conf:ro
+      - stackstorm_keys:/etc/st2/keys:ro
+      - stackstorm_packs_configs:/opt/stackstorm/configs:rw
+      - stackstorm_packs:/opt/stackstorm/packs:rw
+      - stackstorm_packs_dev:/opt/stackstorm/packs.dev:rw
+
+  st2auth:
+    mem_limit: ${MEM_ST2AUTH:-256m}
+    <<: *st2-base
+    image: ${ST2_IMAGE_PREFIX}st2auth:${ST2_VERSION}
+    depends_on:
+      - st2api
+    volumes:
+      - ./runtime/stackstorm/st2.docker.conf:/etc/st2/st2.docker.conf:ro
+      - ./config/stackstorm/st2.user.conf:/etc/st2/st2.user.conf:ro
+      # Rendered by install.sh (only the bcrypt/apr1 hash of the password, not the password)
+      - ./runtime/stackstorm/htpasswd:/etc/st2/htpasswd:ro
+
+  st2stream:
+    mem_limit: ${MEM_ST2STREAM:-256m}
+    <<: *st2-base
+    image: ${ST2_IMAGE_PREFIX}st2stream:${ST2_VERSION}
+    depends_on:
+      - st2api
+
+  st2scheduler:
+    mem_limit: ${MEM_ST2SCHEDULER:-512m}
+    <<: *st2-base
+    image: ${ST2_IMAGE_PREFIX}st2scheduler:${ST2_VERSION}
+    depends_on:
+      - st2api
+
+  st2workflowengine:
+    mem_limit: ${MEM_ST2WORKFLOWENGINE:-512m}
+    <<: *st2-base
+    image: ${ST2_IMAGE_PREFIX}st2workflowengine:${ST2_VERSION}
+    depends_on:
+      - st2api
+    volumes:
+      - ./runtime/stackstorm/st2.docker.conf:/etc/st2/st2.docker.conf:ro
+      - ./config/stackstorm/st2.user.conf:/etc/st2/st2.user.conf:ro
+      - stackstorm_keys:/etc/st2/keys:ro
+
+  st2actionrunner:
+    mem_limit: ${MEM_ST2ACTIONRUNNER:-1g}
+    <<: *st2-base
+    image: ${ST2_IMAGE_PREFIX}st2actionrunner:${ST2_VERSION}
+    depends_on:
+      - st2api
+    volumes:
+      - ./runtime/stackstorm/st2.docker.conf:/etc/st2/st2.docker.conf:ro
+      - ./config/stackstorm/st2.user.conf:/etc/st2/st2.user.conf:ro
+      - stackstorm_keys:/etc/st2/keys:ro
+      - stackstorm_packs_configs:/opt/stackstorm/configs:rw
+      - stackstorm_packs:/opt/stackstorm/packs:rw
+      - stackstorm_packs_dev:/opt/stackstorm/packs.dev:rw
+      - stackstorm_virtualenvs:/opt/stackstorm/virtualenvs:rw
+      - stackstorm_ssh:/home/stanley/.ssh
+    # Runs actions on the infrastructure → needs a way out (hydra_jobs, no shared network with the UIs)
+    networks:
+      - hydra_automation
+      - hydra_jobs
+
+  st2garbagecollector:
+    mem_limit: ${MEM_ST2GARBAGECOLLECTOR:-256m}
+    <<: *st2-base
+    image: ${ST2_IMAGE_PREFIX}st2garbagecollector:${ST2_VERSION}
+    depends_on:
+      - st2api
+
+  st2notifier:
+    mem_limit: ${MEM_ST2NOTIFIER:-256m}
+    <<: *st2-base
+    image: ${ST2_IMAGE_PREFIX}st2notifier:${ST2_VERSION}
+    depends_on:
+      - st2api
+
+  st2rulesengine:
+    mem_limit: ${MEM_ST2RULESENGINE:-512m}
+    <<: *st2-base
+    image: ${ST2_IMAGE_PREFIX}st2rulesengine:${ST2_VERSION}
+    depends_on:
+      - st2api
+
+  st2sensorcontainer:
+    mem_limit: ${MEM_ST2SENSORCONTAINER:-512m}
+    <<: *st2-base
+    image: ${ST2_IMAGE_PREFIX}st2sensorcontainer:${ST2_VERSION}
+    depends_on:
+      - st2api
+    volumes:
+      - ./runtime/stackstorm/st2.docker.conf:/etc/st2/st2.docker.conf:ro
+      - ./config/stackstorm/st2.user.conf:/etc/st2/st2.user.conf:ro
+      - stackstorm_virtualenvs:/opt/stackstorm/virtualenvs:ro
+      - stackstorm_packs:/opt/stackstorm/packs:ro
+      - stackstorm_packs_configs:/opt/stackstorm/configs:ro
+      - stackstorm_packs_dev:/opt/stackstorm/packs.dev:ro
+    networks:
+      - hydra_automation
+      - hydra_jobs
+
+  st2timersengine:
+    mem_limit: ${MEM_ST2TIMERSENGINE:-256m}
+    <<: *st2-base
+    image: ${ST2_IMAGE_PREFIX}st2timersengine:${ST2_VERSION}
+    depends_on:
+      - st2api
+
+  st2web:
+    mem_limit: ${MEM_ST2WEB:-256m}
+    <<: *st2-base
+    image: ${ST2_IMAGE_PREFIX}st2web:${ST2_VERSION}
+    depends_on:
+      - st2api
+      - st2auth
+      - st2stream
+    environment:
+      TZ: ${TZ:-UTC}
+      ST2_AUTH_URL: http://st2auth:9100/
+      ST2_API_URL: http://st2api:9101/
+      ST2_STREAM_URL: http://st2stream:9102/
+      ST2WEB_HTTPS: "0"
+    volumes: []
+    # Traefik reaches it through hydra_edge; the st2 services through hydra_automation
+    networks:
+      - hydra_automation
+      - hydra_edge
+
+  st2-mongo:
+    mem_limit: ${MEM_ST2_MONGO:-1g}
+    <<: *hardening
+    image: ${ST2_MONGO_IMAGE}
+    profiles: ["stackstorm"]
+    # Password sign-in (user st2); added once, also on existing data
+    entrypoint: ["/bin/bash", "/hydra/mongo-entrypoint.sh"]
+    secrets:
+      - st2_mongo_password
+    volumes:
+      - stackstorm_mongodb:/data/db
+      - ./config/stackstorm/mongo-entrypoint.sh:/hydra/mongo-entrypoint.sh:ro
+    healthcheck:
+      test: ["CMD", "mongosh", "--quiet", "--eval", "db.adminCommand('ping').ok"]
+      interval: 15s
+      timeout: 10s
+      retries: 10
+      start_period: 30s
+    networks:
+      - hydra_automation
+
+  st2-rabbitmq:
+    mem_limit: ${MEM_ST2_RABBITMQ:-512m}
+    <<: *hardening
+    image: ${ST2_RABBITMQ_IMAGE}
+    profiles: ["stackstorm"]
+    # Fixed node name (rabbit@st2-rabbitmq) — data and user stay after recreation
+    hostname: st2-rabbitmq
+    # User "hydra" with a generated password instead of the default "guest"
+    entrypoint: ["/bin/sh", "/hydra/rabbitmq-entrypoint.sh"]
+    secrets:
+      - st2_rabbitmq_password
+    volumes:
+      - stackstorm_rabbitmq:/var/lib/rabbitmq
+      - ./config/stackstorm/rabbitmq-entrypoint.sh:/hydra/rabbitmq-entrypoint.sh:ro
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
+      interval: 20s
+      timeout: 10s
+      retries: 10
+      start_period: 30s
+    networks:
+      - hydra_automation
+
+  st2-redis:
+    mem_limit: ${MEM_ST2_REDIS:-256m}
+    <<: *hardening
+    image: ${REDIS_IMAGE}
+    profiles: ["stackstorm"]
+    # The password is written to a temporary config file (not visible in "ps")
+    command:
+      - /bin/sh
+      - -c
+      - |
+        umask 077
+        printf 'requirepass %s\ndir /data\n' "$$(cat /run/secrets/st2_redis_password)" > /tmp/redis.conf
+        exec redis-server /tmp/redis.conf
+    secrets:
+      - st2_redis_password
+    volumes:
+      - stackstorm_redis:/data
+    healthcheck:
+      test: ["CMD-SHELL", "REDISCLI_AUTH=\"$$(cat /run/secrets/st2_redis_password)\" redis-cli ping | grep -q PONG"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    networks:
+      - hydra_automation
+
+  # ===========================================================================
+  #  OPTIONAL — AUTOMATION: Rundeck (profile "rundeck")
+  # ===========================================================================
+  #  Push-button runbooks: an administrator creates a job (e.g. collect
+  #  diagnostics, restart a service), L2/L3 run it on purpose, everything is logged.
+  #  Web: https://rundeck.<HYDRA_DOMAIN> — sign-in through Authelia SSO
+  #  (preauthenticated mode: the user and the AD groups come in headers).
+  rundeck:
+    mem_limit: ${MEM_RUNDECK:-2g}
+    <<: *hardening
+    image: ${RUNDECK_IMAGE}
+    profiles: ["rundeck"]
+    depends_on:
+      <<: *pg-dependency
+    # The database password is read from Docker Secrets only at start
+    entrypoint:
+      - /tini
+      - --
+      - /bin/bash
+      - -c
+      - 'RUNDECK_DATABASE_PASSWORD="$$(cat /run/secrets/pg_rundeck_password)"; export RUNDECK_DATABASE_PASSWORD; exec /home/rundeck/docker-lib/entry.sh'
+    environment:
+      TZ: ${TZ:-UTC}
+      RUNDECK_GRAILS_URL: https://rundeck.${HYDRA_DOMAIN}
+      RUNDECK_SERVER_FORWARDED: "true"
+      RUNDECK_DATABASE_DRIVER: org.postgresql.Driver
+      RUNDECK_DATABASE_URL: jdbc:postgresql://${PG_HOST:-postgres}:${PG_PORT:-5432}/rundeck
+      RUNDECK_DATABASE_USERNAME: rundeck
+      # SSO: Authelia → Traefik → headers Remote-User / Remote-Groups
+      RUNDECK_PREAUTH_ENABLED: "true"
+      RUNDECK_PREAUTH_USERNAME_HEADER: Remote-User
+      RUNDECK_PREAUTH_ROLES_HEADER: Remote-Groups
+      RUNDECK_PREAUTH_DELIMITER: ","
+      RUNDECK_PREAUTH_REDIRECT_LOGOUT: "true"
+      RUNDECK_PREAUTH_REDIRECT_URL: https://auth.${HYDRA_DOMAIN}/logout
+      JVM_MAX_RAM_PERCENTAGE: "60"
+    secrets:
+      - pg_rundeck_password
+    volumes:
+      # ACL: who may do what (rendered by install.sh from config/rundeck/hydra.aclpolicy.tpl)
+      - ./runtime/rundeck/hydra.aclpolicy:/home/rundeck/etc/hydra.aclpolicy:ro
+      - rundeck_data:/home/rundeck/server/data
+      - rundeck_logs:/home/rundeck/var/logs
+      - rundeck_projects:/home/rundeck/projects
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS -o /dev/null http://127.0.0.1:4440/ || exit 1"]
+      interval: 30s
+      timeout: 10s
+      retries: 10
+      start_period: 180s
+    networks:
+      - hydra_rundeck
+      - hydra_jobs
+
+  # ===========================================================================
+  #  OPTIONAL LOCAL: ClickHouse (profile "localch") — instead of a Storage server
+  # ===========================================================================
+  #  Only on the isolated network hydra_data (no way out, no published port).
+  #  The schema and the accounts (hydra_ro, hydra_writer, hydra_rating) are applied by install.sh after the start.
+  clickhouse:
+    mem_limit: ${MEM_CLICKHOUSE:-4g}
+    <<: *hardening
+    image: ${CLICKHOUSE_IMAGE:-docker.io/clickhouse/clickhouse-server:26.8}
+    profiles: ["localch"]
+    environment:
+      TZ: ${TZ:-UTC}
+      # Admin account "default" (password from the Docker secret), only for install.sh and backup.sh
+      CLICKHOUSE_PASSWORD_FILE: /run/secrets/ch_admin_password
+      CLICKHOUSE_DEFAULT_ACCESS_MANAGEMENT: "1"
+    secrets:
+      - ch_admin_password
+    cap_add:
+      - SYS_NICE
+    ulimits:
+      nofile:
+        soft: 262144
+        hard: 262144
+    volumes:
+      # CLICKHOUSE_DATA_DIR: empty = Docker volume; or an absolute path on a large disk
+      - ${CLICKHOUSE_DATA_DIR:-clickhouse_data}:/var/lib/clickhouse
+      - clickhouse_logs:/var/log/clickhouse-server
+      - ./config/clickhouse/local-server.xml:/etc/clickhouse-server/config.d/hydra.xml:ro
+    healthcheck:
+      test: ["CMD", "bash", "-c", "exec 3<>/dev/tcp/127.0.0.1/8123"]
+      interval: 15s
+      timeout: 5s
+      retries: 10
+      start_period: 30s
+    networks:
+      - hydra_data
+
+  # ===========================================================================
+  #  OPTIONAL LOCAL: LLM — instead of an AI server
+  # ===========================================================================
+  #  Three variants (chosen by install.sh; only one runs):
+  #    localvllm       — vLLM, NVIDIA GPU (model from ./models/hf/)
+  #    localollama     — Ollama, NVIDIA GPU (models in ./models/ollama/)
+  #    localollamacpu  — Ollama without a GPU (works, but the investigation is several times slower)
+  #  All variants are on the hydra_data network under the name "llm" and have no way to the internet.
+  vllm:
+    <<: *hardening
+    image: ${VLLM_IMAGE:-docker.io/vllm/vllm-openai:v0.32.0}
+    profiles: ["localvllm"]
+    entrypoint: ["/bin/sh", "/hydra/vllm-entrypoint.sh"]
+    environment:
+      TZ: ${TZ:-UTC}
+      HF_HUB_OFFLINE: "1"
+      TRANSFORMERS_OFFLINE: "1"
+      VLLM_NO_USAGE_STATS: "1"
+      DO_NOT_TRACK: "1"
+      AI_LLM_MODEL: ${AI_LLM_MODEL}
+      VLLM_MODEL_PATH: /models/${VLLM_MODEL_DIR:-Qwen3.6-35B-A3B}
+      AI_MAX_CONTEXT: ${AI_MAX_CONTEXT:-131072}
+      VLLM_TOOL_PARSER: ${VLLM_TOOL_PARSER:-qwen3_coder}
+      VLLM_REASONING_PARSER: ${VLLM_REASONING_PARSER:-qwen3}
+      VLLM_EXTRA_ARGS: ${VLLM_EXTRA_ARGS:-}
+    secrets:
+      - llm_api_key
+    shm_size: 16gb
+    volumes:
+      - ./config/llm/vllm-entrypoint.sh:/hydra/vllm-entrypoint.sh:ro
+      - ./models/hf:/models:ro
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: all
+              capabilities: [gpu]
+    healthcheck:
+      test: ["CMD", "python3", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=5)"]
+      interval: 30s
+      timeout: 10s
+      retries: 10
+      # Loading a 35B model into the GPU takes several minutes
+      start_period: 900s
+    networks:
+      hydra_data:
+        aliases: [llm]
+
+  ollama:
+    <<: *ollama-base
+    profiles: ["localollama"]
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: all
+              capabilities: [gpu]
+
+  ollama-cpu:
+    <<: *ollama-base
+    profiles: ["localollamacpu"]
+
+  # ===========================================================================
+  #  DATABASES: PostgreSQL 16 and Redis 7 (only the isolated network hydra_internal)
+  # ===========================================================================
+  postgres:
+    mem_limit: ${MEM_POSTGRES:-1g}
+    <<: *hardening
+    image: ${POSTGRES_IMAGE}
+    # Profile "localdb": leave it out (COMPOSE_PROFILES=) if PostgreSQL is on a DB server
+    profiles: ["localdb"]
+    shm_size: 256mb
+    environment:
+      TZ: ${TZ:-UTC}
+      POSTGRES_USER: postgres
+      POSTGRES_DB: postgres
+      POSTGRES_PASSWORD_FILE: /run/secrets/pg_superuser_password
+      POSTGRES_INITDB_ARGS: "--auth-host=scram-sha-256"
+    secrets:
+      - pg_superuser_password
+      - pg_netbox_password
+      - pg_keep_password
+      - pg_superset_password
+      - pg_authelia_password
+      - pg_rundeck_password
+    volumes:
+      - pg_data:/var/lib/postgresql/data
+      - ./config/postgres/init:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -q -U postgres -d postgres"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 30s
+    networks:
+      - hydra_internal
+      - hydra_rundeck
+
+  redis:
+    mem_limit: ${MEM_REDIS:-512m}
+    <<: *hardening
+    image: ${REDIS_IMAGE}
+    # The password is written to a temporary config file (not visible in "ps")
+    command:
+      - /bin/sh
+      - -c
+      - |
+        umask 077
+        printf 'requirepass %s\nappendonly yes\ndir /data\n' "$$(cat /run/secrets/redis_password)" > /tmp/redis.conf
+        exec redis-server /tmp/redis.conf
+    secrets:
+      - redis_password
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ["CMD-SHELL", "REDISCLI_AUTH=\"$$(cat /run/secrets/redis_password)\" redis-cli ping | grep -q PONG"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    networks:
+      - hydra_internal
+
+# -----------------------------------------------------------------------------
+# Networks
+# -----------------------------------------------------------------------------
+# Fixed ranges (HYDRA_DOCKER_NET = first three octets of one FREE /24 in your company), so the
+# Docker networks do not overlap with the company network (the default Docker 172.17–172.31 is often taken):
+#   .0/27 edge | .32/28 jobs | .48/28 rundeck | .64/27 internal | .96/27 automation | .128/27 data
+#   .160/27 docker0 and .192/26 other Docker networks → /etc/docker/daemon.json (install.sh)
+networks:
+  hydra_edge:
+    name: hydra_edge
+    driver: bridge
+    ipam:
+      config:
+        - subnet: ${HYDRA_DOCKER_NET:-192.168.252}.0/27
+  # Jobs that run commands (Rundeck, StackStorm runners): they may go out to devices,
+  # but they share NO network with services that trust the Remote-User header
+  # (portal, Keep, NetBox, Superset). A job therefore cannot pretend to be a user.
+  hydra_jobs:
+    name: hydra_jobs
+    driver: bridge
+    ipam:
+      config:
+        - subnet: ${HYDRA_DOCKER_NET:-192.168.252}.32/28
+  # Traefik -> Rundeck UI and Rundeck -> PostgreSQL only
+  hydra_rundeck:
+    name: hydra_rundeck
+    driver: bridge
+    internal: true
+    ipam:
+      config:
+        - subnet: ${HYDRA_DOCKER_NET:-192.168.252}.48/28
+  hydra_internal:
+    name: hydra_internal
+    driver: bridge
+    internal: true
+    ipam:
+      config:
+        - subnet: ${HYDRA_DOCKER_NET:-192.168.252}.64/27
+  hydra_automation:
+    name: hydra_automation
+    driver: bridge
+    internal: true
+    ipam:
+      config:
+        - subnet: ${HYDRA_DOCKER_NET:-192.168.252}.96/27
+  # Local ClickHouse and local LLM (no way out of the host)
+  hydra_data:
+    name: hydra_data
+    driver: bridge
+    internal: true
+    ipam:
+      config:
+        - subnet: ${HYDRA_DOCKER_NET:-192.168.252}.128/27
+
+# -----------------------------------------------------------------------------
+# Persistent data
+# -----------------------------------------------------------------------------
+volumes:
+  pg_data:
+  redis_data:
+  authelia_data:
+  keep_state:
+  netbox_media:
+  netbox_reports:
+  netbox_scripts:
+  vector_data:
+  # Optional local: ClickHouse
+  clickhouse_data:
+  clickhouse_logs:
+  # Optional: StackStorm
+  stackstorm_keys:
+  stackstorm_packs:
+  stackstorm_packs_configs:
+  stackstorm_packs_dev:
+  stackstorm_virtualenvs:
+  stackstorm_ssh:
+  stackstorm_mongodb:
+  stackstorm_rabbitmq:
+  stackstorm_redis:
+  # Optional: Rundeck
+  rundeck_data:
+  rundeck_logs:
+  rundeck_projects:
+
+# -----------------------------------------------------------------------------
+# Docker Secrets — the files are generated by install.sh (32 bytes of entropy).
+# The secrets/ folder is chmod 700 (only root on the host can open it); files are 644
+# so containers that do not run as root (PostgreSQL, NetBox, ...) can read them.
+# -----------------------------------------------------------------------------
+secrets:
+  # PostgreSQL
+  pg_superuser_password:
+    file: ./secrets/pg_superuser_password
+  pg_netbox_password:
+    file: ./secrets/pg_netbox_password
+  pg_keep_password:
+    file: ./secrets/pg_keep_password
+  pg_superset_password:
+    file: ./secrets/pg_superset_password
+  pg_authelia_password:
+    file: ./secrets/pg_authelia_password
+  pg_rundeck_password:
+    file: ./secrets/pg_rundeck_password
+  # Redis
+  redis_password:
+    file: ./secrets/redis_password
+  # Application keys
+  netbox_secret_key:
+    file: ./secrets/netbox_secret_key
+  netbox_api_token_pepper:
+    file: ./secrets/netbox_api_token_pepper
+  superset_secret_key:
+    file: ./secrets/superset_secret_key
+  keep_nextauth_secret:
+    file: ./secrets/keep_nextauth_secret
+  keep_zabbix_api_key:
+    file: ./secrets/keep_zabbix_api_key
+  authelia_jwt_secret:
+    file: ./secrets/authelia_jwt_secret
+  authelia_session_secret:
+    file: ./secrets/authelia_session_secret
+  authelia_storage_encryption_key:
+    file: ./secrets/authelia_storage_encryption_key
+  # ClickHouse accounts (created on the Storage server from out/clickhouse_init.sql)
+  ch_ro_password:
+    file: ./secrets/ch_ro_password
+  ch_writer_password:
+    file: ./secrets/ch_writer_password
+  # Administrator of the local ClickHouse (profile "localch" only)
+  ch_admin_password:
+    file: ./secrets/ch_admin_password
+  # Portal → ClickHouse: only writing AI analysis ratings (hydra.ai_ratings)
+  ch_rating_password:
+    file: ./secrets/ch_rating_password
+  # Keep -> Vector internal inputs (AI reports, alert states)
+  vector_ingest_password:
+    file: ./secrets/vector_ingest_password
+  # StackStorm internal services (MongoDB, RabbitMQ, Redis) — generated automatically
+  st2_rabbitmq_password:
+    file: ./secrets/st2_rabbitmq_password
+  st2_redis_password:
+    file: ./secrets/st2_redis_password
+  st2_mongo_password:
+    file: ./secrets/st2_mongo_password
+  # Portal, Keep and diag → HolmesGPT (X-API-Key); generated automatically
+  holmes_api_key:
+    file: ./secrets/holmes_api_key
+  # Entered by hand during installation
+  zabbix_api_token:
+    file: ./secrets/zabbix_api_token
+  netbox_ro_token:
+    file: ./secrets/netbox_ro_token
+  ldap_bind_password:
+    file: ./secrets/ldap_bind_password
+  smtp_password:
+    file: ./secrets/smtp_password
+  llm_api_key:
+    file: ./secrets/llm_api_key
+  kubeconfig:
+    file: ./secrets/kubeconfig

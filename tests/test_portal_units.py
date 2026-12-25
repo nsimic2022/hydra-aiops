@@ -1,0 +1,340 @@
+"""Portal logic without servers: unusual-log detection and its settings, Drain3 grouping, semantic
+memory client, memory of earlier cases, skill rules, inventory parsing. Fake ClickHouse answers are
+given per query; the code under test is the real code."""
+from __future__ import annotations
+
+import http.server
+import contextlib
+import io
+import json
+import os
+import tempfile
+import threading
+import time
+import unittest
+from unittest import mock
+
+from _common import ROOT
+
+import log_anomaly  # noqa: E402
+import semantic  # noqa: E402
+import skills_store  # noqa: E402
+
+
+def fake_query(tables):
+    """A stand-in for server._ch_query: answers by the first matching marker in the SQL."""
+    def q(sql, params=None):
+        for marker, rows in tables.items():
+            if marker in sql:
+                return rows(params) if callable(rows) else rows
+        return []
+    return q
+
+
+class AnomalySettings(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.env = mock.patch.dict(os.environ, {"PORTAL_DATA_DIR": self.tmp.name}, clear=False)
+        self.env.start()
+        for k in [k for k in os.environ if k.startswith("LOG_ANOMALY")]:
+            os.environ.pop(k)
+
+    def tearDown(self):
+        self.env.stop()
+        self.tmp.cleanup()
+
+    def test_defaults(self):
+        s = log_anomaly.settings()
+        self.assertEqual((s["on"], s["days"], s["new_sev"], s["surge_ratio"], s["sim_th"], s["ignore"]), (True, 7, 4, 10.0, 0.5, []))
+
+    def test_env_overrides_and_bad_env_values_fall_back(self):
+        with mock.patch.dict(os.environ, {"LOG_ANOMALY_DAYS": "14", "LOG_ANOMALY": "off", "LOG_ANOMALY_SURGE_RATIO": "abc",
+                                          "LOG_ANOMALY_IGNORE": "CRON, Session Opened ,cron"}):
+            s = log_anomaly.settings()
+            self.assertEqual((s["days"], s["on"], s["surge_ratio"], s["ignore"]), (14, False, 10.0, ["cron", "session opened"]))
+
+    def test_ranges_are_enforced(self):
+        for key, bad in (("days", 1), ("days", 29), ("sim_th", 1.5), ("surge_ratio", 1), ("every_min", 0), ("new_sev", 8)):
+            with self.subTest(key=key, value=bad):
+                ok, msg = log_anomaly.save({key: bad}, "t")
+                self.assertFalse(ok)
+                self.assertIn("between", msg)
+
+    def test_save_keeps_only_differences_with_history_and_reset(self):
+        ok, msg = log_anomaly.save({"days": 14, "surge_ratio": 10, "ignore": "a,b"}, "ana")
+        self.assertTrue(ok, msg)
+        data = log_anomaly.stored()
+        self.assertEqual(data["values"], {"days": 14, "ignore": ["a", "b"]})   # surge_ratio = default → not stored
+        self.assertEqual(data["updated_by"], "ana")
+        self.assertEqual(log_anomaly.settings()["days"], 14)
+        with mock.patch.dict(os.environ, {"LOG_ANOMALY_DAYS": "21"}):
+            self.assertEqual(log_anomaly.settings()["days"], 14, "the portal value wins over .env")
+        ok, _ = log_anomaly.reset("ana")
+        self.assertTrue(ok)
+        self.assertEqual(log_anomaly.settings()["days"], 7)
+        self.assertEqual([h["action"] for h in log_anomaly.stored()["history"]], ["save", "reset"])
+
+    def test_unwritable_folder_is_reported(self):
+        with mock.patch.dict(os.environ, {"PORTAL_DATA_DIR": "/proc/hydra-no-write"}):
+            ok, msg = log_anomaly.save({"days": 9}, "t")
+            self.assertFalse(ok)
+            self.assertIn("hydra update", msg)
+
+
+class Detection(unittest.TestCase):
+    NOW = 1_800_000_000 + 1800   # half past an hour
+
+    def run_detect(self, candidates, known=(), active=("sw01",), ignore=None):
+        tables = {
+            "HAVING (recent > 0": [dict(r) for r in candidates],
+            "GROUP BY phash ORDER BY sum(n) DESC": [{"pattern": p} for p in known],
+            "WHERE hour >= toDateTime({rstart:UInt32}, 'UTC') GROUP BY host": [{"host": h, "lines": 10} for h in active],
+            "FROM hydra.log_sources": [{"host": "sw01", "ip": "10.0.0.9"}],
+        }
+        env = {"PORTAL_DATA_DIR": tempfile.mkdtemp()}
+        if ignore:
+            env["LOG_ANOMALY_IGNORE"] = ignore
+        with mock.patch.dict(os.environ, env):
+            return log_anomaly.detect(fake_query(tables), now=self.NOW)
+
+    @staticmethod
+    def row(pattern, recent, base, sev=3, base_hours=0, host="sw01", host_hours=168):
+        return {"host": host, "phash": hash(pattern) & 0xFFFF, "pattern": pattern, "sev": sev, "recent": recent, "base": base,
+                "base_hours": base_hours, "first_ts": 1_800_000_000 - 3600, "base_last": 1_800_000_000 - 3600, "host_hours": host_hours}
+
+    def test_new_record_is_reported_with_its_numbers(self):
+        r = self.run_detect([self.row("%PLATFORM-2-PS_FAIL: Power supply ‹n› failed", 3, 0, sev=2)])
+        self.assertEqual(r["error"], "")
+        f = r["findings"]
+        self.assertEqual(len(f), 1)
+        self.assertEqual((f[0]["kind"], f[0]["severity_name"], f[0]["recent"], f[0]["ip"]), ("new", "crit", 3, "10.0.0.9"))
+        inc = log_anomaly.as_incident(f[0], self.NOW)
+        self.assertEqual((inc["kind"], inc["severity"]), ("logx", "average"))
+        self.assertTrue(inc["id"].startswith("logx:sw01:"))
+        self.assertEqual(inc["id"], log_anomaly.as_incident(dict(f[0]), self.NOW)["id"], "ids are stable between checks")
+
+    def test_variant_of_a_known_record_is_not_new(self):
+        known = ["%LINK-3-UPDOWN: Interface Gi1/0/5, changed state to down", "lldp: heartbeat ok"]
+        r = self.run_detect([self.row("%LINK-3-UPDOWN: Interface Gi1/0/7, changed state to down", 2, 0)], known=known)
+        self.assertEqual(r["findings"], [])
+        self.assertEqual(r["stats"]["variants"], 1)
+
+    def test_variants_of_one_new_record_become_one_finding(self):
+        rows = [self.row(f"kernel: EXT4-fs error (device sda{i}): bad block ‹n›", 5, 0, sev=2) for i in range(3)]
+        f = self.run_detect(rows, known=["sshd: session opened for root"])["findings"]
+        self.assertEqual(len(f), 1)
+        self.assertEqual((f[0]["variants"], f[0]["recent"]), (3, 15))
+        self.assertIn("<*>", f[0]["template"])
+
+    def test_surge_and_stop(self):
+        rows = [self.row("sshd: Failed password for ‹id›", 600, 168 * 3, sev=6),
+                self.row("backup: job finished OK", 0, 160 * 12, sev=6, base_hours=160)]
+        f = {x["kind"]: x for x in self.run_detect(rows)["findings"]}
+        self.assertEqual(set(f), {"surge", "stop"})
+        self.assertEqual(f["surge"]["per_hour_usual"], 3.0)
+        self.assertGreater(f["surge"]["per_hour_now"], 300)
+        self.assertEqual(f["stop"]["per_hour_usual"], 12.0)
+        self.assertEqual(log_anomaly.as_incident(f["surge"], self.NOW)["severity"], "information")
+
+    def test_stop_on_a_quiet_device_is_left_to_the_silent_source_check(self):
+        rows = [self.row("backup: job finished OK", 0, 160 * 12, sev=6, base_hours=160)]
+        self.assertEqual(self.run_detect(rows, active=())["findings"], [])
+
+    def test_ignore_words(self):
+        rows = [self.row("CRON[‹n›]: (root) CMD (run-parts)", 0, 0, sev=3), self.row("CRON: x", 3, 0)]
+        rows[0]["recent"] = 4
+        self.assertEqual(self.run_detect(rows, ignore="cron")["findings"], [])
+
+    def test_limits_per_device(self):
+        rows = [self.row(f"app{i}: error {i} different words here {i * 'x'}", 2, 0, sev=3) for i in range(9)]
+        with mock.patch.dict(os.environ, {"LOG_ANOMALY_MAX_PER_HOST": "2"}):
+            self.assertEqual(len(self.run_detect(rows)["findings"]), 2)
+
+    def test_clickhouse_down_is_an_error_not_a_crash(self):
+        r = log_anomaly.detect(lambda sql, params=None: None, now=self.NOW)
+        self.assertIn("ClickHouse", r["error"])
+        self.assertEqual(r["findings"], [])
+
+    def test_turned_off(self):
+        with mock.patch.dict(os.environ, {"LOG_ANOMALY": "off", "PORTAL_DATA_DIR": tempfile.mkdtemp()}):
+            r = log_anomaly.detect(lambda sql, params=None: self.fail("must not query"), now=self.NOW)
+        self.assertEqual(r["findings"], [])
+
+    def test_window_parameters(self):
+        seen = {}
+
+        def q(sql, params=None):
+            if "HAVING (recent > 0" in sql:
+                seen.update(params)
+            return []
+        with mock.patch.dict(os.environ, {"PORTAL_DATA_DIR": tempfile.mkdtemp()}):
+            log_anomaly.detect(q, now=self.NOW)
+        self.assertEqual(seen["rstart"], 1_800_000_000 - 3600, "window = previous full hour + this one")
+        self.assertEqual(seen["elapsed"], 1.5)
+
+    def test_preview_groups_by_similarity(self):
+        rows = [{"pattern": f"%LINK-3-UPDOWN: Interface Gi1/0/{i}, changed state to down", "n": 2, "sev": 3} for i in range(5)]
+        rows.append({"pattern": "lldp: heartbeat ok", "n": 50, "sev": 6})
+        loose = log_anomaly.preview(fake_query({"GROUP BY phash ORDER BY n DESC": rows}), "sw01", 0.4)
+        strict = log_anomaly.preview(fake_query({"GROUP BY phash ORDER BY n DESC": rows}), "sw01", 0.95)
+        self.assertEqual((loose["records"], loose["templates"]), (6, 2))
+        self.assertGreater(strict["templates"], loose["templates"])
+        self.assertEqual(loose["items"][0]["variants"], 5)
+
+
+class Semantic(unittest.TestCase):
+    def test_where_vectors_come_from(self):
+        cases = [({"AI_MODE": "local", "AI_ENGINE": "ollama", "AI_LLM_BASE_URL": "http://llm:11434/v1"}, "http://llm:11434"),
+                 ({"AI_MODE": "external", "AI_ENGINE": "vllm"}, ""),
+                 ({"AI_MODE": "external", "EMBED_URL": "http://emb:8000/v1/"}, "http://emb:8000/v1")]
+        for env, want in cases:
+            with self.subTest(env=env), mock.patch.dict(os.environ, env, clear=True):
+                self.assertEqual(semantic.url(), want)
+                self.assertEqual(semantic.enabled(), bool(want))
+        with mock.patch.dict(os.environ, {"AI_MODE": "local", "AI_ENGINE": "ollama", "AI_MEMORY_SEMANTIC": "off"}, clear=True):
+            self.assertFalse(semantic.enabled())
+
+    def test_nomic_prefixes_and_texts(self):
+        with mock.patch.dict(os.environ, {"EMBED_MODEL": "nomic-embed-text"}):
+            self.assertTrue(semantic.case_text("A", "h", "c", "n").startswith("search_document: Alert: A. Host: h."))
+            self.assertTrue(semantic.query_text("A", "h").startswith("search_query: "))
+        with mock.patch.dict(os.environ, {"EMBED_MODEL": "bge-m3"}):
+            self.assertTrue(semantic.query_text("A", "h").startswith("Alert: A."))
+
+    def serve(self, handler_body):
+        class H(http.server.BaseHTTPRequestHandler):
+            def do_POST(self):  # noqa: N802
+                body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+                code, out = handler_body(self.path, body)
+                data = json.dumps(out).encode()
+                self.send_response(code)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(data)))
+                self.end_headers()
+                self.wfile.write(data)
+
+            def log_message(self, *a):
+                pass
+        srv = http.server.HTTPServer(("127.0.0.1", 0), H)
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+        self.addCleanup(srv.server_close)
+        self.addCleanup(srv.shutdown)
+        return f"http://127.0.0.1:{srv.server_address[1]}"
+
+    def test_ollama_and_openai_answers(self):
+        def ollama(path, body):
+            self.assertEqual(path, "/api/embed")
+            return 200, {"embeddings": [[0.1, 0.2] for _ in body["input"]]}
+
+        def openai(path, body):
+            self.assertEqual(path, "/v1/embeddings")
+            return 200, {"data": [{"embedding": [0.3, 0.4]} for _ in body["input"]]}
+        with mock.patch.dict(os.environ, {"EMBED_URL": self.serve(ollama)}):
+            self.assertEqual(semantic.embed(["a", "b"]), [[0.1, 0.2], [0.1, 0.2]])
+        with mock.patch.dict(os.environ, {"EMBED_URL": self.serve(openai) + "/v1"}):
+            self.assertEqual(semantic.embed(["a"]), [[0.3, 0.4]])
+
+    def test_missing_model_or_server_gives_none_and_a_reason(self):
+        with mock.patch.dict(os.environ, {"EMBED_URL": self.serve(lambda p, b: (404, {"error": "model not found"}))}), \
+                contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+            self.assertIsNone(semantic.embed(["a"]))
+            self.assertIn("is not in Ollama", semantic.status()["msg"])
+        with mock.patch.dict(os.environ, {"EMBED_URL": "http://127.0.0.1:9"}):
+            self.assertIsNone(semantic.embed(["a"], timeout=2))
+            self.assertFalse(semantic.status()["ok"])
+
+
+class Memory(unittest.TestCase):
+    def setUp(self):
+        import server
+        self.s = server
+
+    def test_conclusion_is_one_short_line(self):
+        c = self.s._conclusion("## Most likely cause\nThe SFP failed.\n\nVerdict: conclusive", 200)
+        self.assertEqual(c, "Most likely cause: The SFP failed.")
+
+    def test_memory_sql_regex_is_escaped_for_clickhouse(self):
+        self.assertIn(r"'\\d+'", self.s._MEMORY_SQL)   # ClickHouse literal '\\d+' = the regex \d+
+        self.assertIn(r"'\\b\\d{1,3}", self.s.LOG_PATTERN)
+
+    def test_same_name_first_then_meaning_with_limits(self):
+        name_rows = [{"ev": str(i), "host": "h1" if i < 3 else "h2", "name": "Disk full", "at": 1, "rating": r, "comment": c,
+                      "rated_by": "x", "analysis": f"cause {i}"}
+                     for i, (r, c) in enumerate([(5, "fixed"), (4, ""), (1, "wrong: it was the NFS"), (5, ""), (5, ""), (2, "")])]
+        sem_rows = [{"ev": "90", "h": "h9", "nm": "Filesystem /var almost full", "stars": 2, "note": "n", "concl": "c", "at": 1, "sim": 0.9},
+                    {"ev": "91", "h": "h9", "nm": "x", "stars": 5, "note": "", "concl": "c", "at": 1, "sim": 0.95}]
+        with mock.patch.object(self.s, "_ch_query", lambda sql, p=None: name_rows if "ai_reports" in sql and "rt.stars" in sql else []), \
+                mock.patch.object(self.s, "semantic_rows", lambda *a: sem_rows), \
+                mock.patch.dict(os.environ, {"AI_MEMORY": "on"}):
+            cases = self.s.similar_cases("500", "h1", "Disk full")
+        good = [c for c in cases if c["rating"] >= 4]
+        bad = [c for c in cases if c["rating"] <= 2]
+        self.assertEqual(len(good), 3)
+        self.assertEqual(len(bad), 2)
+        self.assertEqual([c["match"] for c in good], ["name", "name", "name"])
+        self.assertEqual({c["event"] for c in bad}, {"2", "5"}, "same-name cases first; semantic only fills free places")
+        ctx = self.s.memory_context(cases)
+        self.assertIn("do not repeat it without new evidence", ctx)
+        self.assertIn("wrong: it was the NFS", ctx)
+
+    def test_memory_off(self):
+        with mock.patch.dict(os.environ, {"AI_MEMORY": "off"}):
+            self.assertEqual(self.s.similar_cases("1", "h", "x"), [])
+
+    def test_merge_records_uses_drain3(self):
+        rows = [{"rec": f"kernel: EXT4-fs error (device sda{i}): bad block ‹n›", "n": 2, "sev": 3, "last_ts": i, "sample": "s"}
+                for i in range(3)] + [{"rec": "sshd: Accepted publickey for root", "n": 9, "sev": 6, "last_ts": 1, "sample": "s"}]
+        out = self.s.merge_records(rows)
+        self.assertEqual(len(out), 2)
+        self.assertEqual((out[0]["variants"], out[0]["n"]), (3, 6))
+
+
+class SkillRules(unittest.TestCase):
+    def test_whole_words_wildcards_tags(self):
+        m = skills_store.match_rules
+        self.assertTrue(m({"alert_words": ["UPS"]}, {"alert_words": ["UPS on battery"]}))
+        self.assertFalse(m({"alert_words": ["UPS"]}, {"alert_words": ["Backups failed"]}), "whole words only")
+        self.assertTrue(m({"zabbix_templates": ["Oracle*"]}, {"zabbix_templates": ["Oracle by ODBC"]}))
+        self.assertTrue(m({"zabbix_tags": ["hydra:anomaly"]}, {"zabbix_tags": ["hydra:anomaly"]}))
+        self.assertFalse(m({}, {"alert_words": ["x"]}))
+
+    def test_default_rules_pick_the_right_skill(self):
+        rules = json.loads((ROOT / "config/holmes/skills/rules.default.json").read_text())
+        facts = {"alert_words": ["Unusual: CPU far above usual for this hour"], "zabbix_tags": ["hydra:anomaly"]}
+        picked = [n for n, r in rules.items() if not n.startswith("_") and skills_store.match_rules(r, facts)]
+        self.assertIn("metric_anomaly", picked)
+
+    def test_store_save_version_restore(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            st = skills_store.SkillStore(str(ROOT / "config/holmes/skills"), tmp)
+            body = "# My check\n\n## Workflow\n1. Read the event in Zabbix.\n2. Read the last logs in ClickHouse.\n3. Compare with NetBox.\n\nVerdict: conclusive or non-conclusive."
+            st.save("my_check", "Checks my things", body, {"alert_words": ["mything"]}, "ana", new=True)
+            got = st.get("my_check")
+            self.assertEqual((got["origin"], got["rules"]), ("user", {"alert_words": ["mything"]}))
+            st.save("my_check", "Changed", body + "\n4. One more step.", {}, "ana")
+            versions = st.version_list("my_check")
+            self.assertGreaterEqual(len(versions), 2)
+            st.restore("my_check", versions[-1]["id"], "ana")
+            self.assertEqual(st.get("my_check")["description"], "Checks my things")
+            with self.assertRaises(skills_store.SkillError):
+                st.save("../etc", "x", "y", {}, "ana", new=True)
+
+
+class Inventory(unittest.TestCase):
+    def test_device_list_csv(self):
+        import inventory
+        csv = ("name,ip,role,site,rack,vendor,model,serial,os,notes\n"
+               "sw-core-01,10.0.0.1,core switch,DC1,R12,Cisco,N9K,FDO1,NX-OS,uplinks\n").encode()
+        res = inventory.parse(csv, "network.csv")
+        self.assertEqual(len(res["records"]), 1)
+        r = res["records"][0]
+        self.assertEqual((r["name"], r["ips"], r["kind"]), ("sw-core-01", ["10.0.0.1"], "device"))
+
+    def test_garbage_is_refused(self):
+        import inventory
+        with self.assertRaises(inventory.InventoryError):
+            inventory.parse(b"\x00\x01\x02 not a table", "x.xlsx")
+
+
+if __name__ == "__main__":
+    unittest.main()

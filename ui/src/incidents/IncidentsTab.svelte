@@ -1,0 +1,126 @@
+<script>
+  // INCIDENTS: open Zabbix problems (from /api/status) or, with ALL · 90 D, the archive search.
+  import { app } from "../lib/state.svelte.js";
+  import { DEMO, getJSON, postJSON } from "../lib/api.js";
+  import { demoArchive } from "../lib/demo.js";
+  import { agoTs } from "../lib/format.js";
+  import IncidentCard from "./IncidentCard.svelte";
+  import ArchiveRow from "./ArchiveRow.svelte";
+
+  let q = $state("");
+  let scope = $state("open");
+  let pageSize = $state(10);
+  let page = $state(0);
+  let openIds = $state(new Set());
+  let arch = $state({ msg: "", bad: false, rows: [] });
+  let searchTimer = null;
+
+  let s = $derived(app.status);
+  let all = $derived(Array.isArray(s?.incidents) ? s.incidents : []);
+  let words = $derived(q.trim().toLowerCase().split(/\s+/).filter(Boolean));
+  let list = $derived(all
+    .filter((x) => !app.sevFilter || x.severity === app.sevFilter)
+    .filter((x) => !words.length || words.every((w) => [x.id, x.host, x.host_ip, x.name, x.inv, x.environment].join(" ").toLowerCase().includes(w))));
+  let pages = $derived(Math.max(1, Math.ceil(list.length / pageSize)));
+  let pg = $derived(Math.min(page, pages - 1));
+  let shown = $derived(list.slice(pg * pageSize, pg * pageSize + pageSize));
+
+  function toggle(id) {
+    const n = new Set(openIds);
+    if (n.has(id)) n.delete(id); else n.add(id);
+    openIds = n;
+  }
+
+  // ---- search ------------------------------------------------------------------
+  function onInput() {
+    page = 0;
+    clearTimeout(searchTimer);
+    if (scope === "all") searchTimer = setTimeout(searchArchive, 450);
+  }
+  function setScope(sc) {
+    scope = sc;
+    if (sc === "all") searchArchive();
+  }
+  async function searchArchive() {
+    const term = q.trim();
+    if (term.length < 2) {
+      arch = { msg: "Type at least 2 characters to search open, resolved and closed incidents of the last 90 days.", bad: false, rows: [] };
+      return;
+    }
+    arch = { msg: "Searching…", bad: false, rows: [] };
+    const d = DEMO ? demoArchive(term) : await getJSON(`/api/incidents/search?q=${encodeURIComponent(term)}`);
+    if (scope !== "all" || term !== q.trim()) return;
+    if (d.error) { arch = { msg: d.error, bad: true, rows: [] }; return; }
+    const res = d.results || [];
+    arch = { msg: `${res.length}${res.length === 100 ? "+" : ""} incident${res.length === 1 ? "" : "s"} in the last 90 days for “${term}”`, bad: false, rows: res };
+  }
+  function searchKey(ev) {
+    if (ev.key === "Escape") { q = ""; onInput(); }
+  }
+
+  // ---- sync with Zabbix (Hydra only READS Zabbix) -----------------------------
+  let sync = $state({ busy: false, text: "", bad: false });
+  let st = $derived(s?.zabbix_sync);
+  let syncTitle = $derived(st && st.at ? `Last sync ${agoTs(st.at)}: ${st.msg || ""}${st.every_min ? ` · auto every ${st.every_min} min` : " · auto off"}`
+    : "Read the open problems from Zabbix (read-only) and catch up: missed problems, resolved, closed, acknowledged, suppressed");
+  // only a failed sync is shown (red); the button tooltip has the last result
+  let syncText = $derived(sync.text || (st && st.at && !st.ok ? `Sync failed: ${st.msg || "?"}` : ""));
+  let syncBad = $derived(sync.text ? sync.bad : !!(st && st.at && !st.ok));
+  async function doSync() {
+    if (sync.busy) return;
+    sync = { busy: true, text: "Reading Zabbix…", bad: false };
+    let r;
+    if (DEMO) { await new Promise((ok) => setTimeout(ok, 800)); r = { ok: true, msg: "Demo: 3 open in Zabbix; added 0, resolved 1, updated 1" }; }
+    else r = await postJSON("/api/zabbix/sync", {});
+    sync = { busy: false, text: r.ok ? `Synced: ${r.msg}` : `Sync failed: ${r.msg}`, bad: !r.ok };
+    setTimeout(() => { if (!sync.busy) sync = { busy: false, text: "", bad: false }; }, 15000);   // then back to "Last sync"
+  }
+</script>
+
+<div class="inc-body" id="inc-body">
+  <div class="inc-tools mono">
+    {#if DEMO || s?.zabbix_configured}
+      <button type="button" class="mini-btn" id="zbx-sync" title={syncTitle} disabled={sync.busy} onclick={doSync}>⟳ SYNC WITH ZABBIX</button>
+    {/if}
+    <input type="search" class="search-box" id="inc-q" autocomplete="off" aria-label="Search incidents"
+           placeholder={scope === "all" ? "Search 90 days: host, alert, event ID, IP… (min. 2 characters)" : "Search incidents: host, alert, event ID, IP…"}
+           bind:value={q} oninput={onInput} onkeydown={searchKey}>
+    <div class="seg mono" role="group" aria-label="Which incidents to search">
+      <button type="button" class={["seg-btn", { on: scope === "open" }]} id="inc-scope-open" aria-pressed={scope === "open"}
+              title="Only the open incidents (instant)" onclick={() => setScope("open")}>OPEN</button>
+      <button type="button" class={["seg-btn", { on: scope === "all" }]} id="inc-scope-all" aria-pressed={scope === "all"}
+              title="Open, resolved and closed incidents of the last 90 days (archive)" onclick={() => setScope("all")}>ALL · 90 D</button>
+    </div>
+    <span class={["sync-info", { bad: syncBad }]} id="zbx-sync-info" aria-live="polite">{syncText}</span>
+  </div>
+
+  <div class="inc-list" id="inc-list" aria-live="polite">
+    {#if scope === "all"}
+      <p class={["empty-note", { bad: arch.bad }]}>{arch.msg}</p>
+      {#each arch.rows as r (r.id)}<ArchiveRow {r} />{/each}
+    {:else}
+      {#each shown as x (x.id)}
+        <IncidentCard {x} open={openIds.has(x.id)} ontoggle={() => toggle(x.id)} />
+      {:else}
+        {#if words.length}<p class="empty-note">No open incident matches “{q.trim()}”. Try ALL · 90 D for closed ones.</p>{/if}
+      {/each}
+    {/if}
+  </div>
+
+  <div class="inc-pager mono" id="inc-pager">
+    {#if scope === "open" && list.length}
+      <div class="pg-sizes">
+        <span>Per page:</span>
+        {#each [10, 20, 50] as n}
+          <button type="button" class={["pg-btn", { on: n === pageSize }]} onclick={() => { pageSize = n; page = 0; }}>{n}</button>
+        {/each}
+      </div>
+      <span class="pg-info">{pg * pageSize + 1}–{Math.min(list.length, (pg + 1) * pageSize)} of {list.length}</span>
+      <div class="pg-nav">
+        <button type="button" class="pg-btn" disabled={pg === 0} onclick={() => (page = pg - 1)}>‹ Prev</button>
+        <span class="pg-info">Page {pg + 1} / {pages}</span>
+        <button type="button" class="pg-btn" disabled={pg >= pages - 1} onclick={() => (page = pg + 1)}>Next ›</button>
+      </div>
+    {/if}
+  </div>
+</div>

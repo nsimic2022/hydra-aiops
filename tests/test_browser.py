@@ -1,0 +1,179 @@
+"""The page in a real browser (Chromium via Playwright), demo mode, every tab: what is shown, what
+the buttons do, and that the browser reports no error (a CSP violation is reported as an error).
+Skipped when Playwright is not installed (pip install playwright && playwright install chromium)."""
+from __future__ import annotations
+
+import os
+import subprocess
+import sys
+import tempfile
+import time
+import unittest
+import urllib.request
+
+from _common import PORTAL, free_port
+
+try:
+    from playwright.sync_api import sync_playwright
+except ImportError:
+    sync_playwright = None
+
+
+@unittest.skipIf(sync_playwright is None, "Playwright not installed")
+class Page(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.tmp = tempfile.TemporaryDirectory()
+        cls.port = free_port()
+        env = dict(os.environ, PORTAL_PORT=str(cls.port), PORTAL_DATA_DIR=cls.tmp.name, HYDRA_SKILLS_DATA=cls.tmp.name + "/sk",
+                   HYDRA_SECRETS_DIR=cls.tmp.name, CLICKHOUSE_HOST="")
+        cls.proc = subprocess.Popen([sys.executable, str(PORTAL / "server.py")], cwd=str(PORTAL), env=env,
+                                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        for _ in range(100):
+            try:
+                urllib.request.urlopen(f"http://127.0.0.1:{cls.port}/healthz", timeout=1)
+                break
+            except OSError:
+                time.sleep(0.1)
+        cls.pw = sync_playwright().start()
+        cls.browser = cls.pw.chromium.launch()
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.browser.close()
+        cls.pw.stop()
+        cls.proc.terminate()
+        cls.proc.wait(5)
+        cls.tmp.cleanup()
+
+    def open(self, tab="incidents", width=1500):
+        pg = self.browser.new_page(viewport={"width": width, "height": 1100},
+                                   extra_http_headers={"Remote-User": "admin", "Remote-Groups": "Hydra-SuperAdmins"})
+        self.errors = []
+        pg.on("pageerror", lambda e: self.errors.append(f"JS: {e}"))
+        pg.on("console", lambda m: m.type == "error" and self.errors.append(f"console: {m.text}"))
+        pg.goto(f"http://127.0.0.1:{self.port}/?demo=1#{tab}")
+        pg.wait_for_timeout(1800)
+        self.addCleanup(pg.close)
+        return pg
+
+    def tearDown(self):
+        self.assertEqual(getattr(self, "errors", []), [])
+
+    def test_incidents_cards_filter_search_chat(self):
+        pg = self.open()
+        self.assertEqual(pg.locator(".tabbar .tab").count(), 6)
+        self.assertEqual(pg.locator(".inc").count(), 7)
+        pg.locator(".sev-tile").first.click()
+        self.assertEqual(pg.locator(".inc").count(), 1)
+        pg.locator(".sev-tile").first.click()
+        pg.fill("#inc-q", "fw-edge")
+        self.assertEqual(pg.locator(".inc").count(), 1)
+        pg.fill("#inc-q", "")
+        card = pg.locator(".inc").first
+        card.locator(".inc-head").click()
+        pg.wait_for_timeout(600)
+        self.assertEqual(card.locator(".chat").count(), 1)
+        self.assertEqual(card.locator(".msg.cmd").count(), 1, "HYDRA · MEMORY message")
+        card.locator(".star").nth(3).click()
+        self.assertIn("Saved 4/5", card.locator(".stars-msg").first.inner_text())
+        card.locator(".note input").fill("SFP replaced")
+        card.locator(".note button").click()
+        self.assertIn("Note saved", card.locator(".note .stars-msg").inner_text())
+        ta = card.locator("textarea")
+        ta.fill("help")
+        ta.press("Enter")
+        pg.wait_for_timeout(300)
+        self.assertIn("Quick commands", card.locator(".msg.cmd").last.inner_text())
+        ta.fill("Why?")
+        ta.press("Enter")
+        pg.wait_for_timeout(7000)
+        self.assertGreaterEqual(card.locator(".md-table").count(), 1)
+        self.assertIn("STEPS · 2/2", card.locator(".steps > summary").last.inner_text())
+        card.locator(".inc-head").click()
+        card.locator(".inc-head").click()
+        pg.wait_for_timeout(300)
+        self.assertEqual(card.locator(".msg.user").count(), 2, "the conversation is kept")
+
+    def test_log_pattern_alert_card(self):
+        pg = self.open()
+        card = pg.locator(".inc", has_text="Power supply")
+        card.locator(".inc-head").click()
+        pg.wait_for_timeout(400)
+        self.assertIn("Log Pattern Alert", card.locator(".inc-type").inner_text())
+        self.assertEqual(card.locator(".inc-actions").count(), 0, "a Hydra check has no Zabbix actions")
+        self.assertEqual(card.locator(".sugg").count(), 3)
+
+    def test_archive_search(self):
+        pg = self.open()
+        pg.click("#inc-scope-all")
+        pg.fill("#inc-q", "sw")
+        pg.wait_for_timeout(900)
+        self.assertEqual(pg.locator(".arch").count(), 1)
+        pg.locator(".arch-head").click()
+        pg.wait_for_timeout(400)
+        self.assertEqual(pg.locator(".arch-more .chat").count(), 1)
+
+    def test_investigation_chat_modes_stop(self):
+        pg = self.open("investigation")
+        self.assertEqual(pg.locator("#panel-ask .sugg").count(), 4)
+        pg.locator("#panel-ask .ask-mode").click()
+        self.assertIn("DEEP", pg.locator("#panel-ask .ask-mode").inner_text())
+        pg.locator("#panel-ask .sugg").first.click()
+        pg.locator("#panel-ask .ask-send").click()
+        pg.wait_for_timeout(800)
+        pg.locator("#panel-ask .ask-stop").click()
+        pg.wait_for_timeout(300)
+        self.assertIn("STOPPED", pg.locator("#panel-ask .msg-note").inner_text())
+
+    def test_logs_tiles_and_chat(self):
+        pg = self.open("logs")
+        self.assertEqual(pg.locator("#panel-logs .tile").count(), 24)
+        self.assertGreaterEqual(pg.locator("#panel-logs .unusual").count(), 1)
+        pg.locator("#panel-logs .tile").first.click()
+        pg.wait_for_timeout(500)
+        self.assertEqual(pg.locator("#panel-logs .msg.auto").count(), 1)
+
+    def test_web_and_pipeline_map(self):
+        pg = self.open("web")
+        self.assertEqual(pg.locator("#cards .card").count(), 6)
+        pg = self.open("pipeline")
+        self.assertEqual(pg.locator("#map g.node").count(), 16)
+        self.assertEqual(pg.locator("#map path.edge").count(), 15)
+        self.assertGreater(float(pg.locator("#map .edge-label-bg").first.get_attribute("width")), 10)
+        pg.locator('#map g.node[data-id="drain3"]').click()
+        self.assertIn("TEMPLATES", pg.locator("#side-detail").inner_text())
+        pg.locator("#side-detail").get_by_role("button", name="Settings ⚙").click()
+        pg.wait_for_timeout(1200)
+        self.assertTrue(pg.locator("#anomaly").is_visible())
+
+    def test_settings_cards(self):
+        pg = self.open("settings")
+        titles = pg.locator(".set-card .set-title").all_inner_texts()
+        for t in ("Users", "Inventory", "Skills", "Unusual logs (Drain3)", "Theme", "Backups"):
+            self.assertIn(t, titles)
+        card = pg.locator("#anomaly")
+        card.get_by_role("button", name="▶ Try").click()
+        pg.wait_for_timeout(300)
+        self.assertIn("templates", card.locator(".an-try p.set-hint").first.inner_text())
+        pg.locator(".skills-card").get_by_role("button", name="Edit").first.click()
+        pg.wait_for_timeout(400)
+        pg.get_by_role("button", name="Check rules").click()
+        self.assertEqual(pg.locator(".sk-out").count(), 1)
+
+    def test_keyboard_and_narrow_screen(self):
+        pg = self.open(width=760)
+        pg.focus("#tab-incidents")
+        pg.keyboard.press("ArrowRight")
+        self.assertEqual(pg.evaluate("document.activeElement.id"), "tab-investigation")
+        self.assertTrue(pg.url.endswith("#investigation"))
+        pg.keyboard.press("ArrowLeft")
+        self.assertEqual(pg.evaluate("document.activeElement.id"), "tab-incidents")
+        pg.focus(".inc-head")
+        pg.keyboard.press("Enter")
+        pg.wait_for_timeout(300)
+        self.assertEqual(pg.locator(".inc.open").count(), 1)
+
+
+if __name__ == "__main__":
+    unittest.main()

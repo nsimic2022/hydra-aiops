@@ -1,0 +1,312 @@
+"""Static checks: syntax of every script/config, no lab-specific values, no committed secrets,
+links in the docs, files the page loads, API routes the UI calls, skills, documented settings."""
+from __future__ import annotations
+
+import json
+import py_compile
+import re
+import shutil
+import subprocess
+import tempfile
+import unittest
+
+from _common import PORTAL, ROOT, load_yaml, read, shell_scripts, text_files, tracked_files, yaml
+
+
+class Syntax(unittest.TestCase):
+    def test_shell_scripts_parse(self):
+        bad = []
+        for f in shell_scripts():
+            r = subprocess.run(["bash", "-n", str(ROOT / f)], capture_output=True, text=True)
+            if r.returncode:
+                bad.append(f"{f}: {r.stderr.strip()}")
+        self.assertEqual(bad, [])
+
+    @unittest.skipUnless(shutil.which("shellcheck"), "shellcheck not installed")
+    def test_shellcheck_warnings(self):
+        r = subprocess.run(["shellcheck", "-S", "warning", *[str(ROOT / f) for f in shell_scripts()]],
+                           capture_output=True, text=True)
+        self.assertEqual(r.returncode, 0, r.stdout[-3000:])
+
+    def test_python_compiles(self):
+        bad = []
+        with tempfile.TemporaryDirectory() as tmp:
+            for f in tracked_files():
+                if f.endswith(".py"):
+                    try:
+                        py_compile.compile(str(ROOT / f), cfile=f"{tmp}/x.pyc", doraise=True)
+                    except py_compile.PyCompileError as exc:
+                        bad.append(str(exc))
+        self.assertEqual(bad, [])
+
+    def test_json_files_parse(self):
+        for f in tracked_files():
+            if f.endswith(".json"):
+                with self.subTest(f=f):
+                    json.loads(read(f))
+
+    def test_toml_files_parse(self):
+        try:
+            import tomllib
+        except ImportError:
+            self.skipTest("Python < 3.11 (no tomllib)")
+        for f in tracked_files():
+            if f.endswith(".toml"):
+                with self.subTest(f=f):
+                    tomllib.loads(read(f))
+
+    @unittest.skipIf(yaml is None, "PyYAML not installed")
+    def test_yaml_files_parse(self):
+        for f in tracked_files():
+            if not f.endswith((".yml", ".yaml")):
+                continue
+            text = read(f)
+            if "{{" in text and f.startswith(("config/traefik", "config/authelia")):
+                # Go templates (rendered by Traefik/Authelia): drop control lines, fill values
+                text = "\n".join(ln for ln in text.splitlines()
+                                 if not re.fullmatch(r"\s*\{\{.*\}\}\s*", ln))
+                text = re.sub(r"\{\{-?.*?-?\}\}", "x", text)
+            with self.subTest(f=f):
+                yaml.safe_load(text)
+
+    def test_vector_secrets_are_references(self):
+        """Vector reads passwords from the secret backend, never as text."""
+        for m in re.finditer(r'password\s*=\s*"([^"]*)"', read("config/vector/vector.toml")):
+            self.assertTrue(m.group(1).startswith("SECRET["), m.group(0))
+
+
+class NothingLocalOrSecret(unittest.TestCase):
+    # Values of the lab this was developed in must not be in code, help texts, demo data or docs
+    # Example addresses used in docs and demo data; any other private address looks like a real site.
+    EXAMPLE_NETS = ("10.0.", "10.10.", "10.20.", "10.30.", "192.168.252.", "172.17.", "172.31.")
+    PRIVATE = re.compile(r"\b(10\.\d{1,3}|192\.168|172\.(?:1[6-9]|2\d|3[01]))\.\d{1,3}\.\d{1,3}\b")
+
+    def test_no_lab_values(self):
+        """Only example addresses. Words of a real site (hosts, domains) can be listed, one per line,
+        in tests/.local-words: that file is in .gitignore, so nothing of the site goes to git."""
+        local = ROOT / "tests" / ".local-words"
+        words = [w.strip() for w in local.read_text(encoding="utf-8").splitlines() if w.strip()] if local.exists() else []
+        rx_words = re.compile("|".join(rf"\b{re.escape(w)}\b" for w in words), re.I) if words else None
+        hits = []
+        for f, text in text_files().items():
+            for i, line in enumerate(text.splitlines(), 1):
+                ips = [m.group(0) for m in self.PRIVATE.finditer(line)]
+                if any(not ip.startswith(self.EXAMPLE_NETS) for ip in ips) or (rx_words and rx_words.search(line)):
+                    hits.append(f"{f}:{i}")
+        self.assertEqual(hits, [], "use example values (10.20.x.x, example.lan, app-linux-01)")
+
+    def test_no_secret_files_tracked(self):
+        bad = [f for f in tracked_files()
+               if re.match(r"(secrets/(?!\.gitkeep)|certs/(?!\.gitkeep)|\.env$|runtime/|out/|models/)", f)]
+        self.assertEqual(bad, [])
+
+    def test_no_private_keys_or_tokens(self):
+        rx = re.compile(r"-----BEGIN (RSA |EC |OPENSSH |)PRIVATE KEY-----|ghp_[A-Za-z0-9]{30,}|xox[bp]-[0-9A-Za-z-]{20,}"
+                        r"|AKIA[0-9A-Z]{16}")
+        self.assertEqual([f for f, t in text_files().items() if rx.search(t)], [])
+
+    def test_gitignore_protects_secrets(self):
+        gi = read(".gitignore")
+        for entry in (".env", "secrets/*", "certs/*", "runtime/", "out/", "models/"):
+            self.assertIn(entry, gi.splitlines())
+
+    def test_no_password_literals_in_code(self):
+        rx = re.compile(r"(?i)(password|passwd|secret|api_key|token)\s*[:=]\s*['\"]([^'\"$<{\s]{6,})['\"]")
+        hits = []
+        for f, text in text_files().items():
+            if f.endswith((".md", ".example")) or f.startswith("tests/") or f.endswith(".svelte") or f.startswith("ui/"):
+                continue
+            for m in rx.finditer(text):
+                val = m.group(2)
+                if val.startswith("SECRET[") or "example" in val.lower() or val.isupper() or "\\" in val:
+                    continue
+                hits.append(f"{f}: {m.group(0)[:80]}")
+        self.assertEqual(hits, [])
+
+
+class AgreedRules(unittest.TestCase):
+    def test_everything_is_in_english(self):
+        """Agreed: code, UI and docs in English (people's names in demo data may keep their letters)."""
+        rx = re.compile("[\u010d\u0107\u0161\u017e\u0111\u010c\u0106\u0160\u017d\u0110]")  # Serbian Latin letters
+        hits = [f"{f}:{i}" for f, t in text_files().items() for i, line in enumerate(t.splitlines(), 1)
+                if rx.search(line) and "Petrović" not in line]
+        self.assertEqual(hits, [])
+
+    def test_the_page_loads_nothing_from_outside(self):
+        """Air-gapped: no fonts, scripts or styles from the internet."""
+        for f in ("config/portal/static/index.html", "config/portal/static/app.css", "config/portal/static/ui/hydra-ui.css"):
+            with self.subTest(file=f):
+                self.assertNotRegex(read(f), r"(url\(|@import|src=|href=)[\"']?https?://")
+        js = (ROOT / "config/portal/static/ui/hydra-ui.js").read_text(encoding="utf-8")
+        self.assertNotRegex(js, r"fetch\(\s*[\"'`]https?://")
+
+
+class Links(unittest.TestCase):
+    LINK = re.compile(r"\[[^\]]*\]\(([^)\s]+)\)")
+
+    @staticmethod
+    def anchors(md: str) -> set[str]:
+        out = set()
+        for line in md.splitlines():
+            m = re.match(r"^#{1,6}\s+(.*)$", line)
+            if m:
+                a = m.group(1).strip().lower()
+                a = re.sub(r"[`*~]", "", a)
+                a = re.sub(r"[^\w\- ]", "", a, flags=re.UNICODE).replace(" ", "-")
+                out.add(a)
+        return out
+
+    def test_contents_lists_every_section(self):
+        """A doc with a numbered Contents list must list every numbered ### section."""
+        for rel in ("docs/TROUBLESHOOTING.md",):
+            md = read(rel)
+            heads = re.findall(r"^### (\d+)\. ", md, re.M)
+            toc = re.findall(r"^(\d+)\. \[", md.split("\n---\n", 2)[1] if md.count("\n---\n") >= 2 else md, re.M)
+            with self.subTest(doc=rel):
+                self.assertEqual(sorted(set(heads) - set(toc), key=int), [], "missing from Contents")
+
+    def test_markdown_links_and_anchors(self):
+        bad = []
+        mds = [f for f in tracked_files() if f.endswith(".md") and not f.startswith("ui/node_modules")]
+        for f in mds:
+            base = (ROOT / f).parent
+            text = read(f)
+            for target in self.LINK.findall(text):
+                if target.startswith(("http://", "https://", "mailto:", "computer://")):
+                    continue
+                path, _, anchor = target.partition("#")
+                dest = (base / path).resolve() if path else (ROOT / f).resolve()
+                if not dest.exists():
+                    bad.append(f"{f}: missing {target}")
+                    continue
+                if anchor and dest.suffix == ".md" and anchor.lower() not in self.anchors(dest.read_text(encoding="utf-8")):
+                    bad.append(f"{f}: no heading #{anchor} in {path or f}")
+        self.assertEqual(bad, [], "\n".join(bad))
+
+    def test_docs_mention_only_existing_repo_files(self):
+        """`config/...`, `docs/...`, `ui/...` paths written in the docs exist."""
+        bad = []
+        rx = re.compile(r"`((?:config|docs|ui|tests|lib)/[A-Za-z0-9_./-]+\.[a-z]{1,5})`")
+        for f in tracked_files():
+            if not f.endswith(".md"):
+                continue
+            for p in rx.findall(read(f)):
+                if "<" in p or "*" in p:
+                    continue
+                if not (ROOT / p).exists():
+                    bad.append(f"{f}: {p}")
+        self.assertEqual(bad, [], "\n".join(bad))
+
+
+class PortalFiles(unittest.TestCase):
+    def setUp(self):
+        import server  # noqa: F401 — imported for its tables only
+        self.server = server
+
+    def test_static_allow_list_files_exist(self):
+        for url, (name, _ctype) in self.server.STATIC_FILES.items():
+            with self.subTest(url=url):
+                self.assertTrue((PORTAL / "static" / name).is_file(), name)
+
+    def test_index_loads_only_allowed_files_and_no_inline_code(self):
+        html = read("config/portal/static/index.html")
+        for ref in re.findall(r'(?:src|href)="(/[^"]*)"', html):
+            self.assertIn(ref, self.server.STATIC_FILES, ref)
+        self.assertNotRegex(html, r"<script>(?!\s*</script>)|<script(?![^>]*\bsrc=)[^>]*>\s*\S", "inline script")
+        self.assertNotIn("style=", html)
+        self.assertNotRegex(html, r"\son[a-z]+=", "inline event handler")
+
+    def test_ui_calls_only_existing_api_routes(self):
+        src = read("config/portal/server.py")
+        used = set()
+        call = re.compile(r"(?:getJSON|postJSON|act|fetch)\(\s*[\"'`](/(?:api|downloads)/[a-z0-9_./-]+)")
+        link = re.compile(r"href=\{?[^\"'`]*[\"'`](/(?:api|downloads)/[a-z0-9_./-]+)")
+        for f in tracked_files():
+            if f.startswith("ui/src/") and f.endswith((".js", ".svelte")):
+                text = read(f)
+                used |= set(call.findall(text)) | set(link.findall(text))
+        self.assertGreater(len(used), 15, "the scan found too few routes — the pattern is broken")
+        missing = sorted(u for u in used if f'"{u}"' not in src)
+        self.assertEqual(missing, [])
+
+    def test_svelte_templates_have_no_static_style_or_html(self):
+        bad = []
+        for f in tracked_files():
+            if f.startswith("ui/src/") and f.endswith(".svelte"):
+                text = read(f)
+                tpl = re.sub(r"<script.*?</script>|<style.*?</style>", "", text, flags=re.S)
+                if re.search(r'\sstyle="', tpl):
+                    bad.append(f"{f}: style=\"…\" (blocked by the CSP — use style:prop)")
+                if "{@html" in tpl and not f.endswith("Icon.svelte"):
+                    bad.append(f"{f}: {{@html}} (only the static icons may use it)")
+        self.assertEqual(bad, [])
+
+    def test_built_bundle_present_with_licence_banner(self):
+        js = (PORTAL / "static" / "ui" / "hydra-ui.js").read_text(encoding="utf-8")
+        self.assertTrue(js.startswith("/*! Hydra AIOps UI (Apache-2.0). Includes Svelte (MIT"))
+        self.assertTrue((PORTAL / "static" / "ui" / "hydra-ui.css").is_file())
+
+    @unittest.skipUnless((ROOT / "ui" / "node_modules" / ".bin" / "vite").exists() and shutil.which("node"),
+                         "ui/node_modules not installed (cd ui && npm ci)")
+    def test_built_bundle_matches_the_source(self):
+        """The committed hydra-ui.js/css are exactly what ui/src builds to (nobody forgot npm run build)."""
+        with tempfile.TemporaryDirectory() as out:
+            r = subprocess.run(["node", "node_modules/.bin/vite", "build", "--outDir", out, "--emptyOutDir", "--logLevel", "error"],
+                               cwd=ROOT / "ui", capture_output=True, text=True, timeout=300)
+            self.assertEqual(r.returncode, 0, r.stderr[-2000:])
+            for name in ("hydra-ui.js", "hydra-ui.css"):
+                with self.subTest(file=name):
+                    built = (ROOT / "ui" / out / name) if not out.startswith("/") else __import__("pathlib").Path(out) / name
+                    self.assertEqual(built.read_bytes(), (PORTAL / "static" / "ui" / name).read_bytes(),
+                                     f"{name} is stale: run cd ui && npm run build and commit config/portal/static/ui/")
+
+
+class Skills(unittest.TestCase):
+    SKILLS = ROOT / "config" / "holmes" / "skills"
+
+    def test_every_skill_has_the_agreed_structure(self):
+        for d in sorted(p for p in self.SKILLS.iterdir() if p.is_dir()):
+            text = (d / "SKILL.md").read_text(encoding="utf-8")
+            with self.subTest(skill=d.name):
+                m = re.match(r"^---\n(.*?)\n---\n", text, re.S)
+                self.assertIsNotNone(m, "frontmatter")
+                head = m.group(1)
+                self.assertRegex(head, rf"(?m)^name:\s*{re.escape(d.name)}\s*$")
+                self.assertRegex(head, r"(?m)^description:\s*\S")
+                if d.name != "hydra_reports":
+                    for section in ("## 1. Goal", "## 2. Workflow", "## 3. Synthesize Findings",
+                                    "## 4. Recommended Remediation", "## What you never do", "Verdict: conclusive"):
+                        self.assertIn(section, text)
+                    self.assertIn("Step 0", text)
+
+    def test_default_rules_point_to_existing_skills(self):
+        import skills_store
+        rules = json.loads((self.SKILLS / "rules.default.json").read_text(encoding="utf-8"))
+        names = {p.name for p in self.SKILLS.iterdir() if p.is_dir()}
+        for name, r in rules.items():
+            if name.startswith("_"):
+                continue
+            with self.subTest(skill=name):
+                self.assertIn(name, names)
+                self.assertEqual(set(r) - set(skills_store.RULE_FIELDS), set())
+
+
+class SettingsAreDocumented(unittest.TestCase):
+    def test_env_names_used_by_code_are_documented(self):
+        """Every .env setting the portal/installer reads is in .env.example or docs/CONFIGURATION.md."""
+        code = read("config/portal/server.py") + read("config/portal/log_anomaly.py") + read("config/portal/semantic.py")
+        names = set(re.findall(r'ENV\("([A-Z][A-Z0-9_]+)"', code)) | set(re.findall(r'_env\("([A-Z][A-Z0-9_]+)"', code))
+        names |= {v[0] for v in __import__("log_anomaly").FIELDS.values()}
+        docs = read(".env.example") + read("docs/CONFIGURATION.md")
+        # set by docker-compose.yml for the container (wiring, not a user setting)
+        compose = read("docker-compose.yml")
+        internal = {n for n in names if re.search(rf"(?m)^\s+-?\s*{n}[:=]", compose)} | {
+            "HYDRA_USERS_FILE", "PORTAL_DATA_DIR", "SKILLS_DIR", "SKILLS_DATA_DIR", "HYDRA_SKILLS_DATA",
+            # addresses between containers with correct defaults (only for development overrides)
+            "HOLMES_URL", "KEEP_API_URL", "VECTOR_REPORTS_URL", "HYDRA_KEEP_WORKFLOWS"}
+        missing = sorted(n for n in names if n not in docs and n not in internal)
+        self.assertEqual(missing, [], "not documented: " + ", ".join(missing))
+
+
+if __name__ == "__main__":
+    unittest.main()

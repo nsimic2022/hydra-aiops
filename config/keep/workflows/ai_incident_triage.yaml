@@ -1,0 +1,237 @@
+# =============================================================================
+#  Keep workflow — AI triage of Zabbix incidents (Hydra AIOps)
+# =============================================================================
+#  Flow:
+#    1. Triggered by a DEDUPLICATED Zabbix alert (Keep drops duplicates itself)
+#       that is "firing" and has the severity High or Disaster.
+#    2. Sends the alert context to HolmesGPT through the portal queue (POST /internal/ask).
+#       HolmesGPT only READS Zabbix, NetBox, ClickHouse and Kubernetes.
+#    3. Sends an email to the L2/L3 engineers: alert + AI analysis.
+#    4. Writes the report to ClickHouse (hydra.ai_reports) through Vector,
+#       for display and statistics in Superset.
+#    5. If anything fails (e.g. the AI server is unavailable), on-failure sends
+#       an email with the alert alone, so the incident does not go unnoticed.
+#
+#  This file is a TEMPLATE. install.sh replaces the __HYDRA_*__ values and
+#  writes the finished workflow to runtime/keep/workflows/.
+#
+#  Zabbix severities → Keep (internal): Disaster=critical, High=high,
+#  Average/Warning=warning, Information=info, Not classified=low.
+#  The email, the AI question and the archive use the ORIGINAL Zabbix name
+#  (alert.zabbixSeverity from the Hydra media type): Disaster, High, Average…
+# =============================================================================
+workflow:
+  id: hydra-ai-incident-triage
+  name: "Hydra: AI triage of Zabbix incidents"
+  description: >-
+    For every new Zabbix High/Disaster alert, runs a read-only HolmesGPT
+    investigation, emails the AI report to the L2/L3 team and archives it in ClickHouse.
+  disabled: false
+
+  triggers:
+    - type: alert
+      # CEL filter: Zabbix only, active only, High and Disaster only
+      # Zabbix Disaster and High (Keep calls them "critical" and "high" internally)
+      cel: 'source.contains("zabbix") && status == "firing" && (severity == "critical" || severity == "high")'
+
+  consts:
+    mail_from: "__HYDRA_MAIL_FROM__"
+    keep_url: "https://keep.__HYDRA_DOMAIN__"
+    zabbix_url: "__HYDRA_ZABBIX_WEB_URL__"
+    ai_model: "__HYDRA_AI_MODEL__"
+
+  # ---------------------------------------------------------------------------
+  # If the investigation or sending fails — the engineers still get the alert
+  # (the lines between HYDRA-SMTP-BEGIN/END are left out by install.sh while SMTP
+  # is not set up: Keep rejects the WHOLE workflow when the provider is missing)
+  # ---------------------------------------------------------------------------
+  # HYDRA-SMTP-BEGIN
+  on-failure:
+    provider:
+      type: smtp
+      config: "{{ providers.hydra-smtp }}"
+      with:
+        from_email: "{{ consts.mail_from }}"
+        from_name: "Hydra AIOps"
+        to_email: __HYDRA_MAIL_TO_YAML__
+        subject: "[Hydra] {{ alert.zabbixSeverity }} | {{ alert.hostname }} | {{{ alert.name }}} (AI analysis FAILED)"
+        body: |
+          The AI analysis for this alert failed (the AI server or a data source is unavailable).
+          The alert was still received and processed in Keep — please triage it manually.
+
+          Alert:        {{{ alert.name }}}
+          Host:         {{ alert.hostname }} ({{ alert.ip_address }})
+          Severity:     {{ alert.zabbixSeverity }}
+          Time:         {{ alert.lastReceived }}
+          Zabbix event: {{ alert.id }}
+          Description:  {{{ alert.description }}}
+
+          Keep:   {{ consts.keep_url }}
+          Zabbix: {{ consts.zabbix_url }}
+
+          -- Hydra AIOps (automatic message)
+  # HYDRA-SMTP-END
+
+  # ---------------------------------------------------------------------------
+  # STEP: HolmesGPT investigation (read-only)
+  # ---------------------------------------------------------------------------
+  steps:
+    - name: holmes-rca
+      provider:
+        type: http
+        with:
+          # Through the portal: same queue as the chat, and one investigation per host
+          # (ALERT_DEDUP_MINUTES) during alert storms. The portal passes the answer on unchanged.
+          # An investigation with a local model can take several minutes, plus the queue.
+          url: "http://portal:8080/internal/ask"
+          method: POST
+          timeout: 3600
+          headers:
+            Content-Type: "application/json"
+            # The key is written by install.sh from secrets/holmes_api_key (runtime/ copy, not in git)
+            X-API-Key: "__HYDRA_HOLMES_API_KEY__"
+          body:
+            hydra_dedup: "{{ alert.hostname }}"
+            # The portal stops the analysis if this problem is closed/suppressed in Zabbix meanwhile
+            hydra_event: "{{ alert.id }}"
+            # Pipeline stage "Inventory": the portal adds where this host lives (RVTools / device lists)
+            hydra_host: "{{ alert.hostname }}"
+            hydra_ip: "{{ alert.ip_address }}"
+            # Pipeline stage "Skills": the alert name for the skill rules (Settings → Skills)
+            hydra_alert: "{{ alert.name }}"
+            ask: |
+              You are an L2/L3 SRE assistant in a closed (air-gapped) data center.
+              You have STRICTLY read-only access. Do not propose or perform automatic
+              changes to the infrastructure; the engineer decides and acts manually.
+
+              Investigate the following Zabbix alert and find the most likely root cause:
+
+              - Alert name:        {{{ alert.name }}}
+              - Host (Zabbix):     {{ alert.hostname }}
+              - IP address:        {{ alert.ip_address }}
+              - Severity:          {{ alert.zabbixSeverity }}
+              - Time (UTC):        {{ alert.lastReceived }}
+              - Zabbix event ID:   {{ alert.id }}
+              - Zabbix trigger ID: {{ alert.triggerId }}
+              - Environment:       {{ alert.environment }}
+              - Trigger description: {{{ alert.description }}}
+              - Message:           {{{ alert.message }}}
+
+              Investigation steps:
+              1. Zabbix (zabbix_request): event and trigger details, other active problems
+                 on the same host and neighbouring devices in the last 60 minutes, relevant metrics.
+              2. Where it lives: the "Inventory" section at the end of this question (if present:
+                 ESXi host, datastore, neighbours with open alerts; more in table hydra.inventory),
+                 then NetBox (netbox_request) if it is connected: rack/site, interfaces, cables,
+                 the devices on the other end, VLANs and IP addresses.
+              3. ClickHouse (table hydra.logs): syslog messages for this host and related devices
+                 in the window from 30 minutes before to 10 minutes after the alert time.
+                 ALWAYS filter by time and host and use LIMIT.
+              4. If the host is a Kubernetes node or service, check Kubernetes too.
+              5. Load and follow the skill that matches the alert (fetch it by name), e.g.:
+                 network device / interface / BGP / STP / VLAN → "l2_network";
+                 host or agent unreachable, no data, ping → "host_unreachable";
+                 disk or filesystem space → "disk_space";
+                 Linux CPU / memory / service → "linux_server";
+                 Windows CPU / memory / service → "windows_server";
+                 PostgreSQL → "postgresql"; MS SQL Server → "mssql";
+                 website / HTTP / certificate → "web_service";
+                 VMware / ESXi / datastore → "vmware"; Kubernetes → "kubernetes";
+                 server hardware (PSU, fan, temperature, RAID, ECC, iDRAC/iLO) → "hardware_oob";
+                 UPS / PDU / cooling / room temperature / leak → "power_cooling";
+                 storage array / SAN / Ceph / FC → "storage".
+                 For a Disaster alert, or when other hosts nearby have problems too, ALSO follow
+                 "cross_correlation" (same rack/row/site and time window — find a shared cause).
+                 If none matches, investigate with the steps above.
+
+              Write the answer in English, in this format:
+
+              ## Summary
+              (2-3 sentences: what happened and the impact)
+
+              ## Most likely cause
+              (cause + confidence: high / medium / low)
+
+              ## Evidence
+              (concrete findings from Zabbix, NetBox, logs — with times)
+
+              ## Affected systems
+              (devices, ports, services, users)
+
+              ## Recommended next steps for the engineer
+              (numbered; checks first, then possible manual actions)
+
+              ## What could not be checked
+              (sources that were unavailable or missing data)
+
+              ## Verdict
+              Exactly one line, the last line of the answer:
+              Verdict: conclusive        (the cause is supported by the evidence above)
+              Verdict: non-conclusive    (not enough data, sources unavailable, or the cause is a guess)
+
+  # ---------------------------------------------------------------------------
+  # ACTIONS: email + archive in ClickHouse
+  # ---------------------------------------------------------------------------
+  actions:
+    # HYDRA-SMTP-BEGIN
+    - name: email-l2-l3
+      provider:
+        type: smtp
+        config: "{{ providers.hydra-smtp }}"
+        with:
+          from_email: "{{ consts.mail_from }}"
+          from_name: "Hydra AIOps"
+          to_email: __HYDRA_MAIL_TO_YAML__
+          subject: "[Hydra AI] {{ alert.zabbixSeverity }} | {{ alert.hostname }} | {{{ alert.name }}}"
+          body: |
+            ============================================================
+             HYDRA AIOps — AI incident analysis
+            ============================================================
+            Alert:        {{{ alert.name }}}
+            Host:         {{ alert.hostname }} ({{ alert.ip_address }})
+            Severity:     {{ alert.zabbixSeverity }}
+            Time:         {{ alert.lastReceived }}
+            Zabbix event: {{ alert.id }}
+
+            {{{ steps.holmes-rca.results.body.analysis }}}
+
+            ------------------------------------------------------------
+            Keep:   {{ consts.keep_url }}
+            Zabbix: {{ consts.zabbix_url }}
+            Model:  {{ consts.ai_model }}
+
+            Note: this analysis was produced by an AI with read-only access.
+            Verify the findings before making any change to the infrastructure.
+            -- Hydra AIOps (automatic message)
+    # HYDRA-SMTP-END
+
+    - name: archive-ai-report
+      provider:
+        type: http
+        with:
+          # Vector (internal port, not exposed outside the Hydra server) forwards
+          # the report to the ClickHouse table hydra.ai_reports, with a disk buffer.
+          url: "http://vector:8688/"
+          method: POST
+          timeout: 30
+          headers:
+            Content-Type: "application/json"
+            Authorization: "Basic __HYDRA_VECTOR_INGEST_BASIC__"
+          body:
+            alert_fingerprint: "{{ alert.fingerprint }}"
+            alert_name: "{{{ alert.name }}}"
+            alert_source: "zabbix"
+            zabbix_event_id: "{{ alert.id }}"
+            zabbix_trigger_id: "{{ alert.triggerId }}"
+            host: "{{ alert.hostname }}"
+            host_ip: "{{ alert.ip_address }}"
+            severity: "{{ alert.zabbixSeverity }}"
+            environment: "{{ alert.environment }}"
+            alert_started_at: "{{ alert.lastReceived }}"
+            alert_description: "{{{ alert.description }}}"
+            ai_analysis: "{{{ steps.holmes-rca.results.body.analysis }}}"
+            ai_model: "{{ consts.ai_model }}"
+            # Investigation trail (audit/explainability): tool — call description, one per line.
+            # Tool results are NOT stored (they can be large); Vector cuts to 20,000 characters.
+            ai_tool_calls: "{{#steps.holmes-rca.results.body.tool_calls}}{{{tool_name}}} — {{{description}}}\n{{/steps.holmes-rca.results.body.tool_calls}}"
+            notified_to: "__HYDRA_MAIL_TO_CSV__"

@@ -1,0 +1,592 @@
+#!/usr/bin/env bash
+# =============================================================================
+#  hydra — commands for daily work with Hydra AIOps
+#
+#  Installed as /usr/local/bin/hydra (a link to this file; created by install.sh),
+#  so it works from any folder:   hydra help
+#  Passwords, tokens and .env are changed only through install.sh (hydra install / hydra setup).
+# =============================================================================
+set -Eeuo pipefail
+
+# Installation folder = the folder this file is in (also when called through the link)
+SELF="$(readlink -f "${BASH_SOURCE[0]}")"
+HYDRA_DIR="$(cd "$(dirname "${SELF}")" && pwd)"
+ENV_FILE="${HYDRA_DIR}/.env"
+LINK="/usr/local/bin/hydra"
+
+if [[ -t 1 && "${TERM:-dumb}" != "dumb" ]]; then
+  G=$'\e[1;32m'; Y=$'\e[1;33m'; D=$'\e[2m'; B=$'\e[1m'; N=$'\e[0m'
+else
+  G=""; Y=""; D=""; B=""; N=""
+fi
+say()  { printf '%s\n' "$*"; }
+ok()   { printf '%s+%s %s\n' "${G}" "${N}" "$*"; }
+warn() { printf '%s!%s %s\n' "${Y}" "${N}" "$*" >&2; }
+die()  { printf '%sx%s %s\n' "${Y}" "${N}" "$*" >&2; exit 1; }
+
+# Every command needs root (Docker, secrets): it restarts itself through sudo
+need_root() {
+  if [[ "${EUID}" -ne 0 ]]; then
+    command -v sudo >/dev/null 2>&1 || die "Run as root."
+    # No -E: the user's environment (PATH, PYTHONPATH, LD_*…) is not passed to root
+    exec sudo "${SELF}" "$@"
+  fi
+}
+
+need_env() { [[ -f "${ENV_FILE}" ]] || die "Hydra is not installed in ${HYDRA_DIR} yet — run: hydra install"; }
+
+dc() { docker compose --project-directory "${HYDRA_DIR}" --env-file "${ENV_FILE}" "$@"; }
+
+# Service name: also accepts "portal-1" / "hydra-aiops-portal-1"
+svc_name() {
+  local s="${1:-}"
+  s="${s#hydra-aiops-}"; s="${s%-[0-9]}"
+  printf '%s' "${s}"
+}
+
+# shellcheck source=lib/common.sh
+. "${HYDRA_DIR}/lib/common.sh"
+env_val() { hydra_env "${ENV_FILE}" "$1"; }
+
+usage() {
+  cat <<EOF
+${B}hydra${N} — Hydra AIOps (${HYDRA_DIR})
+
+${B}Install and update${N}
+  hydra update              git pull + apply changes, no questions
+                            (passwords, tokens, .env and certificates are kept)
+  hydra install             guided install / change settings (option 1)
+  hydra setup               after install: NetBox token, Zabbix webhook, passwords (option 4)
+  hydra bundle              offline bundle for air-gapped use (option 2)
+
+${B}Checks${N}
+  hydra status              health of all components (option 3)
+  hydra diag [quick|logs]   full diagnostics with a report in diag/
+  hydra test                end-to-end proof: coded log → database → HolmesGPT
+  hydra test zabbix         Zabbix: URL, token, hosts, read-only (asks for the token if not saved)
+  hydra test links [--ai]   every link between tools, real read-only calls (--ai: does the AI answer correctly)
+  hydra selftest            Hydra's own tests: scripts, configs, security, logic (changes nothing)
+  hydra fix zabbix [user]   on the Zabbix server (SSH): let Apache pass the token through
+  hydra paste [show]        run the prepared commands from git (asks for confirmation)
+  hydra ps                  containers and their state
+  hydra errors [service]    errors only (last 30 min, known noise filtered)
+  hydra logs <service> [-f] last 100 log lines (-f = follow)
+
+${B}Manage${N}
+  hydra start               start everything (docker compose up -d)
+  hydra restart <service|all>
+  hydra ai [stop]           what the AI is doing now; stop = stop all and free the model
+  hydra zabbix sync         catch up with Zabbix now (missed / resolved / ACK / suppressed)
+  hydra zabbix level <lvl>  lowest Zabbix level shown in Hydra (warning, average, high …)
+  hydra admin-reset         admin forgot the password set in the portal → back to secrets/
+  hydra stop                stop everything (asks for confirmation)
+  hydra urls                tool web addresses
+  hydra version             version (git) and date
+  hydra move <folder>       move the installation (e.g. hydra move /opt/hydra) — data is kept
+  hydra 2fa [code|reset u]  two-factor sign-in: registration code, reset a lost phone
+
+${B}Backup${N}  (automatic before every update and every night; settings: BACKUP_* in .env)
+  hydra backup              make a backup now
+  hydra backup list         list backups
+  hydra restore <file>      restore a backup (asks first; makes a backup of the current state)
+
+Services: portal, keep-api, keep-ui, holmes, vector, clickhouse, superset, netbox,
+authelia, traefik, ollama-cpu, rundeck, st2api … (list: hydra ps)
+EOF
+}
+
+cmd_ps() {
+  need_env
+  dc ps -a --format 'table {{.Service}}\t{{.State}}\t{{.Health}}\t{{.Status}}'
+}
+
+cmd_logs() {
+  need_env
+  [[ -n "${1:-}" ]] || die "Usage: hydra logs <service> [-f]"
+  local s; s="$(svc_name "$1")"; shift
+  if [[ "${1:-}" == "-f" ]]; then dc logs --tail 100 -f "${s}"; else dc logs --no-color --tail 100 "${s}"; fi
+}
+
+# Known harmless messages (the same as in diag.sh)
+KNOWN_NOISE='E620|Unsupported authentication scheme: Bearer'
+
+cmd_errors() {
+  need_env
+  local services=() s n total=0 lines
+  if [[ -n "${1:-}" ]]; then services=("$(svc_name "$1")")
+  else mapfile -t services < <(dc ps --services --status running 2>/dev/null); fi
+  for s in "${services[@]}"; do
+    lines="$(dc logs --no-color --since 30m "${s}" 2>/dev/null \
+      | grep -E 'ERROR|Traceback|level=error|level=fatal|FATAL|"levelname": "(ERROR|CRITICAL)"' \
+      | grep -vE "${KNOWN_NOISE}" || true)"
+    [[ -z "${lines}" ]] && continue
+    n="$(printf '%s\n' "${lines}" | wc -l)"
+    total=$((total + n))
+    printf '\n%s%s%s  (%s)\n' "${B}" "${s}" "${N}" "${n}"
+    printf '%s\n' "${lines}" | tail -n 5 | cut -c1-220 | sed 's/^/    /'
+    if grep -q 'Traceback' <<< "${lines}"; then
+      printf '    %s-- last full Python error --%s\n' "${D}" "${N}"
+      dc logs --no-color --no-log-prefix --since 30m "${s}" 2>/dev/null | awk '
+        /Traceback \(most recent call last\)/ { buf = $0; on = 1; next }
+        on { buf = buf "\n" $0; if ($0 !~ /^[[:space:]]/ && $0 !~ /^During handling/ && $0 != "") { last = buf; on = 0 } }
+        END { if (on) last = buf; print last }' | tail -n 25 | cut -c1-220 | sed 's/^/    /'
+    fi
+  done
+  if [[ "${total}" -eq 0 ]]; then ok "No errors in the last 30 minutes."; else printf '\n'; warn "Total errors: ${total} (showing the last 5 per service)"; fi
+}
+
+# Restarting these cuts running AI investigations off → stop them cleanly first (logged)
+AI_SERVICES=" holmes portal llm "
+
+cmd_restart() {
+  need_env
+  [[ -n "${1:-}" ]] || die "Usage: hydra restart <service|all>"
+  if [[ "$1" == "all" ]]; then
+    hydra_ai_interrupt "${HYDRA_DIR}" "hydra restart all"
+    dc restart
+  else
+    local args=() a
+    for a in "$@"; do args+=("$(svc_name "${a}")"); done
+    for a in "${args[@]}"; do
+      if [[ "${AI_SERVICES}" == *" ${a} "* ]]; then hydra_ai_interrupt "${HYDRA_DIR}" "hydra restart ${a}"; break; fi
+    done
+    dc restart "${args[@]}"
+  fi
+  ok "Restarted."
+}
+
+cmd_stop() {
+  need_env
+  local ans=""
+  read -r -p "Stop ALL Hydra containers (alerts and logs will not be processed)? [y/N] " ans || true
+  [[ "${ans}" =~ ^[dDyY]$ ]] || { say "Cancelled."; return 0; }
+  hydra_ai_interrupt "${HYDRA_DIR}" "hydra stop"
+  dc stop
+  ok "Stopped. To start again: hydra start"
+}
+
+# hydra ai        — what the AI is doing now (chat, alerts, tests), waiting and running
+# hydra ai stop   — stop everything and free the model (also restarts HolmesGPT, which
+#                   ends questions the portal does not know about, e.g. from older versions)
+cmd_ai() {
+  need_env
+  local out st kind what secs detail max
+  case "${1:-}" in
+    stop)
+      hydra_ai_interrupt "${HYDRA_DIR}" "hydra ai stop"
+      dc restart holmes >/dev/null && ok "HolmesGPT restarted — the model is free." ;;
+    ""|list)
+      out="$(hydra_ai "${HYDRA_DIR}" list)" || { warn "The portal does not answer (hydra ps; after an update: hydra update)."; return 1; }
+      max="$(env_val AI_MAX_RUN_MINUTES)"
+      if [[ -z "${out}" ]]; then ok "The AI is idle — nothing running or waiting."; else
+        say "The AI is working now:"
+        printf '  %-9s %-6s %-22s %-12s %s\n' "STATE" "KIND" "HOST / USER" "FOR" "NOW"
+        while IFS='|' read -r st kind what secs detail; do
+          printf '  %-9s %-6s %-22s %-12s %s\n' "${st}" "${kind}" "${what}" "$((secs / 60)) min $((secs % 60)) s" "${detail}"
+        done <<< "${out}"
+        say "${D}An analysis that runs longer than ${max:-30} min is stopped by itself (AI_MAX_RUN_MINUTES).${N}"
+        say "${D}To stop everything now and free the model: hydra ai stop${N}"
+      fi
+      [[ -s "${HYDRA_DIR}/runtime/ai-interrupted.log" ]] && say "${D}Earlier stops: runtime/ai-interrupted.log (last: $(tail -n 1 "${HYDRA_DIR}/runtime/ai-interrupted.log" | cut -c1-80))${N}"
+      return 0 ;;
+    *) die "Usage: hydra ai [stop]" ;;
+  esac
+}
+
+# hydra zabbix sync — read the open problems from Zabbix (read-only) and catch up now
+# The admin changed the password in the portal and forgot it: back to the password in secrets/
+cmd_admin_reset() {
+  local f="${HYDRA_DIR}/runtime/authelia/users.yml"
+  [[ -f "${f}" ]] || die "runtime/authelia/users.yml is missing — run: hydra update"
+  if grep -q '^# ADMIN PASSWORD SET IN THE PORTAL' "${f}"; then
+    sed -i '/^# ADMIN PASSWORD SET IN THE PORTAL/d' "${f}"
+    ok "The portal password of the installation admin is dropped."
+  else
+    say "The installation admin already uses the password from secrets/."
+  fi
+  say "Now: hydra update   — then sign in with the password from:"
+  say "  sudo cat ${HYDRA_DIR}/secrets/authelia_local_admin_password; echo"
+}
+
+# hydra zabbix level <level> — the lowest Zabbix level Hydra syncs (keep it equal to the
+# condition of the Zabbix action "Hydra AI triage"). The AI analyses only High/Disaster by itself.
+cmd_zabbix_level() {
+  need_env
+  local lvl="${1,,}"
+  case "${lvl}" in
+    information|info) lvl="information" ;;
+    warning|average|high|disaster) ;;
+    *) die "Usage: hydra zabbix level <information|warning|average|high|disaster>   (now: $(grep -m1 '^ZABBIX_SYNC_SEVERITY=' "${HYDRA_DIR}/.env" | cut -d= -f2))" ;;
+  esac
+  if grep -q '^ZABBIX_SYNC_SEVERITY=' "${HYDRA_DIR}/.env"; then
+    sed -i "s/^ZABBIX_SYNC_SEVERITY=.*/ZABBIX_SYNC_SEVERITY=${lvl}/" "${HYDRA_DIR}/.env"
+  else
+    printf 'ZABBIX_SYNC_SEVERITY=%s\n' "${lvl}" >> "${HYDRA_DIR}/.env"
+  fi
+  dc up -d --pull never --no-build portal >/dev/null 2>&1 || warn "portal restart failed — run: hydra update"
+  ok "Hydra now syncs Zabbix problems from ${lvl} up."
+  say "In Zabbix the action \"Hydra AI triage\" must have the same condition:"
+  say "  Trigger severity is greater than or equals ${lvl^}"
+  say "Automatic AI analysis stays on High and Disaster; lower levels: Re-analyze on the card."
+}
+
+cmd_zabbix() {
+  need_env
+  if [[ "${1:-}" == "level" ]]; then cmd_zabbix_level "${2:-}"; return; fi
+  [[ "${1:-sync}" == "sync" ]] || die "Usage: hydra zabbix sync | hydra zabbix level <warning|average|high|disaster|information>"
+  local out
+  say "Reading the open problems from Zabbix (read-only)…"
+  out="$(dc exec -T portal python3 - <<'PY' 2>/dev/null
+import json, urllib.request
+key = open("/run/secrets/holmes_api_key").read().strip()
+req = urllib.request.Request("http://127.0.0.1:8080/internal/zabbix/sync", data=b"{}",
+                             headers={"X-API-Key": key, "Content-Type": "application/json"})
+d = json.load(urllib.request.urlopen(req, timeout=300))
+print(("OK|" if d.get("ok") else "FAIL|") + str(d.get("msg", "")))
+PY
+)" || { warn "The portal does not answer (hydra ps; after an update: hydra update)."; return 1; }
+  if [[ "${out}" == OK\|* ]]; then ok "${out#OK|}"; else warn "Sync failed: ${out#FAIL|}"; return 1; fi
+}
+
+cmd_urls() {
+  need_env
+  local d modules
+  d="$(env_val HYDRA_DOMAIN)"; modules="$(env_val HYDRA_MODULES)"
+  say "Portal      https://portal.${d}"
+  say "Keep        https://keep.${d}"
+  say "Superset    https://superset.${d}"
+  [[ "$(env_val NETBOX_MODE)" == "local" ]] && say "NetBox      https://netbox.${d}"
+  [[ ",${modules}," == *",stackstorm,"* ]] && say "StackStorm  https://st2.${d}"
+  [[ ",${modules}," == *",rundeck,"* ]] && say "Rundeck     https://rundeck.${d}"
+  local z; z="$(env_val ZABBIX_WEB_URL)"; [[ -n "${z}" ]] && say "Zabbix      ${z}"
+  say "${D}(DNS or hosts: *.${d} → $(env_val HYDRA_SERVER_IP))${N}"
+}
+
+cmd_version() {
+  if [[ -d "${HYDRA_DIR}/.git" ]]; then
+    git -C "${HYDRA_DIR}" -c safe.directory="${HYDRA_DIR}" log -1 --format='Hydra AIOps  %h  %cd  %s' --date=format:'%Y-%m-%d %H:%M'
+  else
+    say "Hydra AIOps (not a git checkout)"
+  fi
+  say "Folder: ${HYDRA_DIR}"
+}
+
+# Moves the installation to another folder. The Docker project has a fixed name
+# (hydra-aiops), so volumes and data stay the same; only the path changes.
+cmd_move() {
+  local target="${1:-}"
+  [[ -n "${target}" ]] || die "Usage: hydra move <new-folder>   (e.g. hydra move /opt/hydra)"
+  [[ "${target}" == /* ]] || die "Give the full path (e.g. /opt/hydra)."
+  target="${target%/}"
+  [[ "${target}" != "${HYDRA_DIR}" ]] || { ok "Hydra is already in ${target}."; return 0; }
+  [[ ! -e "${target}" ]] || die "${target} already exists — choose another folder or remove it."
+  [[ -d "$(dirname "${target}")" ]] || die "Does not exist: $(dirname "${target}")"
+  local ans=""
+  say "Moving ${HYDRA_DIR} → ${target}"
+  say "Containers stop for ~1–3 min; passwords, tokens and data are kept."
+  read -r -p "Continue? [y/N] " ans || true
+  [[ "${ans}" =~ ^[dDyY]$ ]] || { say "Cancelled."; return 0; }
+  if [[ -f "${ENV_FILE}" ]]; then dc down --remove-orphans; fi
+  mv -- "${HYDRA_DIR}" "${target}"
+  # Paths in .env that point to the old folder (e.g. CLICKHOUSE_DATA_DIR) → the new one
+  if [[ -f "${target}/.env" ]] && grep -qF "${HYDRA_DIR}/" "${target}/.env"; then
+    cp -p "${target}/.env" "${target}/.env.bak"
+    sed -i "s|${HYDRA_DIR}/|${target}/|g" "${target}/.env"
+    ok ".env: paths moved to ${target} (old: .env.bak)"
+  fi
+  ln -sfn "${target}/hydra" "${LINK}"
+  ok "Moved to ${target}"
+  if [[ -f "${target}/.env" ]]; then
+    docker compose --project-directory "${target}" --env-file "${target}/.env" up -d --pull never --no-build
+    ok "Started from ${target}"
+  fi
+  say "From now on:  cd ${target}   (the hydra command works from any folder)"
+}
+
+# --- hydra test zabbix: URL, token, visible hosts and whether the token is really read-only ---
+zbx_call() {  # zbx_call METHOD PARAMS_JSON [TOKEN]
+  local args=(-sS -m 10 -X POST -H 'Content-Type: application/json-rpc')
+  [[ "$(env_val ZABBIX_VERIFY_SSL)" == "false" ]] && args+=(-k)
+  [[ -n "${3:-}" ]] && args+=(-H "Authorization: Bearer $3")
+  curl "${args[@]}" --data "{\"jsonrpc\":\"2.0\",\"method\":\"$1\",\"params\":$2,\"id\":1}" "${ZBX_URL}" 2>&1 || true
+}
+
+cmd_test_zabbix() {
+  need_env
+  ZBX_URL="$(env_val ZABBIX_API_URL)"
+  [[ -n "${ZBX_URL}" ]] || die "Zabbix URL is not set — run: hydra install (Zabbix section)"
+  local tfile="${HYDRA_DIR}/secrets/zabbix_api_token" token="" r ver cnt names fails=0 typed=0
+  say ""
+  say "${B}Zabbix check${N}   ${ZBX_URL}"
+  say ""
+
+  r="$(zbx_call apiinfo.version '{}')"
+  ver="$(grep -oE '"result":[[:space:]]*"[^"]+"' <<< "${r}" | cut -d'"' -f4 || true)"
+  if [[ -z "${ver}" ]]; then
+    # Most common mistake: /zabbix in the path (Apache package) — try the other variant
+    local alt="" orig="${ZBX_URL}"
+    if [[ "${ZBX_URL}" == */zabbix/api_jsonrpc.php ]]; then alt="${ZBX_URL%/zabbix/api_jsonrpc.php}/api_jsonrpc.php"
+    elif [[ "${ZBX_URL}" == */api_jsonrpc.php ]]; then alt="${ZBX_URL%/api_jsonrpc.php}/zabbix/api_jsonrpc.php"; fi
+    if [[ -n "${alt}" ]]; then
+      ZBX_URL="${alt}"
+      r="$(zbx_call apiinfo.version '{}')"
+      ver="$(grep -oE '"result":[[:space:]]*"[^"]+"' <<< "${r}" | cut -d'"' -f4 || true)"
+    fi
+    if [[ -n "${ver}" ]]; then
+      warn "1. The URL in Hydra is wrong: ${orig}"
+      ok   "   The correct URL is: ${ZBX_URL}  (Zabbix ${ver})"
+      local fix=""
+      read -r -p "   Fix the URL in Hydra? [y/N] " fix || true
+      if [[ "${fix}" =~ ^[dDyY] ]]; then
+        local web="${ZBX_URL%/api_jsonrpc.php}" path="/${ZBX_URL#*://*/}"
+        cp -p "${ENV_FILE}" "${ENV_FILE}.bak"
+        sed -i -e "s|^ZABBIX_API_URL=.*|ZABBIX_API_URL=${ZBX_URL}|" -e "s|^ZABBIX_WEB_URL=.*|ZABBIX_WEB_URL=${web}|" \
+               -e "s|^ZABBIX_API_PATH=.*|ZABBIX_API_PATH=${path}|" "${ENV_FILE}"
+        ok "   .env fixed (backup: .env.bak) — applied at the end of the check"
+        ZBX_FIXED=1
+      else
+        ZBX_URL="${orig}"; return 1
+      fi
+    else
+      ZBX_URL="${orig}"
+      warn "1. Zabbix is NOT responding: $(head -c 200 <<< "${r}")"
+      say "   Check the URL (hydra install) and the firewall on the Zabbix server (port 80/443 for ${B}$(env_val HYDRA_SERVER_IP)${N})."
+      return 1
+    fi
+  else
+    ok "1. Zabbix responds, version ${ver}"
+  fi
+
+  [[ -s "${tfile}" ]] && token="$(tr -d '[:space:]' < "${tfile}")"
+  if [[ -z "${token}" || "${token}" == PENDING* ]]; then
+    say ""
+    say "   No token saved in Hydra yet. Paste it now (it will not be shown), then Enter:"
+    read -rs token || true; say ""
+    token="$(printf '%s' "${token}" | tr -cd '0-9a-fA-F')"
+    if [[ ${#token} -ne 64 ]]; then
+      warn "Got ${#token} characters, but a Zabbix token has exactly 64."
+      say "   In the Ubuntu terminal paste is ${B}Ctrl+Shift+V${N} (or right-click → Paste), not Ctrl+V."
+      say "   Other way: ${B}nano ${tfile}${N} → paste → Ctrl+O, Enter, Ctrl+X → then hydra test zabbix again"
+      return 1
+    fi
+    ok "   Got 64 characters"
+    typed=1
+  fi
+
+  r="$(zbx_call host.get '{"countOutput":true}' "${token}")"
+  cnt="$(grep -oE '"result":[[:space:]]*"[0-9]+"' <<< "${r}" | cut -d'"' -f4 || true)"
+  if [[ -z "${cnt}" ]]; then
+    warn "2. Token does NOT work: $(grep -oE '"(message|data)":[[:space:]]*"[^"]*"' <<< "${r}" | cut -d'"' -f4 | paste -sd' ' -)"
+    say "   The token has ${#token} characters (should be 64)."
+    # Is the problem the token, or a web server that does not pass the "Authorization" header?
+    local chk
+    chk="$(zbx_call user.checkAuthentication "{\"token\":\"${token}\"}")"
+    if grep -qE '"userid"' <<< "${chk}"; then
+      ok "   The token itself IS valid (user: $(grep -oE '"username":[[:space:]]*"[^"]*"' <<< "${chk}" | cut -d'"' -f4))."
+      warn "   The Zabbix web server does not pass the Authorization header to PHP (Apache + PHP-FPM)."
+      say  "   On the Zabbix server, in the Zabbix Apache config, inside the <Directory \"/usr/share/zabbix\"> block add:"
+      say  "       ${B}CGIPassAuth On${N}"
+      say  "   then: ${B}systemctl reload apache2${N}   (file: /etc/apache2/conf-enabled/zabbix.conf or /etc/zabbix/apache.conf)   — or simply: hydra fix zabbix"
+    else
+      say "   Zabbix says the token itself is not valid: $(grep -oE '"data":[[:space:]]*"[^"]*"' <<< "${chk}" | cut -d'"' -f4)"
+      say "   Create a new token (Users → API tokens, user hydra-read) and save it:"
+      say "   ${B}nano ${tfile}${N} → Ctrl+Shift+V → Ctrl+O, Enter, Ctrl+X"
+    fi
+    return 1
+  fi
+  ok "2. Token works"
+  if [[ "${cnt}" -gt 0 ]]; then
+    names="$(zbx_call host.get '{"output":["host"],"limit":10,"sortfield":"host"}' "${token}" | grep -oE '"host":[[:space:]]*"[^"]+"' | cut -d'"' -f4 | paste -sd',' - | sed 's/,/, /g')"
+    ok "3. Sees ${cnt} hosts: ${names}$([[ "${cnt}" -gt 10 ]] && printf ' …')"
+  else
+    warn "3. Sees 0 hosts — in Zabbix: Users → User groups → (the user's group) → Host permissions → Read"
+    fails=1
+  fi
+
+  # Write attempt with an INVALID parameter (empty name): even if it were allowed, it would create nothing.
+  r="$(zbx_call hostgroup.create '{"name":""}' "${token}")"
+  if grep -q 'No permissions to call' <<< "${r}"; then
+    ok "4. Read-only: Zabbix rejects every change (API allow list *.get)"
+  elif grep -q '"result"' <<< "${r}"; then
+    warn "4. DANGER: the token can modify Zabbix — delete it and check the role (API methods: Allow list *.get)"; fails=1
+  else
+    warn "4. The change was rejected, but the API is not limited to *.get — in the role: API methods → Allow list → *.get"; fails=1
+  fi
+  say ""
+
+  if [[ "${typed}" -eq 1 ]]; then
+    local ans=""
+    read -r -p "Save this token in Hydra (HolmesGPT uses it)? [y/N] " ans || true
+    if [[ "${ans}" =~ ^[dDyY] ]]; then
+      mkdir -p "${HYDRA_DIR}/secrets"; chmod 700 "${HYDRA_DIR}/secrets"
+      ( umask 077; printf '%s' "${token}" > "${tfile}" ); chmod 644 "${tfile}"
+      ok "Saved to secrets/zabbix_api_token"
+      if [[ -n "$(dc ps -q holmes 2>/dev/null)" ]]; then
+        dc up -d --force-recreate --no-deps holmes >/dev/null 2>&1 && ok "HolmesGPT restarted with the new token"
+      fi
+    fi
+  fi
+  [[ "${fails}" -eq 0 ]] && ok "Zabbix is ready for Hydra." || warn "Fix the items marked with ! and run again: hydra test zabbix"
+  if [[ "${ZBX_FIXED:-0}" -eq 1 ]]; then
+    say ""; ok "Applying the corrected URL (hydra update)…"
+    exec "${HYDRA_DIR}/install.sh" update
+  fi
+}
+
+# --- hydra fix zabbix [user]: on the Zabbix server (over SSH) enable CGIPassAuth in Apache,
+#     so Apache passes the token (Authorization header) to Zabbix. Keeps a backup of the file.
+ZBX_APACHE_FIX='f=$(ls /etc/apache2/conf-enabled/zabbix.conf /etc/zabbix/apache.conf 2>/dev/null | head -1)
+[ -n "$f" ] || { echo "Zabbix Apache config file not found"; exit 1; }
+real=$(readlink -f "$f"); bak=/root/zabbix-apache.conf.bak
+echo "file: $real"
+grep -n "<Directory" "$real"
+if grep -qE "CGIPassAuth|HTTP_AUTHORIZATION" "$real"; then echo "token pass-through is already enabled"; else
+  cp -p "$real" "$bak"
+  d=$(grep -nE "^[[:space:]]*<Directory[[:space:]]+\"?/usr/share/zabbix(/ui)?/?\"?[[:space:]]*>" "$real" | head -1 | cut -d: -f1)
+  if [ -n "$d" ]; then sed -i "${d}a\    CGIPassAuth On" "$real"; echo "added: CGIPassAuth On (after line $d)"
+  else printf "\n# Hydra: pass the token (Authorization) through to PHP\nSetEnvIf Authorization \"(.*)\" HTTP_AUTHORIZATION=\$1\n" >> "$real"; echo "added: SetEnvIf Authorization (end of file)"; fi
+fi
+grep -nE "CGIPassAuth|HTTP_AUTHORIZATION" "$real" || { echo "NOT ADDED"; exit 1; }
+if apache2ctl configtest; then systemctl reload apache2 && echo "APACHE-OK"
+else echo "Apache config is NOT valid - restoring the old one"; [ -f "$bak" ] && cp -p "$bak" "$real"; exit 1; fi'
+
+cmd_fix_zabbix() {
+  need_env
+  local origin host user="${1:-}" ufile="${HYDRA_DIR}/.zabbix_ssh_user" def="root" ans=""
+  origin="$(env_val ZABBIX_ORIGIN)"; host="${origin#*://}"; host="${host%%[:/]*}"
+  if [[ -z "${user}" ]]; then
+    [[ -s "${ufile}" ]] && def="$(cat "${ufile}")"
+    read -r -p "Username on the Zabbix server ${host} [${def}]: " ans || true
+    user="${ans:-${def}}"
+  fi
+  [[ "${user}" =~ ^[A-Za-z0-9._-]+$ ]] || die "Invalid username: ${user}"
+  printf '%s\n' "${user}" > "${ufile}"
+  [[ -n "${host}" ]] || die "Zabbix URL is not set (hydra install)."
+  command -v ssh >/dev/null 2>&1 || die "No ssh client: apt install openssh-client"
+  say ""
+  say "${B}Fixing Apache on the Zabbix server${N} (${user}@${host})"
+  if [[ "${user}" == "root" ]]; then say "It will ask for the root password of ${host}."
+  else say "It will ask for the password of ${user} on ${host} twice: first for SSH login, then for sudo."; fi
+  say ""
+  if [[ "${user}" == "root" ]]; then
+    ssh -o ConnectTimeout=10 "root@${host}" bash -s <<< "${ZBX_APACHE_FIX}" || { warn "Failed. If root may not log in over SSH, run again and enter your own username."; return 1; }
+  else
+    ssh -t -o ConnectTimeout=10 "${user}@${host}" "sudo bash -c $(printf '%q' "${ZBX_APACHE_FIX}")" || { warn "Failed."; return 1; }
+  fi
+  say ""
+  ok "Now checking Zabbix:"
+  cmd_test_zabbix
+}
+
+# --- hydra paste: runs paste/cmd.sh from git (prepared long commands) ---
+#     Does not move HEAD (git fetch + git show), so "hydra update" still sees all changes.
+cmd_paste() {
+  need_env
+  local src="" rev="" sum ans log done_file="${HYDRA_DIR}/.paste_done" when
+  if [[ -d "${HYDRA_DIR}/.git" ]] && git -C "${HYDRA_DIR}" -c safe.directory="${HYDRA_DIR}" fetch -q origin main 2>/dev/null; then
+    src="$(git -C "${HYDRA_DIR}" -c safe.directory="${HYDRA_DIR}" show FETCH_HEAD:paste/cmd.sh 2>/dev/null || true)"
+    rev="$(git -C "${HYDRA_DIR}" -c safe.directory="${HYDRA_DIR}" log -1 --format='%h %cd' --date=format:'%d.%m. %H:%M' FETCH_HEAD -- paste/cmd.sh 2>/dev/null || true)"
+  else
+    warn "No connection to git — using the local paste/cmd.sh"
+    [[ -f "${HYDRA_DIR}/paste/cmd.sh" ]] && src="$(cat "${HYDRA_DIR}/paste/cmd.sh")"
+  fi
+  [[ -n "${src}" ]] || die "No prepared commands (paste/cmd.sh)."
+
+  say ""
+  say "${B}hydra paste${N}   ${D}${rev}${N}"
+  say ""
+  grep -E '^# (DESC|OPIS):' <<< "${src}" | sed -E 's/^# (DESC|OPIS):[[:space:]]*/  • /' || true
+  say ""
+  if [[ "${1:-}" == "show" ]]; then
+    say "${D}--- commands ---${N}"; grep -vE '^#|^[[:space:]]*$' <<< "${src}" | sed 's/^/  /'; return 0
+  fi
+  sum="$(printf '%s' "${src}" | sha256sum | cut -c1-16)"
+  if when="$(grep -E "^${sum} " "${done_file}" 2>/dev/null | tail -1 | cut -d' ' -f2-)" && [[ -n "${when}" ]]; then
+    warn "These commands were already run: ${when}"
+  fi
+  read -r -p "Run them? (show = list the commands) [y/N] " ans || true
+  if [[ "${ans}" == "show" ]]; then
+    grep -vE '^#|^[[:space:]]*$' <<< "${src}" | sed 's/^/  /'
+    read -r -p "Run them? [y/N] " ans || true
+  fi
+  [[ "${ans}" =~ ^[dDyY] ]] || { say "Nothing was run."; return 0; }
+
+  mkdir -p "${HYDRA_DIR}/diag"
+  log="${HYDRA_DIR}/diag/paste-$(date +%Y%m%d-%H%M%S).log"
+  say ""
+  set +e
+  HYDRA="${SELF}" bash -c "${src}" 2>&1 | tee "${log}"
+  local rc=${PIPESTATUS[0]}
+  set -e
+  printf '%s %s (exit %s)\n' "${sum}" "$(date '+%Y-%m-%d %H:%M')" "${rc}" >> "${done_file}"
+  say ""
+  if [[ "${rc}" -eq 0 ]]; then ok "Done. Output saved to: ${log}"
+  else warn "Finished with an error (exit ${rc}). Output saved to: ${log}"; fi
+}
+
+# --- Two-factor sign-in (HYDRA_2FA in .env) ---------------------------------
+# Without SMTP Authelia writes the one-time registration code to a file instead of
+# sending an email; "hydra 2fa code" shows it so the user can register the phone app.
+cmd_2fa() {
+  need_env
+  case "${1:-}" in
+    code)
+      dc exec -T authelia sh -c 'tail -n 40 /data/notification.txt 2>/dev/null' \
+        || die "No registration code yet: open the portal, sign in and choose 'Register device' first."
+      say ""
+      say "Type the code from the lines above into the browser. Codes are valid for a few minutes." ;;
+    reset)
+      [[ -n "${2:-}" ]] || die "Usage: hydra 2fa reset <username>"
+      dc exec -T authelia authelia storage user totp delete "$2" --config /config/configuration.yml \
+        && ok "TOTP removed for $2 — at the next sign-in they register the phone app again." ;;
+    *)
+      say "Two-factor sign-in: HYDRA_2FA=$(env_val HYDRA_2FA) (off | admin | all — change in .env, then hydra update)"
+      say "  hydra 2fa code            show the registration code (when no email/SMTP is set up)"
+      say "  hydra 2fa reset <user>    remove a lost phone; the user registers again" ;;
+  esac
+}
+
+main() {
+  local cmd="${1:-help}"
+  [[ $# -gt 0 ]] && shift
+  case "${cmd}" in
+    help|-h|--help) usage; return 0 ;;
+    version|--version) cmd_version; return 0 ;;
+  esac
+  need_root "${cmd}" "$@"
+  cd "${HYDRA_DIR}"
+  case "${cmd}" in
+    update|upgrade) exec "${HYDRA_DIR}/install.sh" update ;;
+    install)        exec "${HYDRA_DIR}/install.sh" 1 ;;
+    bundle)         exec "${HYDRA_DIR}/install.sh" 2 ;;
+    status|health)  exec "${HYDRA_DIR}/install.sh" 3 ;;
+    setup|post)     exec "${HYDRA_DIR}/install.sh" 4 ;;
+    menu)           exec "${HYDRA_DIR}/install.sh" ;;
+    diag)           exec "${HYDRA_DIR}/diag.sh" "$@" ;;
+    selftest)       exec "${HYDRA_DIR}/tests/run.sh" "$@" ;;
+    test|proba)     case "${1:-}" in
+                      zabbix) cmd_test_zabbix ;;
+                      links)  shift; need_env; exec bash "${HYDRA_DIR}/testlinks.sh" "$@" ;;
+                      *)      exec "${HYDRA_DIR}/diag.sh" proba ;;
+                    esac ;;
+    ps)             cmd_ps ;;
+    logs|log)       cmd_logs "$@" ;;
+    errors|err)     cmd_errors "$@" ;;
+    start|up)       need_env; dc up -d --pull never --no-build; ok "Started." ;;
+    restart)        cmd_restart "$@" ;;
+    ai)             cmd_ai "$@" ;;
+    zabbix)         cmd_zabbix "$@" ;;
+    admin-reset)    cmd_admin_reset ;;
+    stop|down)      cmd_stop ;;
+    urls|url)       cmd_urls ;;
+    paste)          cmd_paste "$@" ;;
+    fix)            if [[ "${1:-}" == "zabbix" ]]; then shift; cmd_fix_zabbix "$@"; else warn "Known: hydra fix zabbix [user]"; exit 2; fi ;;
+    move)           cmd_move "$@" ;;
+    2fa|totp)       cmd_2fa "$@" ;;
+    backup)         need_env; exec "${HYDRA_DIR}/backup.sh" "${1:-backup}" "${@:2}" ;;
+    restore)        need_env; exec "${HYDRA_DIR}/backup.sh" restore "$@" ;;
+    *) warn "Unknown command: ${cmd}"; usage; exit 2 ;;
+  esac
+}
+
+main "$@"
