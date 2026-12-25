@@ -1,23 +1,23 @@
 <script>
-  // LOGS tab: one tile per machine; a click opens only a chat about that machine's logs
-  // (Hydra's own count first, then the AI summarises: duplicates merged, noise left out, problems listed).
-  import { onMount } from "svelte";
-  import HostTile from "./HostTile.svelte";
+  // LOGS tab: a table, one row per machine — what is suspicious, when, how many. Only suspicious machines by default.
+  // A click opens the details under that row: Hydra's own count first, then a chat to investigate that machine's logs.
+  import { onMount, tick } from "svelte";
   import Pager from "./Pager.svelte";
   import Chat from "../chat/Chat.svelte";
   import { ChatModel } from "../lib/chat.svelte.js";
   import { DEMO, getJSON } from "../lib/api.js";
   import { nfmt, LOG_SEV } from "../lib/format.js";
+  import { logRows, isSuspicious, clock } from "../lib/logrows.js";
   import { demoHosts, demoHost } from "../lib/demo.js";
 
   let { visible = false } = $props();
-  const PAGE = 24;
-  const RANK = { err: 0, warn: 1, silent: 2, ok: 3 };
+  const PAGE = 50;
   const chats = new Map();
 
   let hosts = $state([]);
   let q = $state("");
-  let sort = $state("prob");
+  let sort = $state("prio");
+  let only = $state("suspicious");
   let page = $state(0);
   let sel = $state("");
   let error = $state("");
@@ -25,15 +25,10 @@
   let chat = $state(null);
   let chatMsg = $state("");
 
-  let view = $derived.by(() => {
-    const words = q.toLowerCase().split(/\s+/).filter(Boolean);
-    const h = hosts.filter((x) => !words.length || words.every((w) => `${x.host} ${x.ip}`.toLowerCase().includes(w)));
-    return h.sort(sort === "az" ? (a, b) => a.host.localeCompare(b.host)
-      : (a, b) => RANK[a.state] - RANK[b.state] || b.err - a.err || b.warn - a.warn || b.lines - a.lines || a.host.localeCompare(b.host));
-  });
+  let view = $derived(logRows(hosts, { q, only, sort }));
+  let nSusp = $derived(hosts.filter(isSuspicious).length);
   let pages = $derived(Math.max(1, Math.ceil(view.length / PAGE)));
   let shown = $derived(view.slice(Math.min(page, pages - 1) * PAGE, (Math.min(page, pages - 1) + 1) * PAGE));
-  let counts = $derived(hosts.reduce((n, x) => ((n[x.state] = (n[x.state] || 0) + 1), n), {}));
 
   async function load() {
     const d = DEMO ? demoHosts() : await getJSON("/api/logs/hosts");
@@ -82,6 +77,8 @@
     }
     chatMsg = "";
     chat = c;
+    await tick();
+    document.getElementById(`log-detail-${x.host}`)?.scrollIntoView({ block: "nearest", behavior: "smooth" });
   }
 
   onMount(() => {
@@ -90,60 +87,115 @@
     return () => clearInterval(timer);
   });
   $effect(() => { if (visible && !loaded) load(); });
-  $effect(() => { q; sort; page = 0; });
+  $effect(() => { q; sort; only; page = 0; });
+  const COLS = [["host", "Machine"], ["", "What is suspicious"], ["", "When"], ["", "How many"], ["err", "Err · warn (1 h)"], ["last", "Last log"]];
+  const sortBy = (k) => { if (k) sort = sort === k ? "prio" : k; };
   const onKey = (ev) => { if (ev.key === "Escape") q = ""; };
 </script>
 
 <div class="tools mono">
-  <input type="search" class="search-box" placeholder="Find a machine…" aria-label="Find a machine" autocomplete="off"
+  <input type="search" class="search-box" placeholder="Find a machine or IP…" aria-label="Find a machine" autocomplete="off"
          bind:value={q} onkeydown={onKey}>
-  <div class="seg mono" role="group" aria-label="Order of the machines">
-    <button type="button" class={["seg-btn", { on: sort === "prob" }]} aria-pressed={sort === "prob"}
-            title="Errors first, then warnings, silent machines, quiet ones" onclick={() => (sort = "prob")}>PROBLEMS FIRST</button>
-    <button type="button" class={["seg-btn", { on: sort === "az" }]} aria-pressed={sort === "az"} onclick={() => (sort = "az")}>A–Z</button>
+  <div class="seg mono" role="group" aria-label="Which machines">
+    <button type="button" class={["seg-btn", { on: only === "suspicious" }]} aria-pressed={only === "suspicious"}
+            title="Unusual records, errors, warnings and machines that went silent" onclick={() => (only = "suspicious")}>SUSPICIOUS · {nSusp}</button>
+    <button type="button" class={["seg-btn", { on: only === "all" }]} aria-pressed={only === "all"} onclick={() => (only = "all")}>ALL · {hosts.length}</button>
   </div>
   <span class={["info", { bad: !!error }]} aria-live="polite">
-    {#if error}{error}{:else if loaded}{hosts.length} machines · {counts.err || 0} with errors · {counts.warn || 0} with warnings · {counts.silent || 0} silent · last hour{/if}
+    {#if error}{error}{:else if loaded}last hour · unusual = compared with each machine's own last days · click a row to investigate{/if}
   </span>
 </div>
 
-<div class="tiles" role="list" aria-label="Machines that send logs">
-  {#each shown as x (x.host)}
-    <HostTile {x} selected={sel === x.host} onpick={pick} />
-  {:else}
-    {#if loaded}
-      <p class="empty">{hosts.length ? `No machine matches “${q}”.`
-        : "No machine has sent logs in the last 24 h. Devices send syslog to Hydra on port 514 (docs: Sending logs from devices)."}</p>
-    {/if}
-  {/each}
+<div class="tbl-wrap">
+  <table class="log-tbl">
+    <thead>
+      <tr>
+        {#each COLS as [k, label] (label)}
+          <th scope="col" aria-sort={k && sort === k ? "descending" : undefined}>
+            {#if k}<button type="button" class={["th-btn", { on: sort === k }]} title="Sort (click again: most suspicious first)"
+                           onclick={() => sortBy(k)}>{label}{sort === k ? " ▾" : ""}</button>{:else}{label}{/if}
+          </th>
+        {/each}
+      </tr>
+    </thead>
+    <tbody>
+      {#each shown as { x, s } (x.host)}
+        <tr class={["row", `t-${s.tone}`, { on: sel === x.host }]} onclick={() => pick(x)}>
+          <td class="m">
+            <button type="button" class="host mono" aria-expanded={sel === x.host} onclick={(e) => { e.stopPropagation(); pick(x); }}>
+              <span class="dot" aria-hidden="true"></span>{x.host}</button>
+            {#if x.ip}<span class="sub mono">{x.ip}</span>{/if}
+          </td>
+          <td class="what">
+            {#if s.label}<span class="badge mono">{s.label}</span>{/if}
+            {#if s.text}<code class="rec" title={s.text}>{s.text}</code>{:else}<span class="sub">nothing unusual</span>{/if}
+            {#if x.unusual > 1}<span class="sub">+{x.unusual - 1} more unusual</span>{/if}
+          </td>
+          <td class="when"><span>{s.when || "—"}</span>{#if s.whenNote}<span class="sub">{s.whenNote}</span>{/if}</td>
+          <td class="cnt"><span class="mono">{s.count || "—"}</span>{#if s.note}<span class="sub">{s.note}</span>{/if}</td>
+          <td class="ew mono"><span class={{ bad: x.err }}>{nfmt(x.err)}</span> · <span class={{ warn: x.warn }}>{nfmt(x.warn)}</span>
+            <span class="sub">{nfmt(x.lines)} lines · {nfmt(x.kinds)} kinds</span></td>
+          <td class={["last", "mono", { silent: x.silent }]}>{x.last_ts ? clock(x.last_ts / 1000) : "—"}{#if x.silent}<span class="sub">silent</span>{/if}</td>
+        </tr>
+        {#if sel === x.host}
+          <tr class="detail" id="log-detail-{x.host}">
+            <td colspan="6">
+              <section class="chatbox" aria-label="Logs of {x.host}: details and investigation">
+                <header>
+                  <span class="title mono">{x.host} · logs</span>
+                  <button type="button" class="mini-btn" onclick={() => { sel = ""; chat = null; }}>✕ Close</button>
+                </header>
+                {#if chat}<div class="chat-host"><Chat {chat} /></div>{:else}<p class="empty">{chatMsg}</p>{/if}
+              </section>
+            </td>
+          </tr>
+        {/if}
+      {:else}
+        {#if loaded}
+          <tr><td colspan="6" class="empty">{hosts.length === 0
+            ? "No machine has sent logs in the last 24 h. Devices send syslog to Hydra on port 514 (docs: Sending logs from devices)."
+            : q ? `No machine matches “${q}”.` : "Nothing suspicious in the last hour. ALL shows every machine."}</td></tr>
+        {/if}
+      {/each}
+    </tbody>
+  </table>
 </div>
 
 <Pager bind:page {pages} total={view.length} />
 
-{#if sel}
-  <section class="chatbox" aria-label="Chat about the logs of {sel}">
-    <header>
-      <span class="title mono">{sel} · logs</span>
-      <button type="button" class="mini-btn" onclick={() => { sel = ""; chat = null; }}>✕ Close</button>
-    </header>
-    {#if chat}
-      <div class="chat-host"><Chat {chat} /></div>
-    {:else}
-      <p class="empty">{chatMsg}</p>
-    {/if}
-  </section>
-{/if}
-
 <style>
-  .tools { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin: 0 0 14px; }
+  .tools { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin: 0 0 12px; }
   .info { flex: 1 1 260px; min-width: 240px; font-size: 12px; color: var(--text-3); }
   .info.bad { color: #f87171; }
-  .tiles { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 10px; margin: 0 0 12px; }
-  .empty { grid-column: 1 / -1; margin: 8px 2px; color: var(--text-3); font-size: 13.5px; }
-  .chatbox { margin-top: 12px; border: 1px solid var(--line-d); border-radius: 12px; overflow: hidden; }
+  .tbl-wrap { border: 1px solid var(--line-d); border-radius: 12px; overflow-x: auto; margin: 0 0 12px; }
+  .log-tbl { width: 100%; border-collapse: collapse; font-size: 13px; table-layout: fixed; }
+  .log-tbl th { text-align: left; font-size: 11px; letter-spacing: .1em; text-transform: uppercase; color: var(--text-3);
+    padding: 9px 10px; border-bottom: 1px solid var(--line-d); background: var(--card-3); font-weight: 600; }
+  .log-tbl th:nth-child(1) { width: 17%; } .log-tbl th:nth-child(2) { width: 39%; } .log-tbl th:nth-child(3) { width: 13%; }
+  .log-tbl th:nth-child(4) { width: 11%; } .log-tbl th:nth-child(5) { width: 12%; } .log-tbl th:nth-child(6) { width: 8%; }
+  .th-btn { font: inherit; letter-spacing: inherit; text-transform: inherit; color: inherit; background: none; border: 0; padding: 0; cursor: pointer; }
+  .th-btn.on, .th-btn:hover { color: var(--accent-2); }
+  .row td { padding: 8px 10px; border-bottom: 1px solid var(--line); vertical-align: top; }
+  .row { cursor: pointer; --tone: #4b5563; }
+  .row.t-bad { --tone: #f87171; } .row.t-warn { --tone: #fbbf24; }
+  .row td:first-child { box-shadow: inset 3px 0 0 var(--tone); }
+  .row:hover td, .row.on td { background: color-mix(in srgb, var(--tone) 9%, transparent); }
+  .host { font: inherit; font-weight: 700; font-size: 13px; color: var(--text); background: none; border: 0; padding: 0; cursor: pointer;
+    display: flex; align-items: center; gap: 7px; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .host:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 3px; }
+  .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--tone); flex: none; }
+  .sub { display: block; font-size: 11.5px; color: var(--text-3); margin-top: 2px; }
+  .badge { display: inline-block; font-size: 10.5px; font-weight: 700; letter-spacing: .08em; padding: 1px 6px; margin: 0 6px 3px 0;
+    border-radius: 4px; color: var(--tone); border: 1px solid color-mix(in srgb, var(--tone) 55%, transparent); }
+  .rec { display: block; font-size: 12px; color: var(--text-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .cnt .mono, .when > span:first-child { font-weight: 600; }
+  .ew .bad { color: #f87171; font-weight: 700; } .ew .warn { color: #fbbf24; font-weight: 700; }
+  .last { font-size: 12.5px; } .last.silent { color: #fbbf24; }
+  .detail > td { padding: 0 10px 12px; border-bottom: 1px solid var(--line-d); background: color-mix(in srgb, var(--accent) 4%, transparent); }
+  .empty { margin: 8px 2px; padding: 12px; color: var(--text-3); font-size: 13.5px; }
+  .chatbox { margin-top: 8px; border: 1px solid var(--line-d); border-radius: 12px; overflow: hidden; background: var(--bg, transparent); }
   .chatbox header { display: flex; justify-content: space-between; align-items: center; padding: 8px 14px; border-bottom: 1px solid var(--line-2); }
   .title { font-size: 12px; letter-spacing: .14em; color: var(--accent-2); font-weight: 700; }
   .chat-host :global(.chat) { grid-template-columns: minmax(0, 1fr) var(--side-w); }
-  @media (max-width: 1100px) { .tiles { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
-  @media (max-width: 700px) { .tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+  @media (max-width: 900px) { .log-tbl { min-width: 860px; } }
 </style>

@@ -74,15 +74,32 @@ function demoIncidents() {
 
 export function demoHosts() {
   const now = Date.now();
+  const s = Math.floor(now / 1000);
+  const top = (record, n, severity, from, to) => ({ record, n, severity, first_ts: s - from, last_ts: s - to });
   const base = [
-    { host: "app-linux-01", ip: "10.20.31.12", lines: 98000, err: 3, warn: 12, kinds: 100, last_ts: now - 3000, unusual: 1 },
-    { host: "app-win-01", ip: "10.20.32.13", lines: 6100, err: 0, warn: 5, kinds: 42, last_ts: now - 41000 },
+    { host: "app-linux-01", ip: "10.20.31.12", lines: 98000, err: 3, warn: 12, kinds: 100, last_ts: now - 3000, unusual: 1,
+      finding: { kind: "surge", template: "systemd: node_exporter.service: Failed with result 'exit-code'", severity: 4,
+        recent: 2410, per_hour_now: 2190, per_hour_usual: 4, first_ts: s - 66 * 60, days: 7 },
+      top: top("node_exporter: listen tcp: address ;‹n›: missing port in address", 2410, 3, 3960, 3) },
+    { host: "access-sw-17", ip: "10.20.14.17", lines: 5120, err: 3, warn: 40, kinds: 41, last_ts: now - 60000, unusual: 2,
+      finding: { kind: "new", template: "%PLATFORM-2-PS_FAIL: Power supply <*> failed", severity: 2, recent: 3,
+        per_hour_now: 2.6, per_hour_usual: 0, first_ts: s - 25 * 60, days: 7 },
+      top: top("%PLATFORM-2-PS_FAIL: Power supply ‹n› failed", 3, 2, 1500, 60) },
+    { host: "db-app-02", ip: "10.20.40.2", lines: 1400, err: 0, warn: 0, kinds: 22, last_ts: now - 20000, unusual: 1,
+      finding: { kind: "stop", template: "postgres: checkpoint complete: wrote <*> buffers", severity: 6, recent: 0,
+        per_hour_now: 0, per_hour_usual: 12, first_ts: s - 2 * 3600, days: 7 } },
+    { host: "app-win-01", ip: "10.20.32.13", lines: 6100, err: 0, warn: 5, kinds: 42, last_ts: now - 41000,
+      top: top("Service Control Manager: The Windows Update service terminated unexpectedly", 5, 4, 2900, 41) },
     { host: "esx07", ip: "10.20.5.7", lines: 0, err: 0, warn: 0, kinds: 0, last_ts: now - 102 * 60000, silent: true },
     { host: "hydra-ops", ip: "10.20.0.11", lines: 2100, err: 0, warn: 0, kinds: 17, last_ts: now - 9000 },
   ];
-  for (let i = 1; i <= 30; i++)
-    base.push({ host: `app-srv-${String(i).padStart(2, "0")}`, ip: `10.20.31.${i}`, lines: 800 + i * 37,
-      err: i % 11 === 0 ? 2 : 0, warn: i % 4 === 0 ? 3 : 0, kinds: 9 + (i % 13), last_ts: now - i * 4000 });
+  for (let i = 1; i <= 30; i++) {
+    const err = i % 11 === 0 ? 2 : 0, warn = i % 4 === 0 ? 3 : 0;
+    base.push({ host: `app-srv-${String(i).padStart(2, "0")}`, ip: `10.20.31.${i}`, lines: 800 + i * 37, err, warn,
+      kinds: 9 + (i % 13), last_ts: now - i * 4000,
+      top: err ? top("kernel: EXT4-fs error (device sda‹n›): ext4_find_entry: reading directory lblock ‹n›", err, 3, 1800, 300)
+        : warn ? top("sshd: Failed password for invalid user ‹n› from ‹ip› port ‹n› ssh2", warn, 4, 2400, 600) : null });
+  }
   for (const x of base) x.state = x.silent ? "silent" : x.err ? "err" : x.warn ? "warn" : "ok";
   return { hosts: base, silent_minutes: 60 };
 }

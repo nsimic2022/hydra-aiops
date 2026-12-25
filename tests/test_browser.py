@@ -126,13 +126,26 @@ class Page(unittest.TestCase):
         pg.wait_for_timeout(300)
         self.assertIn("STOPPED", pg.locator("#panel-ask .msg-note").inner_text())
 
-    def test_logs_tiles_and_chat(self):
+    def test_logs_table_and_chat(self):
         pg = self.open("logs")
-        self.assertEqual(pg.locator("#panel-logs .tile").count(), 24)
-        self.assertGreaterEqual(pg.locator("#panel-logs .unusual").count(), 1)
-        pg.locator("#panel-logs .tile").first.click()
+        rows = pg.locator("#panel-logs tr.row")
+        n_susp = rows.count()
+        self.assertGreaterEqual(n_susp, 5, "suspicious machines only by default")
+        first = rows.first.inner_text()
+        self.assertIn("access-sw-17", first, "the most serious (a new kind of record, crit) is first")
+        self.assertIn("NEW KIND", first)
+        self.assertRegex(first, r"since \d\d:\d\d")
+        self.assertEqual(pg.locator("#panel-logs .tile").count(), 0, "no tiles any more")
+        pg.get_by_role("button", name="ALL · 36").click()
+        pg.wait_for_timeout(200)
+        self.assertGreater(rows.count(), n_susp)
+        pg.get_by_role("button", name="SUSPICIOUS", exact=False).click()
+        rows.first.click()
         pg.wait_for_timeout(500)
-        self.assertEqual(pg.locator("#panel-logs .msg.auto").count(), 1)
+        self.assertEqual(pg.locator("#panel-logs tr.detail").count(), 1, "details open under the row")
+        self.assertEqual(pg.locator("#panel-logs tr.detail .msg.auto").count(), 1)
+        pg.locator("#panel-logs tr.detail .mini-btn").click()
+        self.assertEqual(pg.locator("#panel-logs tr.detail").count(), 0)
 
     def test_web_and_pipeline_map(self):
         pg = self.open("web")

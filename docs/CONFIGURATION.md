@@ -743,12 +743,15 @@ GROUP BY week ORDER BY week;
 below them the tabs **INCIDENTS · INVESTIGATION · WEB · PIPELINE · SETTINGS** (one sixth each,
 like the tiles). One page is open at a time, below the tabs; the browser remembers the last one,
 and a link can open one directly (`/#pipeline`). Keyboard: ← → between tabs. A blinking dot on
-INVESTIGATION = the AI is working (details in the tooltip). **LOGS** shows **one tile per machine**
-that sent logs in the last 24 h (6 per row, 24 per page; search by name; *Problems first* or
-*A–Z*). The big number is the **kinds of records** in the last hour — 1,000 identical lines
-(numbers, IPs and ids aside) are one record — with lines, errors and warnings below; red =
-errors, yellow = warnings, orange = silent longer than `SILENT_LOG_MINUTES`, grey = quiet.
-A click opens only a **chat** for that machine: Hydra's own count first (not AI: totals and the
+INVESTIGATION = the AI is working (details in the tooltip). **LOGS** is a **table, one row per machine**
+that sent logs in the last 24 h. By default only **suspicious** machines are listed (*ALL* shows every one),
+the most serious first: a new kind of record or a surge (from the unusual-log check), a regular record
+that stopped, errors, a machine that went silent longer than `SILENT_LOG_MINUTES`, warnings. Each row
+says **what** is suspicious (the record, numbers and IPs masked), **when** (since when, or first – last
+time in the last hour) and **how many** (times, or per hour against the usual rate), with errors,
+warnings, lines and kinds of records in the last hour and the time of the last log. Search by name or
+IP; the *Machine*, *Err · warn* and *Last log* headers sort (click again: most suspicious first).
+A click on a row opens the details **under that row**: Hydra's own count first (not AI: totals and the
 most frequent records, problems first), then **Summarize** asks the AI to merge duplicates,
 leave out routine noise and list the real problems; ask anything else below. No raw lines are
 shown — the AI reads them from `hydra.logs` when it needs them. **INCIDENTS** has a search box:
@@ -811,7 +814,7 @@ How it works:
    templates: `EXT4-fs error (device sda0)` and `(device sda1)` are one record; a variant of a record the
    device already sends (another port, disk or user) is **not** reported as new.
 4. Each finding is a card in INCIDENTS (*Log Pattern Alert*, at most 5 per device and 50 in total) and a
-   ⚑ mark on the machine's tile in LOGS. Open the card: Hydra's count first, then ask the AI to explain it
+   row at the top of LOGS. Open the card: Hydra's count first, then ask the AI to explain it
    (the AI is not started by itself — CPU time is kept for Zabbix alerts). A card disappears when the
    record is no longer unusual (a new one becomes "known" after about 2 hours).
 5. Devices with less than one day of history are not checked (everything would look new). A device

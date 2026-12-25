@@ -66,7 +66,7 @@ makes every decision.
 - All of these appear as incidents without calling the AI. Tuning is in the portal, with a dry run
   on any device.
 
-![LOGS: per-device summary, counted, not generated (demo data)](docs/img/logs.png)
+![LOGS: one row per machine with what is suspicious, when and how many (demo data)](docs/img/logs.png)
 
 ### Gives the team one place to work
 - **Portal**: incidents with the analysis and an AI chat per incident, free investigation, logs per
