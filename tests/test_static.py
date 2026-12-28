@@ -348,7 +348,7 @@ class SettingsAreDocumented(unittest.TestCase):
         # set by docker-compose.yml for the container (wiring, not a user setting)
         compose = read("docker-compose.yml")
         internal = {n for n in names if re.search(rf"(?m)^\s+-?\s*{n}[:=]", compose)} | {
-            "HYDRA_USERS_FILE", "PORTAL_DATA_DIR", "SKILLS_DIR", "SKILLS_DATA_DIR", "HYDRA_SKILLS_DATA",
+            "HYDRA_USERS_FILE", "HYDRA_ZABBIX_SCRIPT", "HYDRA_BACKUP_STATUS", "PORTAL_DATA_DIR", "SKILLS_DIR", "SKILLS_DATA_DIR", "HYDRA_SKILLS_DATA",
             # addresses between containers with correct defaults (only for development overrides)
             "HOLMES_URL", "KEEP_API_URL", "VECTOR_REPORTS_URL", "HYDRA_KEEP_WORKFLOWS"}
         missing = sorted(n for n in names if n not in docs and n not in internal)

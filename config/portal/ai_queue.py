@@ -28,7 +28,6 @@ from core import (
 # Protection: only requests from the portal's own page (Origin), limited size, at most
 # HOLMES_MAX_PARALLEL questions at once; Authelia sign-in in front of everything.
 HOLMES_URL = ENV("HOLMES_URL", "http://holmes:5050").rstrip("/")
-HOLMES_TIMEOUT = 600            # (replaced below by AI_MAX_RUN_S: on CPU one model step can take >10 min)
 ASK_MAX_CHARS = 4000
 ASK_MAX_BODY = 2 * 1024 * 1024  # the conversation history (with tool results) can be large
 ASK_QUEUE_MAX_S = 900           # longest wait in the queue before giving up

@@ -404,7 +404,12 @@
   },
   {
    "answer": {
-    "backup": {},
+    "backup": {
+     "file": "hydra-backup.tar.gz",
+     "kept": 7,
+     "last_ok": "<dt>",
+     "size_mb": 12
+    },
     "groups": [
      {
       "configured": true,
@@ -846,8 +851,8 @@
     ],
     "webhook": {
      "admin": true,
-     "key_set": false,
-     "script": false,
+     "key_set": true,
+     "script": true,
      "url": "https://keep-api.example.lan/alerts/event/zabbix"
     }
    },
@@ -1579,11 +1584,11 @@
   },
   {
    "answer": {
-    "bytes_sha1": "72874cdf175d",
-    "content_type": "text/plain",
+    "bytes_sha1": "691ad16480f8",
+    "content_type": "application/x-yaml",
     "location": ""
    },
-   "status": 404,
+   "status": 200,
    "step": "GET /downloads/zabbix-hydra-keep.yaml [super]"
   },
   {

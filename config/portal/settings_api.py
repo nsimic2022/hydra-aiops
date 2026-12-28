@@ -86,7 +86,7 @@ SETTINGS_GROUPS: list[dict[str, Any]] = [
 # -----------------------------------------------------------------------------
 # The file is made for THIS Hydra: the URL and API key are already in it, so nothing
 # has to be typed or pasted in Zabbix. That is why only administrators get it (it contains the key).
-ZBX_SCRIPT_PATH = "/hydra/zabbix/keep-webhook-mediatype.js"
+ZBX_SCRIPT_PATH = ENV("HYDRA_ZABBIX_SCRIPT", "/hydra/zabbix/keep-webhook-mediatype.js")   # mounted ./config/zabbix
 ZBX_PARAMS = [
     ("description", "{TRIGGER.DESCRIPTION}"), ("event_ack", "{EVENT.ACK.STATUS}"),
     ("hostIp", "{HOST.IP}"), ("hostName", "{HOST.NAME}"), ("HTTPProxy", ""),
@@ -150,7 +150,7 @@ def zabbix_mediatype_yaml() -> str:
 def backup_status() -> dict[str, Any]:
     """Status written by backup.sh (runtime/backup/status.json, no secrets)."""
     try:
-        with open("/hydra/backup/status.json", encoding="utf-8") as handle:
+        with open(ENV("HYDRA_BACKUP_STATUS", "/hydra/backup/status.json"), encoding="utf-8") as handle:
             data = json.load(handle)
         return data if isinstance(data, dict) else {}
     except (OSError, ValueError):

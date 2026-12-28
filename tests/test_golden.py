@@ -202,6 +202,10 @@ class Golden(ClickHouseFixture, unittest.TestCase):
             fh.write("z" * 64)
         with open(f"{cls.secrets}/vector_ingest_password", "w") as fh:
             fh.write("v")
+        with open(f"{cls.secrets}/keep_zabbix_api_key", "w") as fh:
+            fh.write("keep-key-for-zabbix")
+        with open(f"{cls.tmp}/backup-status.json", "w") as fh:
+            json.dump({"last_ok": "2026-01-01 03:00", "file": "hydra-backup.tar.gz", "size_mb": 12, "kept": 7}, fh)
         users = f"{cls.tmp}/users.yml"
         with open(users, "w") as fh:
             fh.write(USERS)
@@ -209,6 +213,8 @@ class Golden(ClickHouseFixture, unittest.TestCase):
         env = dict(os.environ, PORTAL_PORT=str(cls.port), HYDRA_SKILLS_DIR=str(ROOT / "config/holmes/skills"),
                    HYDRA_SKILLS_DATA=f"{cls.tmp}/sk", HYDRA_USERS_FILE=users,
                    HYDRA_KEEP_WORKFLOWS=str(ROOT / "config/keep/workflows"),
+                   HYDRA_ZABBIX_SCRIPT=str(ROOT / "config/zabbix/keep-webhook-mediatype.js"),
+                   HYDRA_BACKUP_STATUS=f"{cls.tmp}/backup-status.json",
                    ZABBIX_API_URL=f"{u}/zabbix/api_jsonrpc.php", ZABBIX_WEB_URL="https://zabbix.example.lan/zabbix",
                    HOLMES_URL=f"{u}/holmes", KEEP_API_URL=f"{u}/keep", VECTOR_REPORTS_URL=f"{u}/vector/",
                    EMBED_URL=f"{u}/embed", AI_MEMORY_SEMANTIC="on", AI_LLM_MODEL="test-model", HYDRA_DOMAIN="example.lan",
