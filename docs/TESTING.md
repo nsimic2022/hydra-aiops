@@ -29,6 +29,7 @@ never counted as passed silently.
 | logic | `tests/test_portal_units.py` | Python 3 | ✅ |
 | ui | `ui/tests/*.test.js` | Node.js | when `node` is installed |
 | integration | `tests/test_integration.py` | a ClickHouse binary (`HYDRA_TEST_CLICKHOUSE`) | when the variable is set |
+| golden | `tests/test_golden.py` | a ClickHouse binary (`HYDRA_TEST_CLICKHOUSE`) | when the variable is set |
 | browser | `tests/test_browser.py` | Playwright + Chromium | when Playwright is installed |
 
 Only the Python standard library is required. Nothing is installed by the tests.
@@ -70,6 +71,14 @@ skill rules and the skill store, inventory import.
 each account can do only what it should; unusual-log detection, memory and semantic memory on real tables; and the portal end to end:
 an alert in the database appears in INCIDENTS, earlier rated cases are found, a rating is saved, search, inventory import,
 the LOGS summary and the Drain3 Settings card.
+
+**golden** — the portal's behaviour, recorded: a walk through every route (GET and POST, as a super admin
+and as a user) on a real ClickHouse with fixed rows, and what the portal sends to Zabbix, HolmesGPT
+(the full alert question with inventory, skills and memory), Keep and Vector — against fake servers.
+The answers are stored in `tests/golden/portal_api.json`; times, random ports and generated passwords
+are replaced by placeholders, everything else must stay exactly the same. A code cleanup or split that
+changes any answer fails here. After a **deliberate** change, record again and review the diff in git:
+`HYDRA_GOLDEN_UPDATE=1 HYDRA_TEST_CLICKHOUSE=… python3 -m unittest test_golden`.
 
 **browser** — the whole portal in demo mode in Chromium: all six tabs, panels, keyboard, no console or JavaScript errors.
 

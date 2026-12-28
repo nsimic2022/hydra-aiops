@@ -44,6 +44,7 @@ else
 fi
 if [[ -n "${HYDRA_TEST_CLICKHOUSE:-}" ]]; then
   run "integration" python3 -m unittest test_integration
+  run "golden" python3 -m unittest test_golden
 else
   printf '%s– integration: skipped (needs a test ClickHouse, see docs/TESTING.md)%s\n\n' "${D}" "${N}"
 fi

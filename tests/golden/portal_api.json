@@ -1,0 +1,2795 @@
+{
+ "holmes_questions": [
+  "Investigate: Disk space is low on /var on itest-host\n\n## Inventory (sheet, imported <ago>)\n- itest-host: role file server, site DC1\n- IPs: 10.0.0.70\nMore: SQL on hydra.inventory (latest import per scope) — e.g. other VMs on the same host or datastore.\n\n## Skills for this alert (Hydra rules)\n- `disk-space` — matches Alert name \"Disk space is low on /var (used > 92%)\"\n- `linux-server` — matches Zabbix host group \"Linux servers\", Zabbix template \"Linux by Zabbix agent\"\nLoad these first (fetch_skill) and follow their checklist; if the evidence points elsewhere, say so.\n\n## Earlier similar cases (Hydra memory: analyses rated by engineers)\nHints, not proof: use one only if today's evidence shows the same; say which one you used.\n- 2026-12-25, itest-host (same host), event 401 — rated 5/5 (correct)\n  Conclusion then: Old logs filled /var. Verdict: conclusive\n  Engineer's note (what was really wrong / what fixed it): cleaned /var/log",
+  "How many errors did itest-sw log?",
+  "You are an L2/L3 SRE assistant in a closed (air-gapped) data center.\nYou have STRICTLY read-only access. Do not propose or perform automatic\nchanges to the infrastructure; the engineer decides and acts manually.\n\nInvestigate the following Zabbix alert and find the most likely root cause:\n\n- Alert name:        Disk space is low on /var (used > 92%)\n- Host (Zabbix):     itest-host\n- IP address:        10.0.0.70\n- Severity:          high\n- Time (UTC):        <dt>\n- Zabbix event ID:   7001\n- Zabbix trigger ID: 55\n- Environment:       test\n- Trigger description: \n- Message:           \n\nInvestigation steps:\n1. Zabbix (zabbix_request): event and trigger details, other active problems\n   on the same host and neighbouring devices in the last 60 minutes, relevant metrics.\n2. Where it lives: the \"Inventory\" section at the end of this question (if present:\n   ESXi host, datastore, neighbours with open alerts; more in table hydra.inventory),\n   then NetBox (netbox_request) if it is connected: rack/site, interfaces, cables,\n   the devices on the other end, VLANs and IP addresses.\n3. ClickHouse (table hydra.logs): syslog messages for this host and related devices\n   in the window from 30 minutes before to 10 minutes after the alert time.\n   ALWAYS filter by time and host and use LIMIT.\n4. If the host is a Kubernetes node or service, check Kubernetes too.\n5. Load and follow the skill that matches the alert (fetch it by name), e.g.:\n   network device / interface / BGP / STP / VLAN → \"l2_network\";\n   host or agent unreachable, no data, ping → \"host_unreachable\";\n   disk or filesystem space → \"disk_space\";\n   Linux CPU / memory / service → \"linux_server\";\n   Windows CPU / memory / service → \"windows_server\";\n   PostgreSQL → \"postgresql\"; MS SQL Server → \"mssql\";\n   website / HTTP / certificate → \"web_service\";\n   VMware / ESXi / datastore → \"vmware\"; Kubernetes → \"kubernetes\";\n   server hardware (PSU, fan, temperature, RAID, ECC, iDRAC/iLO) → \"hardware_oob\";\n   UPS / PDU / cooling / room temperature / leak → \"power_cooling\";\n   storage array / SAN / Ceph / FC → \"storage\".\n   For a Disaster alert, or when other hosts nearby have problems too, ALSO follow\n   \"cross_correlation\" (same rack/row/site and time window — find a shared cause).\n   If none matches, investigate with the steps above.\n\nWrite the answer in English, in this format:\n\n## Summary\n(2-3 sentences: what happened and the impact)\n\n## Most likely cause\n(cause + confidence: high / medium / low)\n\n## Evidence\n(concrete findings from Zabbix, NetBox, logs — with times)\n\n## Affected systems\n(devices, ports, services, users)\n\n## Recommended next steps for the engineer\n(numbered; checks first, then possible manual actions)\n\n## What could not be checked\n(sources that were unavailable or missing data)\n\n## Verdict\nExactly one line, the last line of the answer:\nVerdict: conclusive        (the cause is supported by the evidence above)\nVerdict: non-conclusive    (not enough data, sources unavailable, or the cause is a guess)\n\n## Inventory (sheet, imported <ago>)\n- itest-host: role file server, site DC1\n- IPs: 10.0.0.70\nMore: SQL on hydra.inventory (latest import per scope) — e.g. other VMs on the same host or datastore.\n\n## Skills for this alert (Hydra rules)\n- `disk-space` — matches Alert name \"Disk space is low on /var (used > 92%)\"\n- `linux-server` — matches Zabbix host group \"Linux servers\", Zabbix template \"Linux by Zabbix agent\"\nLoad these first (fetch_skill) and follow their checklist; if the evidence points elsewhere, say so.\n\n## Earlier similar cases (Hydra memory: analyses rated by engineers)\nHints, not proof: use one only if today's evidence shows the same; say which one you used.\n- 2026-12-25, itest-host (same host), event 401 — rated 5/5 (correct)\n  Conclusion then: Old logs filled /var. Verdict: conclusive\n  Engineer's note (what was really wrong / what fixed it): cleaned /var/log"
+ ],
+ "steps": [
+  {
+   "answer": {
+    "bytes_sha1": "92a949fd4184",
+    "content_type": "text/plain",
+    "location": ""
+   },
+   "status": 200,
+   "step": "GET /healthz [super]"
+  },
+  {
+   "answer": {
+    "age_s": "<v>",
+    "ai_engine": "vllm",
+    "ai_gpu": true,
+    "ai_mode": "external",
+    "anomaly": {
+     "at": "<v>",
+     "error": "",
+     "every_min": 10,
+     "findings": 0,
+     "hosts_with_findings": 0,
+     "ms": "<v>",
+     "on": true,
+     "runs": 0,
+     "stats": {}
+    },
+    "clickhouse_mode": "external",
+    "collect_ms": "<v>",
+    "domain": "example.lan",
+    "generated_at": "<v>",
+    "holmes_queue": {
+     "active": 0,
+     "oldest_s": "<v>",
+     "slots": 2,
+     "waiting": 0
+    },
+    "incidents": [
+     {
+      "ack": false,
+      "ack_user": "",
+      "ai_analysis": "",
+      "ai_status": "none",
+      "ai_ts": "<v>",
+      "environment": "test",
+      "history": [
+       "<ts>"
+      ],
+      "host": "itest-sw",
+      "host_ip": "10.0.0.7",
+      "id": "7002",
+      "last_ts": "<v>",
+      "name": "Unavailable by ICMP ping",
+      "occurrences": 1,
+      "severity": "disaster",
+      "started_ts": "<v>",
+      "trigger_id": "56"
+     },
+     {
+      "ack": false,
+      "ack_user": "",
+      "ai_analysis": "",
+      "ai_status": "none",
+      "ai_ts": "<v>",
+      "environment": "test",
+      "history": [
+       "<ts>"
+      ],
+      "host": "itest-host",
+      "host_ip": "10.0.0.70",
+      "id": "7001",
+      "last_ts": "<v>",
+      "name": "Disk space is low on /var (used > 92%)",
+      "occurrences": 1,
+      "severity": "high",
+      "started_ts": "<v>",
+      "trigger_id": "55"
+     }
+    ],
+    "is_admin": true,
+    "is_superadmin": true,
+    "k8s_enabled": false,
+    "local_accounts": true,
+    "metrics": {
+     "ai_reports_today": 0,
+     "ai_reports_total": 1,
+     "alerts_15m": 2,
+     "alerts_active": 2,
+     "alerts_firing_total": 2,
+     "alerts_high_total": 2,
+     "last_ai_report_ts": "<v>",
+     "last_high_alert_ts": "<v>",
+     "logs_per_min": 40,
+     "logs_total": 40
+    },
+    "model": "test-model",
+    "modules": [],
+    "netbox_mode": "local",
+    "overall": "down",
+    "problems": 7,
+    "services": {
+     "ad": {
+      "detail": "not configured",
+      "state": "disabled"
+     },
+     "authelia": {
+      "detail": "not responding (HTTP —)",
+      "latency_ms": "<v>",
+      "state": "down"
+     },
+     "clickhouse": {
+      "detail": "<dur> query",
+      "latency_ms": "<v>",
+      "state": "ok"
+     },
+     "devices": {
+      "detail": "40 logs/min",
+      "state": "ok"
+     },
+     "drain3": {
+      "detail": "first check soon",
+      "state": "unknown"
+     },
+     "email": {
+      "detail": "not configured",
+      "state": "disabled"
+     },
+     "holmes": {
+      "detail": "not responding (HTTP —)",
+      "latency_ms": "<v>",
+      "state": "down"
+     },
+     "inventory": {
+      "detail": "no import yet (Settings → Inventory)",
+      "state": "disabled"
+     },
+     "k8s": {
+      "detail": "not configured",
+      "state": "disabled"
+     },
+     "keep": {
+      "detail": "not responding (HTTP —)",
+      "latency_ms": "<v>",
+      "state": "down"
+     },
+     "netbox": {
+      "detail": "not responding (HTTP —)",
+      "latency_ms": "<v>",
+      "state": "down"
+     },
+     "siem": {
+      "detail": "not configured (optional)",
+      "state": "disabled"
+     },
+     "superset": {
+      "detail": "not responding (HTTP —)",
+      "latency_ms": "<v>",
+      "state": "down"
+     },
+     "vector": {
+      "detail": "vector:8688 unreachable",
+      "latency_ms": "<v>",
+      "state": "down"
+     },
+     "vllm": {
+      "detail": "not configured",
+      "state": "disabled"
+     },
+     "zabbix": {
+      "detail": "Zabbix 7.4.0",
+      "latency_ms": "<v>",
+      "state": "ok"
+     }
+    },
+    "severity_counts": {
+     "average": 0,
+     "disaster": 1,
+     "high": 1,
+     "information": 0,
+     "not classified": 0,
+     "warning": 0
+    },
+    "siem_enabled": false,
+    "urls": {
+     "keep": "https://keep.example.lan",
+     "netbox": "https://netbox.example.lan",
+     "superset": "https://superset.example.lan",
+     "zabbix": "https://zabbix.example.lan/zabbix"
+    },
+    "user": "admin",
+    "zabbix_configured": true,
+    "zabbix_sync": {
+     "added": 0,
+     "at": "<v>",
+     "every_min": 0,
+     "msg": "not run yet",
+     "ok": null,
+     "resolved": 0,
+     "updated": "<v>"
+    }
+   },
+   "status": 200,
+   "step": "GET /api/status [super]"
+  },
+  {
+   "answer": {
+    "age_s": "<v>",
+    "ai_engine": "vllm",
+    "ai_gpu": true,
+    "ai_mode": "external",
+    "anomaly": {
+     "at": "<v>",
+     "error": "",
+     "every_min": 10,
+     "findings": 0,
+     "hosts_with_findings": 0,
+     "ms": "<v>",
+     "on": true,
+     "runs": 0,
+     "stats": {}
+    },
+    "clickhouse_mode": "external",
+    "collect_ms": "<v>",
+    "domain": "example.lan",
+    "generated_at": "<v>",
+    "holmes_queue": {
+     "active": 0,
+     "oldest_s": "<v>",
+     "slots": 2,
+     "waiting": 0
+    },
+    "incidents": [
+     {
+      "ack": false,
+      "ack_user": "",
+      "ai_analysis": "",
+      "ai_status": "none",
+      "ai_ts": "<v>",
+      "environment": "test",
+      "history": [
+       "<ts>"
+      ],
+      "host": "itest-sw",
+      "host_ip": "10.0.0.7",
+      "id": "7002",
+      "last_ts": "<v>",
+      "name": "Unavailable by ICMP ping",
+      "occurrences": 1,
+      "severity": "disaster",
+      "started_ts": "<v>",
+      "trigger_id": "56"
+     },
+     {
+      "ack": false,
+      "ack_user": "",
+      "ai_analysis": "",
+      "ai_status": "none",
+      "ai_ts": "<v>",
+      "environment": "test",
+      "history": [
+       "<ts>"
+      ],
+      "host": "itest-host",
+      "host_ip": "10.0.0.70",
+      "id": "7001",
+      "last_ts": "<v>",
+      "name": "Disk space is low on /var (used > 92%)",
+      "occurrences": 1,
+      "severity": "high",
+      "started_ts": "<v>",
+      "trigger_id": "55"
+     }
+    ],
+    "is_admin": false,
+    "is_superadmin": false,
+    "k8s_enabled": false,
+    "local_accounts": true,
+    "metrics": {
+     "ai_reports_today": 0,
+     "ai_reports_total": 1,
+     "alerts_15m": 2,
+     "alerts_active": 2,
+     "alerts_firing_total": 2,
+     "alerts_high_total": 2,
+     "last_ai_report_ts": "<v>",
+     "last_high_alert_ts": "<v>",
+     "logs_per_min": 40,
+     "logs_total": 40
+    },
+    "model": "test-model",
+    "modules": [],
+    "netbox_mode": "local",
+    "overall": "down",
+    "problems": 7,
+    "services": {
+     "ad": {
+      "detail": "not configured",
+      "state": "disabled"
+     },
+     "authelia": {
+      "detail": "not responding (HTTP —)",
+      "latency_ms": "<v>",
+      "state": "down"
+     },
+     "clickhouse": {
+      "detail": "<dur> query",
+      "latency_ms": "<v>",
+      "state": "ok"
+     },
+     "devices": {
+      "detail": "40 logs/min",
+      "state": "ok"
+     },
+     "drain3": {
+      "detail": "first check soon",
+      "state": "unknown"
+     },
+     "email": {
+      "detail": "not configured",
+      "state": "disabled"
+     },
+     "holmes": {
+      "detail": "not responding (HTTP —)",
+      "latency_ms": "<v>",
+      "state": "down"
+     },
+     "inventory": {
+      "detail": "no import yet (Settings → Inventory)",
+      "state": "disabled"
+     },
+     "k8s": {
+      "detail": "not configured",
+      "state": "disabled"
+     },
+     "keep": {
+      "detail": "not responding (HTTP —)",
+      "latency_ms": "<v>",
+      "state": "down"
+     },
+     "netbox": {
+      "detail": "not responding (HTTP —)",
+      "latency_ms": "<v>",
+      "state": "down"
+     },
+     "siem": {
+      "detail": "not configured (optional)",
+      "state": "disabled"
+     },
+     "superset": {
+      "detail": "not responding (HTTP —)",
+      "latency_ms": "<v>",
+      "state": "down"
+     },
+     "vector": {
+      "detail": "vector:8688 unreachable",
+      "latency_ms": "<v>",
+      "state": "down"
+     },
+     "vllm": {
+      "detail": "not configured",
+      "state": "disabled"
+     },
+     "zabbix": {
+      "detail": "Zabbix 7.4.0",
+      "latency_ms": "<v>",
+      "state": "ok"
+     }
+    },
+    "severity_counts": {
+     "average": 0,
+     "disaster": 1,
+     "high": 1,
+     "information": 0,
+     "not classified": 0,
+     "warning": 0
+    },
+    "siem_enabled": false,
+    "urls": {
+     "keep": "https://keep.example.lan",
+     "netbox": "https://netbox.example.lan",
+     "superset": "https://superset.example.lan",
+     "zabbix": "https://zabbix.example.lan/zabbix"
+    },
+    "user": "user",
+    "zabbix_configured": true,
+    "zabbix_sync": {
+     "added": 0,
+     "at": "<v>",
+     "every_min": 0,
+     "msg": "not run yet",
+     "ok": null,
+     "resolved": 0,
+     "updated": "<v>"
+    }
+   },
+   "status": 200,
+   "step": "GET /api/status [user]"
+  },
+  {
+   "answer": {
+    "backup": {},
+    "groups": [
+     {
+      "configured": true,
+      "how": "sudo ./install.sh 1",
+      "id": "general",
+      "items": [
+       {
+        "key": "HYDRA_DOMAIN",
+        "label": "Base domain",
+        "value": "example.lan"
+       },
+       {
+        "key": "HYDRA_SERVER_IP",
+        "label": "Server IP",
+        "value": ""
+       },
+       {
+        "key": "TZ",
+        "label": "Time zone",
+        "value": "UTC"
+       },
+       {
+        "key": "HYDRA_MODULES",
+        "label": "Optional modules",
+        "value": ""
+       },
+       {
+        "key": "COMPOSE_PROFILES",
+        "label": "Compose profiles",
+        "value": ""
+       },
+       {
+        "key": "HYDRA_LOCAL",
+        "label": "Local components",
+        "value": ""
+       }
+      ],
+      "title": "General"
+     },
+     {
+      "configured": true,
+      "how": "sudo ./install.sh 1",
+      "id": "ai",
+      "items": [
+       {
+        "key": "AI_MODE",
+        "label": "Mode (external / local)",
+        "value": ""
+       },
+       {
+        "key": "AI_ENGINE",
+        "label": "Engine (vllm / ollama)",
+        "value": ""
+       },
+       {
+        "key": "AI_LLM_BASE_URL",
+        "label": "LLM API URL",
+        "value": ""
+       },
+       {
+        "key": "AI_LLM_MODEL",
+        "label": "Model",
+        "value": "test-model"
+       },
+       {
+        "key": "AI_MAX_CONTEXT",
+        "label": "Max context (tokens)",
+        "value": ""
+       },
+       {
+        "key": "AI_MAX_OUTPUT",
+        "label": "Max answer (tokens)",
+        "value": ""
+       },
+       {
+        "key": "AI_MEMORY",
+        "label": "Memory of rated cases (on / off)",
+        "value": ""
+       },
+       {
+        "key": "AI_MEMORY_SEMANTIC",
+        "label": "Memory by meaning (on / off)",
+        "value": "on"
+       },
+       {
+        "key": "EMBED_MODEL",
+        "label": "Embedding model",
+        "value": ""
+       },
+       {
+        "key": "EMBED_URL",
+        "label": "Embedding server (empty = local Ollama)",
+        "value": "http://127.0.0.1:<port>/embed"
+       },
+       {
+        "key": "OLLAMA_MODEL",
+        "label": "Local Ollama model",
+        "value": ""
+       },
+       {
+        "key": "OLLAMA_GPU",
+        "label": "Ollama on GPU",
+        "value": ""
+       },
+       {
+        "key": "OLLAMA_NUM_PARALLEL",
+        "label": "Ollama parallel requests",
+        "value": ""
+       },
+       {
+        "key": "VLLM_HF_REPO",
+        "label": "Local vLLM model (HF)",
+        "value": ""
+       }
+      ],
+      "title": "AI / LLM"
+     },
+     {
+      "configured": true,
+      "how": "sudo ./install.sh 1  (API token: option 4)",
+      "id": "zabbix",
+      "items": [
+       {
+        "key": "ZABBIX_WEB_URL",
+        "label": "Web URL",
+        "value": "https://zabbix.example.lan/zabbix"
+       },
+       {
+        "key": "ZABBIX_API_URL",
+        "label": "API URL",
+        "value": "http://127.0.0.1:<port>/zabbix/api_jsonrpc.php"
+       },
+       {
+        "key": "ZABBIX_VERIFY_SSL",
+        "label": "Verify TLS",
+        "value": ""
+       },
+       {
+        "key": "ZABBIX_SOURCE_CIDRS",
+        "label": "Allowed webhook sources",
+        "value": ""
+       }
+      ],
+      "title": "Zabbix"
+     },
+     {
+      "configured": true,
+      "how": "sudo ./install.sh 1",
+      "id": "clickhouse",
+      "items": [
+       {
+        "key": "CLICKHOUSE_MODE",
+        "label": "Mode (external / local)",
+        "value": ""
+       },
+       {
+        "key": "CLICKHOUSE_HOST",
+        "label": "Host",
+        "value": "127.0.0.1"
+       },
+       {
+        "key": "CLICKHOUSE_HTTP_PORT",
+        "label": "HTTP port",
+        "value": "<ch-port>"
+       },
+       {
+        "key": "CLICKHOUSE_DATA_DIR",
+        "label": "Local data folder",
+        "value": ""
+       }
+      ],
+      "title": "ClickHouse (archive)"
+     },
+     {
+      "configured": false,
+      "how": "sudo ./install.sh 1  (API token: option 4)",
+      "id": "netbox",
+      "items": [
+       {
+        "key": "NETBOX_MODE",
+        "label": "Mode",
+        "value": ""
+       },
+       {
+        "key": "NETBOX_URL",
+        "label": "API URL",
+        "value": ""
+       },
+       {
+        "key": "NETBOX_WEB_URL",
+        "label": "Web URL",
+        "value": ""
+       },
+       {
+        "key": "NETBOX_VERIFY_SSL",
+        "label": "Verify TLS",
+        "value": ""
+       }
+      ],
+      "title": "NetBox"
+     },
+     {
+      "configured": false,
+      "how": "sudo ./install.sh 1",
+      "id": "email",
+      "items": [
+       {
+        "key": "SMTP_HOST",
+        "label": "SMTP server",
+        "value": ""
+       },
+       {
+        "key": "SMTP_PORT",
+        "label": "Port",
+        "value": ""
+       },
+       {
+        "key": "SMTP_ENCRYPTION",
+        "label": "Encryption",
+        "value": ""
+       },
+       {
+        "key": "SMTP_USER",
+        "label": "User",
+        "value": ""
+       },
+       {
+        "key": "MAIL_FROM",
+        "label": "From",
+        "value": ""
+       },
+       {
+        "key": "MAIL_TO",
+        "label": "L2/L3 recipients",
+        "value": ""
+       }
+      ],
+      "title": "Email (SMTP)"
+     },
+     {
+      "configured": false,
+      "how": "sudo ./install.sh 1",
+      "id": "auth",
+      "items": [
+       {
+        "key": "LDAP_URL",
+        "label": "AD / LDAP URL",
+        "value": ""
+       },
+       {
+        "key": "LDAP_BASE_DN",
+        "label": "Base DN",
+        "value": ""
+       },
+       {
+        "key": "LDAP_BIND_USER",
+        "label": "Bind user",
+        "value": ""
+       },
+       {
+        "key": "LDAP_USERS_GROUP",
+        "label": "Users group",
+        "value": ""
+       },
+       {
+        "key": "LDAP_ADMINS_GROUP",
+        "label": "Admins group",
+        "value": ""
+       },
+       {
+        "key": "HYDRA_ADMIN_USER",
+        "label": "Local admin (without AD)",
+        "value": ""
+       },
+       {
+        "key": "HYDRA_2FA",
+        "label": "Two-factor sign-in (off / admin / all)",
+        "value": ""
+       }
+      ],
+      "title": "Sign-in (Authelia / AD)"
+     },
+     {
+      "configured": false,
+      "how": "sudo ./install.sh 1",
+      "id": "siem",
+      "items": [
+       {
+        "key": "SIEM_ENABLED",
+        "label": "Enabled",
+        "value": ""
+       },
+       {
+        "key": "SIEM_ENDPOINT",
+        "label": "Endpoint (host:port)",
+        "value": ""
+       },
+       {
+        "key": "SIEM_PROTOCOL",
+        "label": "Protocol (tcp / tls)",
+        "value": ""
+       },
+       {
+        "key": "SIEM_CA_FILE",
+        "label": "CA file (certs/trusted/)",
+        "value": ""
+       }
+      ],
+      "title": "SIEM forwarding (optional)"
+     },
+     {
+      "configured": true,
+      "how": ".env, then hydra update",
+      "id": "logsrc",
+      "items": [
+       {
+        "key": "SILENT_LOG_MINUTES",
+        "label": "Silent source alert after (min, 0 = off)",
+        "value": ""
+       },
+       {
+        "key": "LOG_SOURCE_CIDRS",
+        "label": "Allowed senders (empty = everyone)",
+        "value": ""
+       },
+       {
+        "key": "LOG_MAX_PER_MIN_PER_SOURCE",
+        "label": "Max messages / min per sender (0 = no limit)",
+        "value": ""
+       },
+       {
+        "key": "LOG_ANOMALY",
+        "label": "Unusual-log check (on / off; default on)",
+        "value": "on"
+       },
+       {
+        "key": "LOG_ANOMALY_DAYS",
+        "label": "Compared with the last (days; default 7)",
+        "value": ""
+       },
+       {
+        "key": "LOG_ANOMALY_SURGE_RATIO",
+        "label": "Surge = this many times more than usual (default 10)",
+        "value": ""
+       },
+       {
+        "key": "LOG_ANOMALY_IGNORE",
+        "label": "Ignore records containing (comma-separated)",
+        "value": ""
+       }
+      ],
+      "title": "Log sources"
+     },
+     {
+      "configured": false,
+      "how": "sudo ./install.sh 1",
+      "id": "database",
+      "items": [
+       {
+        "key": "PG_HOST",
+        "label": "Host",
+        "value": ""
+       },
+       {
+        "key": "PG_PORT",
+        "label": "Port",
+        "value": ""
+       }
+      ],
+      "title": "PostgreSQL"
+     }
+    ],
+    "read_only": true,
+    "skills": [
+     {
+      "description": "Meta-skill for correlation across systems: several alerts at about the same time, or one alert that may be caused by something else in the same rack, row, room or site (power, cooling, network uplink, storage, hypervisor). Use it for Disaster alerts and whenever more than one host has problems. Uses NetBox location and Zabbix problems in a time window, strictly read-only.",
+      "name": "cross_correlation"
+     },
+     {
+      "description": "Disk or filesystem alerts: low free space, filesystem almost full, inodes exhausted, fast growing volume, read-only filesystem, on Linux or Windows. Finds what grows and how fast. Strictly read-only.",
+      "name": "disk_space"
+     },
+     {
+      "description": "Server hardware alerts from out-of-band management as collected by Zabbix (iDRAC, iLO, XCC, Supermicro, IPMI, Redfish, SNMP): power supply (PSU) failed, fan failed, temperature too high, memory ECC errors, physical or virtual disk failed, RAID degraded or rebuilding, RAID battery, overall system health. Strictly read-only.",
+      "name": "hardware_oob"
+     },
+     {
+      "description": "A host or agent is unreachable: Zabbix agent not available, no data, unavailable by ICMP ping, SNMP not responding, host down. Decides between host down, network path, agent or Zabbix proxy problem. Strictly read-only.",
+      "name": "host_unreachable"
+     },
+     {
+      "description": "Reports from the Hydra archive (ClickHouse) — daily/weekly alert overview, noisiest devices and triggers, repeats, problem duration (MTTR), AI analyses and ratings, logs per device. Returns a table and SQL to paste into Superset SQL Lab for a chart. Read-only.",
+      "name": "hydra_reports"
+     },
+     {
+      "description": "Kubernetes alerts: pod CrashLoopBackOff, pending pods, node NotReady, deployment not available, OOMKilled containers, PVC problems, high pod restarts. Uses the read-only Kubernetes tools (when configured), Zabbix and logs.",
+      "name": "kubernetes"
+     },
+     {
+      "description": "L2/L3 triage of network alerts (interface/link down, flapping, CRC/port errors, STP changes, VLAN/trunk issues, port-channel/LACP, BGP/OSPF sessions) on data center switches, routers and firewalls. Uses Zabbix, NetBox and syslog from ClickHouse, strictly read-only.",
+      "name": "l2_network"
+     },
+     {
+      "description": "Linux server alerts: high CPU or load, low memory, swap, OOM killer, a process or systemd service down, many processes, reboot/uptime, time sync. Uses Zabbix items, syslog in ClickHouse and NetBox, strictly read-only.",
+      "name": "linux_server"
+     },
+     {
+      "description": "Zabbix baseline and anomaly triggers (name starts with 'Unusual:', tag hydra=anomaly): a metric behaves differently from its own history — CPU, traffic, connections, response time far from the usual value for this hour or weekday, or an unusual trendstl anomaly rate. Finds whether it is a real problem, planned work or a normal change. Strictly read-only.",
+      "name": "metric_anomaly"
+     },
+     {
+      "description": "Microsoft SQL Server alerts: SQL Server service stopped, too many connections, blocking and deadlocks, long running jobs, log file or tempdb full, availability group not synchronized, backups failed. Uses Zabbix MSSQL template items and Windows logs, strictly read-only.",
+      "name": "mssql"
+     },
+     {
+      "description": "PostgreSQL database alerts: too many connections, replication lag or broken replication, slow queries, locks and deadlocks, database down, cache hit ratio, WAL or disk growth, checkpoints. Uses Zabbix PostgreSQL template items and logs, strictly read-only.",
+      "name": "postgresql"
+     },
+     {
+      "description": "Data center power and cooling alerts: UPS on battery, low battery runtime, UPS overload, PDU phase overload or outlet off, input power lost, generator, CRAC/CRAH or chiller fault, high temperature or humidity in a room or rack, hot/cold aisle, water leak sensor. Uses Zabbix (SNMP), NetBox power and racks, strictly read-only.",
+      "name": "power_cooling"
+     },
+     {
+      "description": "Storage system alerts: NetApp, Pure Storage, Dell EMC, HPE, Ceph, SAN/FC switches (Brocade, Cisco MDS): high latency, low IOPS, volume/aggregate/pool almost full, disk failed or rebuilding, controller or node down, Ceph health warn/err, OSD down, PG degraded, FC port errors or link down. Uses Zabbix storage templates, NetBox and logs, strictly read-only.",
+      "name": "storage"
+     },
+     {
+      "description": "VMware vSphere alerts: ESXi host down or in maintenance, datastore low free space, VM down or snapshot too old, high CPU ready or memory ballooning, vCenter not reachable. Uses Zabbix VMware template items and logs, strictly read-only.",
+      "name": "vmware"
+     },
+     {
+      "description": "Web service and HTTP alerts: website or API down, HTTP 5xx, slow response time, web scenario failed, SSL/TLS certificate expiring or invalid, nginx/Apache/IIS/Tomcat problems, load balancer backends down. Strictly read-only.",
+      "name": "web_service"
+     },
+     {
+      "description": "Windows server alerts: high CPU, low memory, a Windows service stopped, many processes, unexpected restart, event log errors, Active Directory or DNS role problems. Uses Zabbix items, logs in ClickHouse (if forwarded) and NetBox, strictly read-only.",
+      "name": "windows_server"
+     }
+    ],
+    "webhook": {
+     "admin": true,
+     "key_set": false,
+     "script": false,
+     "url": "https://keep-api.example.lan/alerts/event/zabbix"
+    }
+   },
+   "status": 200,
+   "step": "GET /api/settings [super]"
+  },
+  {
+   "answer": {
+    "skills": [
+     {
+      "description": "Meta-skill for correlation across systems: several alerts at about the same time, or one alert that may be caused by something else in the same rack, row, room or site (power, cooling, network uplink, storage, hypervisor). Use it for Disaster alerts and whenever more than one host has problems. Uses NetBox location and Zabbix problems in a time window, strictly read-only.",
+      "name": "cross_correlation"
+     },
+     {
+      "description": "Disk or filesystem alerts: low free space, filesystem almost full, inodes exhausted, fast growing volume, read-only filesystem, on Linux or Windows. Finds what grows and how fast. Strictly read-only.",
+      "name": "disk_space"
+     },
+     {
+      "description": "Server hardware alerts from out-of-band management as collected by Zabbix (iDRAC, iLO, XCC, Supermicro, IPMI, Redfish, SNMP): power supply (PSU) failed, fan failed, temperature too high, memory ECC errors, physical or virtual disk failed, RAID degraded or rebuilding, RAID battery, overall system health. Strictly read-only.",
+      "name": "hardware_oob"
+     },
+     {
+      "description": "A host or agent is unreachable: Zabbix agent not available, no data, unavailable by ICMP ping, SNMP not responding, host down. Decides between host down, network path, agent or Zabbix proxy problem. Strictly read-only.",
+      "name": "host_unreachable"
+     },
+     {
+      "description": "Reports from the Hydra archive (ClickHouse) — daily/weekly alert overview, noisiest devices and triggers, repeats, problem duration (MTTR), AI analyses and ratings, logs per device. Returns a table and SQL to paste into Superset SQL Lab for a chart. Read-only.",
+      "name": "hydra_reports"
+     },
+     {
+      "description": "Kubernetes alerts: pod CrashLoopBackOff, pending pods, node NotReady, deployment not available, OOMKilled containers, PVC problems, high pod restarts. Uses the read-only Kubernetes tools (when configured), Zabbix and logs.",
+      "name": "kubernetes"
+     },
+     {
+      "description": "L2/L3 triage of network alerts (interface/link down, flapping, CRC/port errors, STP changes, VLAN/trunk issues, port-channel/LACP, BGP/OSPF sessions) on data center switches, routers and firewalls. Uses Zabbix, NetBox and syslog from ClickHouse, strictly read-only.",
+      "name": "l2_network"
+     },
+     {
+      "description": "Linux server alerts: high CPU or load, low memory, swap, OOM killer, a process or systemd service down, many processes, reboot/uptime, time sync. Uses Zabbix items, syslog in ClickHouse and NetBox, strictly read-only.",
+      "name": "linux_server"
+     },
+     {
+      "description": "Zabbix baseline and anomaly triggers (name starts with 'Unusual:', tag hydra=anomaly): a metric behaves differently from its own history — CPU, traffic, connections, response time far from the usual value for this hour or weekday, or an unusual trendstl anomaly rate. Finds whether it is a real problem, planned work or a normal change. Strictly read-only.",
+      "name": "metric_anomaly"
+     },
+     {
+      "description": "Microsoft SQL Server alerts: SQL Server service stopped, too many connections, blocking and deadlocks, long running jobs, log file or tempdb full, availability group not synchronized, backups failed. Uses Zabbix MSSQL template items and Windows logs, strictly read-only.",
+      "name": "mssql"
+     },
+     {
+      "description": "PostgreSQL database alerts: too many connections, replication lag or broken replication, slow queries, locks and deadlocks, database down, cache hit ratio, WAL or disk growth, checkpoints. Uses Zabbix PostgreSQL template items and logs, strictly read-only.",
+      "name": "postgresql"
+     },
+     {
+      "description": "Data center power and cooling alerts: UPS on battery, low battery runtime, UPS overload, PDU phase overload or outlet off, input power lost, generator, CRAC/CRAH or chiller fault, high temperature or humidity in a room or rack, hot/cold aisle, water leak sensor. Uses Zabbix (SNMP), NetBox power and racks, strictly read-only.",
+      "name": "power_cooling"
+     },
+     {
+      "description": "Storage system alerts: NetApp, Pure Storage, Dell EMC, HPE, Ceph, SAN/FC switches (Brocade, Cisco MDS): high latency, low IOPS, volume/aggregate/pool almost full, disk failed or rebuilding, controller or node down, Ceph health warn/err, OSD down, PG degraded, FC port errors or link down. Uses Zabbix storage templates, NetBox and logs, strictly read-only.",
+      "name": "storage"
+     },
+     {
+      "description": "VMware vSphere alerts: ESXi host down or in maintenance, datastore low free space, VM down or snapshot too old, high CPU ready or memory ballooning, vCenter not reachable. Uses Zabbix VMware template items and logs, strictly read-only.",
+      "name": "vmware"
+     },
+     {
+      "description": "Web service and HTTP alerts: website or API down, HTTP 5xx, slow response time, web scenario failed, SSL/TLS certificate expiring or invalid, nginx/Apache/IIS/Tomcat problems, load balancer backends down. Strictly read-only.",
+      "name": "web_service"
+     },
+     {
+      "description": "Windows server alerts: high CPU, low memory, a Windows service stopped, many processes, unexpected restart, event log errors, Active Directory or DNS role problems. Uses Zabbix items, logs in ClickHouse (if forwarded) and NetBox, strictly read-only.",
+      "name": "windows_server"
+     }
+    ]
+   },
+   "status": 200,
+   "step": "GET /api/skills [user]"
+  },
+  {
+   "answer": {
+    "incidents": [
+     {
+      "host": "itest-sw",
+      "id": "7002",
+      "name": "Unavailable by ICMP ping"
+     },
+     {
+      "host": "itest-host",
+      "id": "7001",
+      "name": "Disk space is low on /var (used > 92%)"
+     }
+    ],
+    "rule_fields": {
+     "alert_words": "Alert name",
+     "inventory_kind": "Inventory kind",
+     "inventory_role": "Inventory role",
+     "os_words": "Operating system",
+     "zabbix_groups": "Zabbix host group",
+     "zabbix_tags": "Zabbix tag",
+     "zabbix_templates": "Zabbix template"
+    },
+    "skills": [
+     {
+      "description": "Meta-skill for correlation across systems: several alerts at about the same time, or one alert that may be caused by something else in the same rack, row, room or site (power, cooling, network uplink, storage, hypervisor). Use it for Disaster alerts and whenever more than one host has problems. Uses NetBox location and Zabbix problems in a time window, strictly read-only.",
+      "enabled": true,
+      "holmes_name": "cross-correlation",
+      "lines": 108,
+      "name": "cross_correlation",
+      "origin": "standard",
+      "rules": {},
+      "rules_default": false,
+      "updated_at": "<v>",
+      "updated_by": ""
+     },
+     {
+      "description": "Disk or filesystem alerts: low free space, filesystem almost full, inodes exhausted, fast growing volume, read-only filesystem, on Linux or Windows. Finds what grows and how fast. Strictly read-only.",
+      "enabled": true,
+      "holmes_name": "disk-space",
+      "lines": 105,
+      "name": "disk_space",
+      "origin": "standard",
+      "rules": {
+       "alert_words": [
+        "disk space",
+        "space is low",
+        "free space",
+        "filesystem",
+        "inodes",
+        "read-only",
+        "volume",
+        "FS ["
+       ]
+      },
+      "rules_default": true,
+      "updated_at": "<v>",
+      "updated_by": ""
+     },
+     {
+      "description": "Server hardware alerts from out-of-band management as collected by Zabbix (iDRAC, iLO, XCC, Supermicro, IPMI, Redfish, SNMP): power supply (PSU) failed, fan failed, temperature too high, memory ECC errors, physical or virtual disk failed, RAID degraded or rebuilding, RAID battery, overall system health. Strictly read-only.",
+      "enabled": true,
+      "holmes_name": "hardware-oob",
+      "lines": 114,
+      "name": "hardware_oob",
+      "origin": "standard",
+      "rules": {
+       "alert_words": [
+        "power supply",
+        "PSU",
+        "fan",
+        "temperature",
+        "ECC",
+        "memory error",
+        "RAID",
+        "virtual disk",
+        "physical disk",
+        "RAID battery",
+        "overall system",
+        "BBU",
+        "cache battery"
+       ],
+       "zabbix_templates": [
+        "*iDRAC*",
+        "*iLO*",
+        "*XCC*",
+        "Lenovo*",
+        "Supermicro*",
+        "IPMI*",
+        "Redfish*",
+        "Dell*",
+        "HPE*",
+        "Cisco UCS*"
+       ]
+      },
+      "rules_default": true,
+      "updated_at": "<v>",
+      "updated_by": ""
+     },
+     {
+      "description": "A host or agent is unreachable: Zabbix agent not available, no data, unavailable by ICMP ping, SNMP not responding, host down. Decides between host down, network path, agent or Zabbix proxy problem. Strictly read-only.",
+      "enabled": true,
+      "holmes_name": "host-unreachable",
+      "lines": 115,
+      "name": "host_unreachable",
+      "origin": "standard",
+      "rules": {
+       "alert_words": [
+        "unavailable",
+        "unreachable",
+        "not available",
+        "no data",
+        "ICMP",
+        "ping",
+        "agent is not available",
+        "SNMP agent",
+        "has been restarted"
+       ]
+      },
+      "rules_default": true,
+      "updated_at": "<v>",
+      "updated_by": ""
+     },
+     {
+      "description": "Reports from the Hydra archive (ClickHouse) — daily/weekly alert overview, noisiest devices and triggers, repeats, problem duration (MTTR), AI analyses and ratings, logs per device. Returns a table and SQL to paste into Superset SQL Lab for a chart. Read-only.",
+      "enabled": true,
+      "holmes_name": "hydra-reports",
+      "lines": 125,
+      "name": "hydra_reports",
+      "origin": "standard",
+      "rules": {},
+      "rules_default": false,
+      "updated_at": "<v>",
+      "updated_by": ""
+     },
+     {
+      "description": "Kubernetes alerts: pod CrashLoopBackOff, pending pods, node NotReady, deployment not available, OOMKilled containers, PVC problems, high pod restarts. Uses the read-only Kubernetes tools (when configured), Zabbix and logs.",
+      "enabled": true,
+      "holmes_name": "kubernetes",
+      "lines": 101,
+      "name": "kubernetes",
+      "origin": "standard",
+      "rules": {
+       "alert_words": [
+        "Kubernetes",
+        "pod",
+        "kubelet",
+        "NotReady",
+        "CrashLoop",
+        "deployment",
+        "namespace"
+       ],
+       "zabbix_templates": [
+        "Kubernetes*",
+        "OpenShift*"
+       ]
+      },
+      "rules_default": true,
+      "updated_at": "<v>",
+      "updated_by": ""
+     },
+     {
+      "description": "L2/L3 triage of network alerts (interface/link down, flapping, CRC/port errors, STP changes, VLAN/trunk issues, port-channel/LACP, BGP/OSPF sessions) on data center switches, routers and firewalls. Uses Zabbix, NetBox and syslog from ClickHouse, strictly read-only.",
+      "enabled": true,
+      "holmes_name": "l2-network",
+      "lines": 125,
+      "name": "l2_network",
+      "origin": "standard",
+      "rules": {
+       "alert_words": [
+        "Link down",
+        "Interface",
+        "ifOperStatus",
+        "BGP",
+        "OSPF",
+        "flapping",
+        "port-channel",
+        "STP",
+        "CRC"
+       ],
+       "inventory_role": [
+        "switch",
+        "router",
+        "firewall"
+       ],
+       "zabbix_groups": [
+        "Network*",
+        "Switch*",
+        "Router*",
+        "Firewall*"
+       ],
+       "zabbix_templates": [
+        "Cisco*",
+        "Juniper*",
+        "Arista*",
+        "Aruba*",
+        "HP Comware*",
+        "Huawei*",
+        "Mikrotik*",
+        "Fortinet*",
+        "FortiGate*",
+        "Palo Alto*",
+        "Extreme*",
+        "Network interfaces*"
+       ]
+      },
+      "rules_default": true,
+      "updated_at": "<v>",
+      "updated_by": ""
+     },
+     {
+      "description": "Linux server alerts: high CPU or load, low memory, swap, OOM killer, a process or systemd service down, many processes, reboot/uptime, time sync. Uses Zabbix items, syslog in ClickHouse and NetBox, strictly read-only.",
+      "enabled": true,
+      "holmes_name": "linux-server",
+      "lines": 111,
+      "name": "linux_server",
+      "origin": "standard",
+      "rules": {
+       "os_words": [
+        "Linux",
+        "Ubuntu",
+        "Debian",
+        "Red Hat",
+        "RHEL",
+        "CentOS",
+        "Rocky",
+        "Alma",
+        "SUSE",
+        "Oracle Linux"
+       ],
+       "zabbix_groups": [
+        "Linux*"
+       ],
+       "zabbix_templates": [
+        "Linux*"
+       ]
+      },
+      "rules_default": true,
+      "updated_at": "<v>",
+      "updated_by": ""
+     },
+     {
+      "description": "Zabbix baseline and anomaly triggers (name starts with 'Unusual:', tag hydra=anomaly): a metric behaves differently from its own history — CPU, traffic, connections, response time far from the usual value for this hour or weekday, or an unusual trendstl anomaly rate. Finds whether it is a real problem, planned work or a normal change. Strictly read-only.",
+      "enabled": true,
+      "holmes_name": "metric-anomaly",
+      "lines": 127,
+      "name": "metric_anomaly",
+      "origin": "standard",
+      "rules": {
+       "alert_words": [
+        "Unusual"
+       ],
+       "zabbix_tags": [
+        "hydra:anomaly"
+       ]
+      },
+      "rules_default": true,
+      "updated_at": "<v>",
+      "updated_by": ""
+     },
+     {
+      "description": "Microsoft SQL Server alerts: SQL Server service stopped, too many connections, blocking and deadlocks, long running jobs, log file or tempdb full, availability group not synchronized, backups failed. Uses Zabbix MSSQL template items and Windows logs, strictly read-only.",
+      "enabled": true,
+      "holmes_name": "mssql",
+      "lines": 108,
+      "name": "mssql",
+      "origin": "standard",
+      "rules": {
+       "alert_words": [
+        "MSSQL",
+        "SQL Server",
+        "MSSQLSERVER",
+        "availability group"
+       ],
+       "zabbix_tags": [
+        "service:mssql",
+        "component:mssql"
+       ],
+       "zabbix_templates": [
+        "MSSQL*",
+        "Microsoft SQL*"
+       ]
+      },
+      "rules_default": true,
+      "updated_at": "<v>",
+      "updated_by": ""
+     },
+     {
+      "description": "PostgreSQL database alerts: too many connections, replication lag or broken replication, slow queries, locks and deadlocks, database down, cache hit ratio, WAL or disk growth, checkpoints. Uses Zabbix PostgreSQL template items and logs, strictly read-only.",
+      "enabled": true,
+      "holmes_name": "postgresql",
+      "lines": 115,
+      "name": "postgresql",
+      "origin": "standard",
+      "rules": {
+       "alert_words": [
+        "PostgreSQL",
+        "pgsql",
+        "postgres"
+       ],
+       "zabbix_tags": [
+        "service:postgres",
+        "service:postgresql",
+        "component:postgresql"
+       ],
+       "zabbix_templates": [
+        "PostgreSQL*"
+       ]
+      },
+      "rules_default": true,
+      "updated_at": "<v>",
+      "updated_by": ""
+     },
+     {
+      "description": "Data center power and cooling alerts: UPS on battery, low battery runtime, UPS overload, PDU phase overload or outlet off, input power lost, generator, CRAC/CRAH or chiller fault, high temperature or humidity in a room or rack, hot/cold aisle, water leak sensor. Uses Zabbix (SNMP), NetBox power and racks, strictly read-only.",
+      "enabled": true,
+      "holmes_name": "power-cooling",
+      "lines": 110,
+      "name": "power_cooling",
+      "origin": "standard",
+      "rules": {
+       "alert_words": [
+        "on battery",
+        "UPS",
+        "PDU",
+        "runtime",
+        "overload",
+        "humidity",
+        "leak",
+        "generator",
+        "input power",
+        "cooling"
+       ],
+       "inventory_role": [
+        "UPS",
+        "PDU",
+        "CRAC",
+        "CRAH",
+        "chiller",
+        "generator",
+        "sensor"
+       ],
+       "zabbix_templates": [
+        "APC*",
+        "Eaton*",
+        "Vertiv*",
+        "Liebert*",
+        "Schneider*",
+        "Riello*",
+        "*UPS*",
+        "*PDU*",
+        "*CRAC*",
+        "*Environment*"
+       ]
+      },
+      "rules_default": true,
+      "updated_at": "<v>",
+      "updated_by": ""
+     },
+     {
+      "description": "Storage system alerts: NetApp, Pure Storage, Dell EMC, HPE, Ceph, SAN/FC switches (Brocade, Cisco MDS): high latency, low IOPS, volume/aggregate/pool almost full, disk failed or rebuilding, controller or node down, Ceph health warn/err, OSD down, PG degraded, FC port errors or link down. Uses Zabbix storage templates, NetBox and logs, strictly read-only.",
+      "enabled": true,
+      "holmes_name": "storage",
+      "lines": 107,
+      "name": "storage",
+      "origin": "standard",
+      "rules": {
+       "alert_words": [
+        "latency",
+        "aggregate",
+        "LUN",
+        "OSD",
+        "Ceph",
+        "FC port",
+        "takeover",
+        "rebuild"
+       ],
+       "inventory_role": [
+        "storage",
+        "SAN",
+        "NAS",
+        "fc switch"
+       ],
+       "zabbix_templates": [
+        "NetApp*",
+        "Pure*",
+        "Dell EMC*",
+        "*PowerStore*",
+        "*Unity*",
+        "HPE 3PAR*",
+        "HPE Primera*",
+        "HPE MSA*",
+        "Ceph*",
+        "Brocade*",
+        "Cisco MDS*",
+        "Huawei OceanStor*"
+       ]
+      },
+      "rules_default": true,
+      "updated_at": "<v>",
+      "updated_by": ""
+     },
+     {
+      "description": "VMware vSphere alerts: ESXi host down or in maintenance, datastore low free space, VM down or snapshot too old, high CPU ready or memory ballooning, vCenter not reachable. Uses Zabbix VMware template items and logs, strictly read-only.",
+      "enabled": true,
+      "holmes_name": "vmware",
+      "lines": 108,
+      "name": "vmware",
+      "origin": "standard",
+      "rules": {
+       "alert_words": [
+        "VMware",
+        "ESXi",
+        "vCenter",
+        "datastore",
+        "snapshot",
+        "hypervisor",
+        "balloon",
+        "CPU ready"
+       ],
+       "inventory_kind": [
+        "vm",
+        "esxi"
+       ],
+       "zabbix_templates": [
+        "VMware*"
+       ]
+      },
+      "rules_default": true,
+      "updated_at": "<v>",
+      "updated_by": ""
+     },
+     {
+      "description": "Web service and HTTP alerts: website or API down, HTTP 5xx, slow response time, web scenario failed, SSL/TLS certificate expiring or invalid, nginx/Apache/IIS/Tomcat problems, load balancer backends down. Strictly read-only.",
+      "enabled": true,
+      "holmes_name": "web-service",
+      "lines": 106,
+      "name": "web_service",
+      "origin": "standard",
+      "rules": {
+       "alert_words": [
+        "HTTP",
+        "web scenario",
+        "certificate",
+        "SSL",
+        "TLS",
+        "response time",
+        "5xx",
+        "nginx",
+        "apache",
+        "IIS"
+       ],
+       "zabbix_templates": [
+        "Nginx*",
+        "Apache*",
+        "IIS*",
+        "Tomcat*",
+        "Website*",
+        "HAProxy*",
+        "F5*"
+       ]
+      },
+      "rules_default": true,
+      "updated_at": "<v>",
+      "updated_by": ""
+     },
+     {
+      "description": "Windows server alerts: high CPU, low memory, a Windows service stopped, many processes, unexpected restart, event log errors, Active Directory or DNS role problems. Uses Zabbix items, logs in ClickHouse (if forwarded) and NetBox, strictly read-only.",
+      "enabled": true,
+      "holmes_name": "windows-server",
+      "lines": 109,
+      "name": "windows_server",
+      "origin": "standard",
+      "rules": {
+       "os_words": [
+        "Windows"
+       ],
+       "zabbix_groups": [
+        "Windows*"
+       ],
+       "zabbix_templates": [
+        "Windows*"
+       ]
+      },
+      "rules_default": true,
+      "updated_at": "<v>",
+      "updated_by": ""
+     }
+    ],
+    "template": "# New skill (Hydra AIOps)\n\n## 1. Goal\n- **Primary objective:** what kind of alert this skill handles and what the answer must find.\n- **Scope:** which systems, vendors and Zabbix templates it covers.\n- **Agent mandate:** follow the workflow steps in order, Step 0 first; answer every checklist point\n  before the conclusion; strictly read-only (Zabbix *.get, NetBox GET, ClickHouse SELECT); never invent data.\n- **Expected outcome:** most likely cause, scope of impact, evidence, next safe checks, escalation, Verdict.\n\n## Checklist — answer every point before the conclusion\n1. Planned work (maintenance) on this host right now?\n2. Since when — first problem, and what changed around that time?\n3. One host or many (same group, same ESXi host, same rack)?\n4. Evidence for the cause (values, log lines) — numbers, not guesses.\n\n## 2. Workflow\n### Step 0 — Planned work (always first)\n- **Action:** `host.get` with `maintenance_status`; if 1, `maintenance.get`.\n- **Interpretation:** IF in maintenance → say so in the first line. ELSE continue.\n\n### Step 1 — Confirm in Zabbix\n- **Action:** `event.get` / `problem.get` for the host; `item.get` (search by part of the key) and `history.get`.\n- **Look at:** …\n- **Interpretation:** IF … THEN … ELSE …\n\n### Step 2 — Where it lives\n- **Action:** the \"Inventory\" section of the question; NetBox if connected.\n- **Interpretation:** IF neighbours also alert → `cross_correlation`.\n\n### Step 3 — Logs\n- **Action:** `hydra.logs` for the host, <dur> before to <dur> after the alert.\n- **Interpretation:** IF <pattern> → <meaning>.\n\n## 3. Synthesize Findings\n| Signal | Likely cause |\n|---|---|\n| … | … |\n\n- **Prioritization:** which cause to check first.\n- **Evidence required:** what must be seen before calling it confirmed.\n\n## 4. Recommended Remediation (the engineer acts manually)\n- **Immediate actions:** …\n- **Permanent solution:** …\n- **Verification:** …\n- **Escalation:** when and to whom.\n\n## Answer\nEnd with `Verdict: conclusive` only when the cause is supported by evidence, otherwise `Verdict: non-conclusive`.\n",
+    "writable": false
+   },
+   "status": 200,
+   "step": "GET /api/settings/skills [super]"
+  },
+  {
+   "answer": {
+    "body": "# Disk space and filesystems (Hydra AIOps)\n\n## 1. Goal\n- **Primary objective:** for a disk/filesystem alert, find which filesystem, how fast it fills, when it will be full and what is growing.\n- **Scope:** Linux filesystems (`vfs.fs.*`, inodes) and Windows volumes via Zabbix agent; VM datastores via the inventory.\n- **Agent mandate:** follow the workflow steps **in order**, Step 0 first, and answer every\n  checklist point before the conclusion. Use only the read-only tools: Zabbix (`zabbix_request`,\n  `*.get` methods), NetBox (`netbox_request`, GET), ClickHouse (`hydra-clickhouse`, SELECT).\n  Never change anything and never propose an automatic change — the engineer decides and acts.\n  If a source is not available or returns nothing, say so; never invent names, values or times.\n- **Expected outcome:** the most likely root cause (or ranked candidates), the scope of impact,\n  the evidence (times in UTC, values, log lines), the safe next checks, whether to escalate and\n  to whom, and the Verdict line.\n\n## Input\nThe question gives: alert name, host (Zabbix name), IP, severity, start time (UTC), Zabbix event ID\nand trigger ID; often also an **Inventory** section (where the host lives) and **Skills for this\nalert** (rules from the skill editor). Use them before calling tools.\n\n## Checklist — answer every point before the conclusion\n1. Which filesystem/volume, how full now (space and inodes)?\n2. How fast is it growing, and when will it be full at that rate?\n3. What grows (logs, database, backups, temp, a dump)?\n4. Is the filesystem read-only or erroring (not just full)?\n\n## 2. Workflow\n### Step 0 — Planned work (always first)\n- **Action:** `host.get` for the host with `output: [\"host\",\"maintenance_status\",\"maintenance_type\",\"maintenanceid\"]`;\n  if `maintenance_status` is 1, `maintenance.get` (`maintenanceids`) for its name and time window.\n- **Interpretation:** IF the host is in maintenance → say so in the first line of the summary (the\n  alert is probably expected) and keep the rest short. ELSE continue with Step 1.\n\n### Step 1 — Confirm in Zabbix and compute the time to full\n- **Action:** `item.get` with `search.key_` = `vfs.fs` (Linux: `vfs.fs.size`/`vfs.fs.dependent.size` pused, pfree,\n  free, total; `vfs.fs.inode` pfree) or the Windows volume items; `trend.get` for 7 days and `history.get` for the last 6 h.\n- **Look at:** used % now, growth per hour (last 6 h) and per day (7 days).\n- **Interpretation:** compute hours to full = free bytes / growth per hour. IF < 24 h → urgent. IF a sudden jump\n  (GBs in minutes) → a dump, backup or runaway log. IF inodes < 10 % free while space is fine → many small files.\n\n### Step 2 — Logs (ClickHouse)\n- **Action:** `hydra.logs` for the host, last 2 h: `No space left on device`, `Read-only file system`, `EXT4-fs error`,\n  `XFS … error`, `I/O error`, `remounting filesystem read-only`, Windows Event 2013 (disk nearly full), 55/98 (NTFS).\n- **Interpretation:** IF `remounting … read-only` or FS errors → not just space: filesystem/disk errors (urgent, data risk).\n  IF `No space left` lines from one application → that application is affected now.\n\n### Step 3 — Where it lives\n- **Action:** Inventory section: VM, datastore fullness, snapshots.\n- **Interpretation:** IF the VM's datastore is > 90 % or snapshots are old/large → the guest may be fine but the\n  datastore is the real risk (use `vmware`).\n\n### Step 4 — History (last 30 days)\n- **Action:** `hydra-clickhouse`:\n  `SELECT created_at, alert_name, substring(ai_analysis, 1, 600) FROM hydra.ai_reports WHERE host = '<host>' AND created_at > now() - INTERVAL 30 DAY ORDER BY created_at DESC LIMIT 5`\n  and the repeats: `SELECT count() FROM hydra.alert_events WHERE host = '<host>' AND alert_name = '<alert>' AND status = 'firing' AND event_time > now() - INTERVAL 30 DAY`.\n- **Interpretation:** IF the same alert fired 3+ times in 30 days → a **recurring** problem (hardware,\n  capacity or a wrong threshold), say so. IF an earlier analysis found a cause → check whether it applies again.\n\n## 3. Synthesize Findings\n- **Data correlation:** match the growth curve with log lines and scheduled jobs (backup, log rotation, DB maintenance).\n\n| Signal | Likely cause |\n|---|---|\n| steady growth over days | normal data growth — capacity planning |\n| sudden jump of GBs in minutes | core/memory dump, backup to local disk, export |\n| growth stops at <hh:mm> then restarts | log rotation missing or not compressing |\n| inodes exhausted, space free | millions of small files (sessions, mail queue, cache) |\n| `Read-only file system`, FS errors | filesystem/disk errors — not a space problem |\n| database host, data/WAL directory grows | DB growth, WAL/transaction log not archived (use `postgresql`/`mssql`) |\n| space freed but still full (Linux) | deleted files still held open by a process |\n\n- **Prioritization:** read-only/FS errors and < 24 h to full first; then fast growth; slow growth is planning.\n- **Evidence required:** used % with the growth rate from history/trend, and the time-to-full estimate; for errors, the log line.\n- **Confidence:**\n  - **High** — two independent sources agree in time (e.g. Zabbix values + log lines) and match one row of the table.\n  - **Medium** — one clear pattern, but the second source or the other end is missing.\n  - **Low** — only the alert itself; no logs, no history, no topology. Say what data would decide it.\n- **Example summary:** /var on app-srv-04: 86 % used, +1.9 GB/h since <hh:mm> (was +50 MB/day) → full in about 7 h; logs show `java` writing a debug log since the <hh:mm> deploy → debug logging left on.\n\n## 4. Recommended Remediation (the engineer acts manually)\n- **Immediate actions:**\n  - Read-only: `df -h`, `df -i`, `du -xh --max-depth=1 <fs> | sort -h | tail`, `lsof +L1` (deleted but open), Windows: `Get-PSDrive`, TreeSize.\n  - Identify the top directories/files before anyone deletes anything.\n- **Permanent solution:**\n  - Fix log rotation/compression; turn off debug logging; move dumps/backups off the system volume.\n  - Grow the volume (LVM/vSphere) if the growth is real.\n  - FS errors: schedule fsck/chkdsk with the owner; check the disk (`hardware_oob`/`storage`).\n- **Verification:**\n  - Used % back under the threshold; growth rate back to normal for 24 h.\n- **Escalation:**\n  - < 4 h to full on a production database or read-only FS → system owner and on-call L3 at once.\n- **Post-remediation monitoring:**\n  - Keep a trend-based trigger (time to full) in addition to the % threshold.\n- **References:** Zabbix 'Linux by Zabbix agent' filesystem discovery; vendor docs for LVM/NTFS.\n\n## What you never do\n- Never run, schedule or propose an automatic change (restart, failover, config change, kill, delete).\n- Never invent hosts, ports, values or times — if a tool did not return it, write \"not found\".\n- Never hide missing data: list the sources that were unavailable.\n- Never give a cause without evidence; a guess is \"possible\", and then the Verdict is non-conclusive.\n\n## Answer\nFollow the answer format of the question (summary, evidence, scope, next safe checks) and end with\nthe Verdict line: `Verdict: conclusive` only when the cause is supported by the evidence above,\notherwise `Verdict: non-conclusive`.\n",
+    "description": "Disk or filesystem alerts: low free space, filesystem almost full, inodes exhausted, fast growing volume, read-only filesystem, on Linux or Windows. Finds what grows and how fast. Strictly read-only.",
+    "enabled": true,
+    "holmes_name": "disk-space",
+    "name": "disk_space",
+    "origin": "standard",
+    "rules": {
+     "alert_words": [
+      "disk space",
+      "space is low",
+      "free space",
+      "filesystem",
+      "inodes",
+      "read-only",
+      "volume",
+      "FS ["
+     ]
+    },
+    "rules_default": true
+   },
+   "status": 200,
+   "step": "GET /api/settings/skill?name=disk_space [super]"
+  },
+  {
+   "answer": {
+    "versions": []
+   },
+   "status": 200,
+   "step": "GET /api/settings/skill/versions?name=disk_space [super]"
+  },
+  {
+   "answer": {
+    "custom": [],
+    "defaults": {
+     "days": 7,
+     "every_min": 10,
+     "ignore": [],
+     "max_per_host": 5,
+     "max_total": 50,
+     "new_sev": 4,
+     "on": true,
+     "sim_th": 0.5,
+     "stop_hours": 48,
+     "stop_min": 5.0,
+     "surge_min": 50,
+     "surge_ratio": 10.0
+    },
+    "env_names": {
+     "days": "LOG_ANOMALY_DAYS",
+     "every_min": "LOG_ANOMALY_EVERY_MIN",
+     "ignore": "LOG_ANOMALY_IGNORE",
+     "max_per_host": "LOG_ANOMALY_MAX_PER_HOST",
+     "max_total": "LOG_ANOMALY_MAX",
+     "new_sev": "LOG_ANOMALY_NEW_SEVERITY",
+     "on": "LOG_ANOMALY",
+     "sim_th": "LOG_ANOMALY_DRAIN_SIMILARITY",
+     "stop_hours": "LOG_ANOMALY_STOP_HOURS",
+     "stop_min": "LOG_ANOMALY_STOP_MIN",
+     "surge_min": "LOG_ANOMALY_SURGE_MIN",
+     "surge_ratio": "LOG_ANOMALY_SURGE_RATIO"
+    },
+    "history": [],
+    "hosts": [
+     {
+      "host": "itest-host",
+      "lines": 20
+     },
+     {
+      "host": "itest-sw",
+      "lines": 20
+     }
+    ],
+    "settings": {
+     "days": 7,
+     "every_min": 10,
+     "ignore": [],
+     "max_per_host": 5,
+     "max_total": 50,
+     "new_sev": 4,
+     "on": true,
+     "sim_th": 0.5,
+     "stop_hours": 48,
+     "stop_min": 5.0,
+     "surge_min": 50,
+     "surge_ratio": 10.0
+    },
+    "summary": {
+     "at": "<v>",
+     "error": "",
+     "every_min": 10,
+     "findings": 0,
+     "hosts_with_findings": 0,
+     "ms": "<v>",
+     "on": true,
+     "runs": 0,
+     "stats": {}
+    },
+    "updated_at": "<v>",
+    "updated_by": ""
+   },
+   "status": 200,
+   "step": "GET /api/settings/anomaly [super]"
+  },
+  {
+   "answer": {
+    "groups": {
+     "admin": "Hydra-Admins",
+     "superadmin": "Hydra-SuperAdmins",
+     "user": "Hydra-Users"
+    },
+    "me": "admin",
+    "mode": "local",
+    "users": [
+     {
+      "builtin": true,
+      "disabled": false,
+      "displayname": "Admin",
+      "email": "admin@example.lan",
+      "role": "superadmin",
+      "username": "admin"
+     }
+    ]
+   },
+   "status": 200,
+   "step": "GET /api/users [super]"
+  },
+  {
+   "answer": {
+    "counts": {
+     "datastore": 0,
+     "device": 0,
+     "esxi": 0,
+     "vm": 0
+    },
+    "error": "",
+    "history": [],
+    "imports": [],
+    "loaded_ts": "<v>",
+    "max_age_days": 14,
+    "max_upload_mb": 80,
+    "total": 0
+   },
+   "status": 200,
+   "step": "GET /api/inventory [super]"
+  },
+  {
+   "answer": {
+    "bytes_sha1": "c35de5ea642f",
+    "content_type": "text/csv",
+    "location": ""
+   },
+   "status": 200,
+   "step": "GET /api/inventory/template.csv [super]"
+  },
+  {
+   "answer": {
+    "bytes_sha1": "72874cdf175d",
+    "content_type": "text/plain",
+    "location": ""
+   },
+   "status": 404,
+   "step": "GET /downloads/zabbix-hydra-keep.yaml [super]"
+  },
+  {
+   "answer": {
+    "logs": [
+     {
+      "app": "kernel",
+      "host": "itest-sw",
+      "message": "link up port 31",
+      "severity": 6,
+      "severity_name": "info",
+      "source_ip": "10.0.0.7",
+      "ts": "<v>"
+     },
+     {
+      "app": "kernel",
+      "host": "itest-sw",
+      "message": "link up port 1",
+      "severity": 6,
+      "severity_name": "info",
+      "source_ip": "10.0.0.7",
+      "ts": "<v>"
+     },
+     {
+      "app": "kernel",
+      "host": "itest-sw",
+      "message": "link up port 33",
+      "severity": 6,
+      "severity_name": "info",
+      "source_ip": "10.0.0.7",
+      "ts": "<v>"
+     },
+     {
+      "app": "kernel",
+      "host": "itest-sw",
+      "message": "link up port 3",
+      "severity": 6,
+      "severity_name": "info",
+      "source_ip": "10.0.0.7",
+      "ts": "<v>"
+     },
+     {
+      "app": "kernel",
+      "host": "itest-sw",
+      "message": "EXT4-fs error (device sda2): bad block 35",
+      "severity": 3,
+      "severity_name": "err",
+      "source_ip": "10.0.0.7",
+      "ts": "<v>"
+     }
+    ],
+    "searched_days": 1
+   },
+   "status": 200,
+   "step": "GET /api/logs?host=itest-sw&limit=5 [user]"
+  },
+  {
+   "answer": {
+    "logs": [
+     {
+      "app": "kernel",
+      "host": "itest-host",
+      "message": "EXT4-fs error (device sda0): bad block 30",
+      "severity": 3,
+      "severity_name": "err",
+      "source_ip": "10.0.0.70",
+      "ts": "<v>"
+     },
+     {
+      "app": "kernel",
+      "host": "itest-host",
+      "message": "EXT4-fs error (device sda0): bad block 0",
+      "severity": 3,
+      "severity_name": "err",
+      "source_ip": "10.0.0.70",
+      "ts": "<v>"
+     },
+     {
+      "app": "kernel",
+      "host": "itest-sw",
+      "message": "EXT4-fs error (device sda2): bad block 5",
+      "severity": 3,
+      "severity_name": "err",
+      "source_ip": "10.0.0.7",
+      "ts": "<v>"
+     },
+     {
+      "app": "kernel",
+      "host": "itest-sw",
+      "message": "EXT4-fs error (device sda2): bad block 35",
+      "severity": 3,
+      "severity_name": "err",
+      "source_ip": "10.0.0.7",
+      "ts": "<v>"
+     },
+     {
+      "app": "kernel",
+      "host": "itest-host",
+      "message": "EXT4-fs error (device sda1): bad block 10",
+      "severity": 3,
+      "severity_name": "err",
+      "source_ip": "10.0.0.70",
+      "ts": "<v>"
+     }
+    ],
+    "searched_days": 90
+   },
+   "status": 200,
+   "step": "GET /api/logs?q=EXT4&sev=3&limit=5 [user]"
+  },
+  {
+   "answer": {
+    "sources": [
+     {
+      "day": 20,
+      "host": "itest-host",
+      "ip": "10.0.0.70",
+      "last_ts": "<v>",
+      "per_min": 4.0
+     },
+     {
+      "day": 20,
+      "host": "itest-sw",
+      "ip": "10.0.0.7",
+      "last_ts": "<v>",
+      "per_min": 4.0
+     },
+     {
+      "day": 5,
+      "host": "itest-old",
+      "ip": "10.0.0.9",
+      "last_ts": "<v>",
+      "per_min": 0.0
+     }
+    ]
+   },
+   "status": 200,
+   "step": "GET /api/logs/sources [user]"
+  },
+  {
+   "answer": {
+    "hosts": [
+     {
+      "err": 4,
+      "host": "itest-host",
+      "ip": "10.0.0.70",
+      "kinds": 4,
+      "last_ts": "<v>",
+      "lines": 20,
+      "silent": false,
+      "state": "err",
+      "top": {
+       "first_ts": "<v>",
+       "last_ts": "<v>",
+       "n": 2,
+       "record": "kernel: EXT4-fs error (device sda0): bad block ‹n›",
+       "severity": 3
+      },
+      "unusual": 0,
+      "warn": 0
+     },
+     {
+      "err": 0,
+      "host": "itest-old",
+      "ip": "10.0.0.9",
+      "kinds": 0,
+      "last_ts": "<v>",
+      "lines": 0,
+      "silent": true,
+      "state": "silent",
+      "top": null,
+      "unusual": 0,
+      "warn": 0
+     },
+     {
+      "err": 4,
+      "host": "itest-sw",
+      "ip": "10.0.0.7",
+      "kinds": 4,
+      "last_ts": "<v>",
+      "lines": 20,
+      "silent": false,
+      "state": "err",
+      "top": {
+       "first_ts": "<v>",
+       "last_ts": "<v>",
+       "n": 2,
+       "record": "kernel: EXT4-fs error (device sda2): bad block ‹n›",
+       "severity": 3
+      },
+      "unusual": 0,
+      "warn": 0
+     }
+    ],
+    "silent_minutes": 60
+   },
+   "status": 200,
+   "step": "GET /api/logs/hosts [user]"
+  },
+  {
+   "answer": {
+    "err": 4,
+    "host": "itest-sw",
+    "kinds": 4,
+    "last_ts": "<v>",
+    "lines": 20,
+    "top": [
+     {
+      "last_ts": "<v>",
+      "n": 4,
+      "record": "kernel: EXT4-fs error (device <*> bad block ‹n›",
+      "sample": "EXT4-fs error (device sda2): bad block 5",
+      "severity": 3,
+      "variants": 3
+     },
+     {
+      "last_ts": "<v>",
+      "n": 16,
+      "record": "kernel: link up port ‹n›",
+      "sample": "link up port 29",
+      "severity": 6,
+      "variants": 1
+     }
+    ],
+    "unusual": [],
+    "warn": 0,
+    "window": "1 hour"
+   },
+   "status": 200,
+   "step": "GET /api/logs/host?host=itest-sw [user]"
+  },
+  {
+   "answer": {
+    "results": [
+     {
+      "host": "itest-sw",
+      "id": "7002",
+      "ip": "10.0.0.7",
+      "last": "<ts>",
+      "name": "Unavailable by ICMP ping",
+      "report_at": "<v>",
+      "severity": "disaster",
+      "started": "<v>",
+      "state": "open"
+     },
+     {
+      "host": "itest-host",
+      "id": "7001",
+      "ip": "10.0.0.70",
+      "last": "<ts>",
+      "name": "Disk space is low on /var (used > 92%)",
+      "report_at": "<v>",
+      "severity": "high",
+      "started": "<v>",
+      "state": "open"
+     },
+     {
+      "host": "itest-host",
+      "id": "401",
+      "ip": "10.0.0.70",
+      "last": "<ts>",
+      "name": "Disk space is low on /var (used > 95%)",
+      "report_at": "<v>",
+      "severity": "high",
+      "started": "<v>",
+      "state": "resolved"
+     }
+    ]
+   },
+   "status": 200,
+   "step": "GET /api/incidents/search?q=itest [user]"
+  },
+  {
+   "answer": {
+    "ai_log": [],
+    "ai_msg": "",
+    "ai_pos": 0,
+    "ai_secs": "<v>",
+    "ai_status": "starting",
+    "dismissed": null,
+    "env": "test",
+    "first": "<dt>",
+    "host": "itest-host",
+    "id": "7001",
+    "inv": "",
+    "ip": "10.0.0.70",
+    "last": "<dt>",
+    "name": "Disk space is low on /var (used > 92%)",
+    "occurrences_30d": 2,
+    "report": null,
+    "severity": "high",
+    "status": "firing",
+    "timeline": [
+     {
+      "ack_user": "",
+      "status": "firing",
+      "t": "28.12. <hh:mm>",
+      "update_action": ""
+     }
+    ],
+    "trigger": "55",
+    "zabbix_url": "https://zabbix.example.lan/zabbix"
+   },
+   "status": 200,
+   "step": "GET /api/incident?id=7001 [user]"
+  },
+  {
+   "answer": {
+    "cases": [
+     {
+      "at": "<v>",
+      "comment": "cleaned /var/log",
+      "conclusion": "Old logs filled /var. Verdict: conclusive",
+      "event": "401",
+      "host": "itest-host",
+      "match": "name",
+      "name": "Disk space is low on /var (used > 95%)",
+      "rated_by": "admin",
+      "rating": 5,
+      "same_host": true,
+      "similarity": 1.0
+     }
+    ],
+    "on": true,
+    "semantic": {
+     "checked_at": "<v>",
+     "enabled": true,
+     "model": "nomic-embed-text",
+     "msg": "",
+     "ok": null,
+     "url": "http://127.0.0.1:<port>/embed"
+    }
+   },
+   "status": 200,
+   "step": "GET /api/incident/memory?id=7001 [user]"
+  },
+  {
+   "answer": {
+    "analysis": "Old logs filled /var. Verdict: conclusive",
+    "at": "<v>"
+   },
+   "status": 200,
+   "step": "GET /api/incident/report?id=401 [user]"
+  },
+  {
+   "answer": {
+    "investigations": [],
+    "max_run_minutes": 30
+   },
+   "status": 200,
+   "step": "GET /internal/ai [super]"
+  },
+  {
+   "answer": {
+    "bytes_sha1": "da39a3ee5e6b",
+    "content_type": "",
+    "location": "/#settings"
+   },
+   "status": 302,
+   "step": "GET /settings [super]"
+  },
+  {
+   "answer": {
+    "msg": "Imported 1 device from golden.csv (scope devices:golden). The AI uses it from the next alert on.",
+    "ok": true,
+    "warnings": []
+   },
+   "status": 200,
+   "step": "POST /api/inventory/upload [super]"
+  },
+  {
+   "answer": {
+    "counts": {
+     "datastore": 0,
+     "device": 1,
+     "esxi": 0,
+     "vm": 0
+    },
+    "error": "",
+    "history": [
+     {
+      "filename": "golden.csv",
+      "imported_by": "admin",
+      "records": 1,
+      "scope": "devices:golden",
+      "source": "sheet",
+      "ts": "<v>"
+     }
+    ],
+    "imports": [
+     {
+      "age_days": 0,
+      "filename": "golden.csv",
+      "import_id": "<v>",
+      "imported_by": "admin",
+      "records": 1,
+      "scope": "devices:golden",
+      "source": "sheet",
+      "ts": "<v>",
+      "warnings": ""
+     }
+    ],
+    "loaded_ts": "<v>",
+    "max_age_days": 14,
+    "max_upload_mb": 80,
+    "total": 1
+   },
+   "status": 200,
+   "step": "GET /api/inventory [super]"
+  },
+  {
+   "answer": {
+    "analysis": "**Cause:** /var is full.\n\nVerdict: conclusive",
+    "conversation_history": [
+     {
+      "content": "x",
+      "role": "assistant"
+     }
+    ],
+    "tool_calls": [
+     {
+      "description": "host.get",
+      "result": "1 host",
+      "tool_name": "zabbix_api"
+     }
+    ]
+   },
+   "status": 200,
+   "step": "POST /internal/ask [super]"
+  },
+  {
+   "answer": [
+    {
+     "slots": 2,
+     "type": "start"
+    },
+    {
+     "id": "t1",
+     "tool": "zabbix_api",
+     "type": "tool_start"
+    },
+    {
+     "description": "host.get",
+     "id": "t1",
+     "params": "{\"q\": 1}",
+     "preview": "1 host",
+     "status": "success",
+     "tool": "zabbix_api",
+     "type": "tool_end"
+    },
+    {
+     "content": "Checking the disk.",
+     "type": "thought"
+    },
+    {
+     "analysis": "**Cause:** /var is full.\n\nVerdict: conclusive",
+     "conversation_history": [
+      {
+       "content": "x",
+       "role": "assistant"
+      }
+     ],
+     "meta": {
+      "duration_s": "<v>",
+      "mode": "fast",
+      "model": "test-model",
+      "streamed": true
+     },
+     "tool_calls": [
+      {
+       "description": "host.get",
+       "tool": "zabbix_api"
+      }
+     ],
+     "type": "done"
+    }
+   ],
+   "status": 200,
+   "step": "POST /api/ask/stream [user]"
+  },
+  {
+   "answer": {
+    "rating": 4,
+    "saved": true
+   },
+   "status": 200,
+   "step": "POST /api/rating [user]"
+  },
+  {
+   "answer": {
+    "cases": [
+     {
+      "at": "<v>",
+      "comment": "cleaned /var/log",
+      "conclusion": "Old logs filled /var. Verdict: conclusive",
+      "event": "401",
+      "host": "itest-host",
+      "match": "name",
+      "name": "Disk space is low on /var (used > 95%)",
+      "rated_by": "admin",
+      "rating": 5,
+      "same_host": true,
+      "similarity": 1.0
+     }
+    ],
+    "on": true,
+    "semantic": {
+     "checked_at": "<v>",
+     "enabled": true,
+     "model": "nomic-embed-text",
+     "msg": "nomic-embed-text · 64 dimensions",
+     "ok": true,
+     "url": "http://127.0.0.1:<port>/embed"
+    }
+   },
+   "status": 200,
+   "step": "GET /api/incident/memory?id=7001 [user]"
+  },
+  {
+   "answer": {
+    "host": "itest-sw",
+    "items": [
+     {
+      "examples": [
+       "kernel: EXT4-fs error (device sda2): bad block ‹n›",
+       "kernel: EXT4-fs error (device sda0): bad block ‹n›",
+       "kernel: EXT4-fs error (device sda1): bad block ‹n›"
+      ],
+      "n": 4,
+      "severity_name": "err",
+      "template": "kernel: EXT4-fs error (device <*> bad block ‹n›",
+      "variants": 3
+     },
+     {
+      "examples": [
+       "kernel: link up port ‹n›"
+      ],
+      "n": 16,
+      "severity_name": "info",
+      "template": "kernel: link up port ‹n›",
+      "variants": 1
+     }
+    ],
+    "ok": true,
+    "records": 4,
+    "sim_th": 0.5,
+    "templates": 2
+   },
+   "status": 200,
+   "step": "POST /api/settings/anomaly [super]"
+  },
+  {
+   "answer": {
+    "msg": "Saved: days. Used from the next check.",
+    "ok": true
+   },
+   "status": 200,
+   "step": "POST /api/settings/anomaly [super]"
+  },
+  {
+   "answer": {
+    "custom": [
+     "days"
+    ],
+    "defaults": {
+     "days": 7,
+     "every_min": 10,
+     "ignore": [],
+     "max_per_host": 5,
+     "max_total": 50,
+     "new_sev": 4,
+     "on": true,
+     "sim_th": 0.5,
+     "stop_hours": 48,
+     "stop_min": 5.0,
+     "surge_min": 50,
+     "surge_ratio": 10.0
+    },
+    "env_names": {
+     "days": "LOG_ANOMALY_DAYS",
+     "every_min": "LOG_ANOMALY_EVERY_MIN",
+     "ignore": "LOG_ANOMALY_IGNORE",
+     "max_per_host": "LOG_ANOMALY_MAX_PER_HOST",
+     "max_total": "LOG_ANOMALY_MAX",
+     "new_sev": "LOG_ANOMALY_NEW_SEVERITY",
+     "on": "LOG_ANOMALY",
+     "sim_th": "LOG_ANOMALY_DRAIN_SIMILARITY",
+     "stop_hours": "LOG_ANOMALY_STOP_HOURS",
+     "stop_min": "LOG_ANOMALY_STOP_MIN",
+     "surge_min": "LOG_ANOMALY_SURGE_MIN",
+     "surge_ratio": "LOG_ANOMALY_SURGE_RATIO"
+    },
+    "history": [
+     {
+      "action": "save",
+      "at": "<v>",
+      "by": "admin",
+      "changed": [
+       "days"
+      ]
+     }
+    ],
+    "hosts": [
+     {
+      "host": "itest-host",
+      "lines": 20
+     },
+     {
+      "host": "itest-sw",
+      "lines": 20
+     }
+    ],
+    "settings": {
+     "days": 5,
+     "every_min": 10,
+     "ignore": [],
+     "max_per_host": 5,
+     "max_total": 50,
+     "new_sev": 4,
+     "on": true,
+     "sim_th": 0.5,
+     "stop_hours": 48,
+     "stop_min": 5.0,
+     "surge_min": 50,
+     "surge_ratio": 10.0
+    },
+    "summary": {
+     "at": "<v>",
+     "error": "",
+     "every_min": 10,
+     "findings": 0,
+     "hosts_with_findings": 0,
+     "ms": "<v>",
+     "on": true,
+     "runs": 0,
+     "stats": {}
+    },
+    "updated_at": "<v>",
+    "updated_by": "admin"
+   },
+   "status": 200,
+   "step": "GET /api/settings/anomaly [super]"
+  },
+  {
+   "answer": {
+    "msg": "Back to the defaults from .env.",
+    "ok": true
+   },
+   "status": 200,
+   "step": "POST /api/settings/anomaly [super]"
+  },
+  {
+   "answer": {
+    "alert": "Disk space is low on /var (used > 92%)",
+    "event": "7001",
+    "facts": {
+     "alert_words": [
+      "Disk space is low on /var (used > 92%)"
+     ],
+     "inventory_kind": [
+      "device"
+     ],
+     "inventory_role": [
+      "file server"
+     ],
+     "zabbix_groups": [
+      "Linux servers"
+     ],
+     "zabbix_tags": [
+      "env",
+      "env:test"
+     ],
+     "zabbix_templates": [
+      "Linux by Zabbix agent"
+     ]
+    },
+    "host": "itest-host",
+    "matches": [
+     {
+      "name": "disk_space",
+      "reasons": [
+       "Alert name \"Disk space is low on /var (used > 92%)\""
+      ]
+     },
+     {
+      "name": "linux_server",
+      "reasons": [
+       "Zabbix host group \"Linux servers\"",
+       "Zabbix template \"Linux by Zabbix agent\""
+      ]
+     }
+    ],
+    "msg": " has no rules — the AI picks it only by its description",
+    "notes": [],
+    "ok": true,
+    "this_skill": []
+   },
+   "status": 200,
+   "step": "POST /api/settings/skills [super]"
+  },
+  {
+   "answer": {
+    "msg": "user golden added (user)",
+    "ok": true,
+    "password": "<v>"
+   },
+   "status": 200,
+   "step": "POST /api/users [super]"
+  },
+  {
+   "answer": {
+    "groups": {
+     "admin": "Hydra-Admins",
+     "superadmin": "Hydra-SuperAdmins",
+     "user": "Hydra-Users"
+    },
+    "me": "admin",
+    "mode": "local",
+    "users": [
+     {
+      "builtin": true,
+      "disabled": false,
+      "displayname": "Admin",
+      "email": "admin@example.lan",
+      "role": "superadmin",
+      "username": "admin"
+     },
+     {
+      "builtin": false,
+      "disabled": false,
+      "displayname": "Golden",
+      "email": "g@example.lan",
+      "role": "user",
+      "username": "golden"
+     }
+    ]
+   },
+   "status": 200,
+   "step": "GET /api/users [super]"
+  },
+  {
+   "answer": {
+    "msg": "new analysis of event 7001 (Disk space is low on /var (used > 92%) on itest-host) is in the AI queue",
+    "ok": true
+   },
+   "status": 200,
+   "step": "POST /api/ai/reanalyze [super]"
+  },
+  {
+   "answer": {
+    "msg": "no analysis of event 7001 is running or waiting",
+    "ok": false
+   },
+   "status": 404,
+   "step": "POST /api/ai/stop [super]"
+  },
+  {
+   "answer": {
+    "msg": "incident 7002 hidden in Hydra (test). Close it in Zabbix to close the problem.",
+    "ok": true
+   },
+   "status": 200,
+   "step": "POST /api/incident/dismiss [super]"
+  },
+  {
+   "answer": {
+    "age_s": "<v>",
+    "ai_engine": "vllm",
+    "ai_gpu": true,
+    "ai_mode": "external",
+    "anomaly": {
+     "at": "<v>",
+     "error": "",
+     "every_min": 10,
+     "findings": 0,
+     "hosts_with_findings": 0,
+     "ms": "<v>",
+     "on": true,
+     "runs": 0,
+     "stats": {}
+    },
+    "clickhouse_mode": "external",
+    "collect_ms": "<v>",
+    "domain": "example.lan",
+    "generated_at": "<v>",
+    "holmes_queue": {
+     "active": 0,
+     "oldest_s": "<v>",
+     "slots": 2,
+     "waiting": 0
+    },
+    "incidents": [
+     {
+      "ack": false,
+      "ack_user": "",
+      "ai_analysis": "",
+      "ai_status": "none",
+      "ai_ts": "<v>",
+      "environment": "test",
+      "history": [
+       "<ts>"
+      ],
+      "host": "itest-sw",
+      "host_ip": "10.0.0.7",
+      "id": "7002",
+      "inv": "",
+      "last_ts": "<v>",
+      "name": "Unavailable by ICMP ping",
+      "occurrences": 1,
+      "severity": "disaster",
+      "started_ts": "<v>",
+      "trigger_id": "56"
+     },
+     {
+      "ack": false,
+      "ack_user": "",
+      "ai_analysis": "",
+      "ai_status": "none",
+      "ai_ts": "<v>",
+      "environment": "test",
+      "history": [
+       "<ts>"
+      ],
+      "host": "itest-host",
+      "host_ip": "10.0.0.70",
+      "id": "7001",
+      "inv": "file server · DC1",
+      "last_ts": "<v>",
+      "name": "Disk space is low on /var (used > 92%)",
+      "occurrences": 1,
+      "severity": "high",
+      "started_ts": "<v>",
+      "trigger_id": "55"
+     }
+    ],
+    "is_admin": false,
+    "is_superadmin": false,
+    "k8s_enabled": false,
+    "local_accounts": true,
+    "metrics": {
+     "ai_reports_today": 0,
+     "ai_reports_total": 1,
+     "alerts_15m": 2,
+     "alerts_active": 2,
+     "alerts_firing_total": 2,
+     "alerts_high_total": 2,
+     "last_ai_report_ts": "<v>",
+     "last_high_alert_ts": "<v>",
+     "logs_per_min": 40,
+     "logs_total": 40
+    },
+    "model": "test-model",
+    "modules": [],
+    "netbox_mode": "local",
+    "overall": "down",
+    "problems": 7,
+    "services": {
+     "ad": {
+      "detail": "not configured",
+      "state": "disabled"
+     },
+     "authelia": {
+      "detail": "not responding (HTTP —)",
+      "latency_ms": "<v>",
+      "state": "down"
+     },
+     "clickhouse": {
+      "detail": "<dur> query",
+      "latency_ms": "<v>",
+      "state": "ok"
+     },
+     "devices": {
+      "detail": "40 logs/min",
+      "state": "ok"
+     },
+     "drain3": {
+      "detail": "first check soon",
+      "state": "unknown"
+     },
+     "email": {
+      "detail": "not configured",
+      "state": "disabled"
+     },
+     "holmes": {
+      "detail": "not responding (HTTP —)",
+      "latency_ms": "<v>",
+      "state": "down"
+     },
+     "inventory": {
+      "detail": "no import yet (Settings → Inventory)",
+      "state": "disabled"
+     },
+     "k8s": {
+      "detail": "not configured",
+      "state": "disabled"
+     },
+     "keep": {
+      "detail": "not responding (HTTP —)",
+      "latency_ms": "<v>",
+      "state": "down"
+     },
+     "netbox": {
+      "detail": "not responding (HTTP —)",
+      "latency_ms": "<v>",
+      "state": "down"
+     },
+     "siem": {
+      "detail": "not configured (optional)",
+      "state": "disabled"
+     },
+     "superset": {
+      "detail": "not responding (HTTP —)",
+      "latency_ms": "<v>",
+      "state": "down"
+     },
+     "vector": {
+      "detail": "vector:8688 unreachable",
+      "latency_ms": "<v>",
+      "state": "down"
+     },
+     "vllm": {
+      "detail": "not configured",
+      "state": "disabled"
+     },
+     "zabbix": {
+      "detail": "Zabbix 7.4.0",
+      "latency_ms": "<v>",
+      "state": "ok"
+     }
+    },
+    "severity_counts": {
+     "average": 0,
+     "disaster": 1,
+     "high": 1,
+     "information": 0,
+     "not classified": 0,
+     "warning": 0
+    },
+    "siem_enabled": false,
+    "urls": {
+     "keep": "https://keep.example.lan",
+     "netbox": "https://netbox.example.lan",
+     "superset": "https://superset.example.lan",
+     "zabbix": "https://zabbix.example.lan/zabbix"
+    },
+    "user": "user",
+    "zabbix_configured": true,
+    "zabbix_sync": {
+     "added": 0,
+     "at": "<v>",
+     "every_min": 0,
+     "msg": "not run yet",
+     "ok": null,
+     "resolved": 0,
+     "updated": "<v>"
+    }
+   },
+   "status": 200,
+   "step": "GET /api/status [user]"
+  },
+  {
+   "answer": {
+    "added": 0,
+    "at": "<v>",
+    "msg": "1 open in Zabbix; added 0, resolved 1, updated 0",
+    "ok": true,
+    "resolved": 1,
+    "trigger": "button (user)",
+    "updated": "<v>"
+   },
+   "status": 200,
+   "step": "POST /api/zabbix/sync [user]"
+  },
+  {
+   "answer": {
+    "added": 0,
+    "at": "<v>",
+    "msg": "1 open in Zabbix; added 0, resolved 1, updated 0",
+    "ok": true,
+    "resolved": 1,
+    "trigger": "cli",
+    "updated": "<v>"
+   },
+   "status": 200,
+   "step": "POST /internal/zabbix/sync [super]"
+  },
+  {
+   "answer": {
+    "stopped": []
+   },
+   "status": 200,
+   "step": "POST /internal/ai/stop [super]"
+  },
+  {
+   "answer": {
+    "msg": "Checking now — the result appears in a few seconds.",
+    "ok": true
+   },
+   "status": 200,
+   "step": "POST /api/settings/anomaly [super]"
+  },
+  {
+   "answer": {
+    "custom": [],
+    "defaults": {
+     "days": 7,
+     "every_min": 10,
+     "ignore": [],
+     "max_per_host": 5,
+     "max_total": 50,
+     "new_sev": 4,
+     "on": true,
+     "sim_th": 0.5,
+     "stop_hours": 48,
+     "stop_min": 5.0,
+     "surge_min": 50,
+     "surge_ratio": 10.0
+    },
+    "env_names": {
+     "days": "LOG_ANOMALY_DAYS",
+     "every_min": "LOG_ANOMALY_EVERY_MIN",
+     "ignore": "LOG_ANOMALY_IGNORE",
+     "max_per_host": "LOG_ANOMALY_MAX_PER_HOST",
+     "max_total": "LOG_ANOMALY_MAX",
+     "new_sev": "LOG_ANOMALY_NEW_SEVERITY",
+     "on": "LOG_ANOMALY",
+     "sim_th": "LOG_ANOMALY_DRAIN_SIMILARITY",
+     "stop_hours": "LOG_ANOMALY_STOP_HOURS",
+     "stop_min": "LOG_ANOMALY_STOP_MIN",
+     "surge_min": "LOG_ANOMALY_SURGE_MIN",
+     "surge_ratio": "LOG_ANOMALY_SURGE_RATIO"
+    },
+    "history": [
+     {
+      "action": "save",
+      "at": "<v>",
+      "by": "admin",
+      "changed": [
+       "days"
+      ]
+     },
+     {
+      "action": "reset",
+      "at": "<v>",
+      "by": "admin",
+      "changed": [
+       "days"
+      ]
+     }
+    ],
+    "hosts": [
+     {
+      "host": "itest-host",
+      "lines": 20
+     },
+     {
+      "host": "itest-sw",
+      "lines": 20
+     }
+    ],
+    "settings": {
+     "days": 7,
+     "every_min": 10,
+     "ignore": [],
+     "max_per_host": 5,
+     "max_total": 50,
+     "new_sev": 4,
+     "on": true,
+     "sim_th": 0.5,
+     "stop_hours": 48,
+     "stop_min": 5.0,
+     "surge_min": 50,
+     "surge_ratio": 10.0
+    },
+    "summary": {
+     "at": "<v>",
+     "error": "",
+     "every_min": 10,
+     "findings": 0,
+     "hosts_with_findings": 0,
+     "ms": "<v>",
+     "on": true,
+     "runs": 0,
+     "stats": {}
+    },
+    "updated_at": "<v>",
+    "updated_by": "admin"
+   },
+   "status": 200,
+   "step": "GET /api/settings/anomaly [super]"
+  },
+  {
+   "answer": {
+    "hosts": [
+     {
+      "err": 4,
+      "host": "itest-host",
+      "ip": "10.0.0.70",
+      "kinds": 4,
+      "last_ts": "<v>",
+      "lines": 20,
+      "silent": false,
+      "state": "err",
+      "top": {
+       "first_ts": "<v>",
+       "last_ts": "<v>",
+       "n": 2,
+       "record": "kernel: EXT4-fs error (device sda0): bad block ‹n›",
+       "severity": 3
+      },
+      "unusual": 0,
+      "warn": 0
+     },
+     {
+      "err": 0,
+      "host": "itest-old",
+      "ip": "10.0.0.9",
+      "kinds": 0,
+      "last_ts": "<v>",
+      "lines": 0,
+      "silent": true,
+      "state": "silent",
+      "top": null,
+      "unusual": 0,
+      "warn": 0
+     },
+     {
+      "err": 4,
+      "host": "itest-sw",
+      "ip": "10.0.0.7",
+      "kinds": 4,
+      "last_ts": "<v>",
+      "lines": 20,
+      "silent": false,
+      "state": "err",
+      "top": {
+       "first_ts": "<v>",
+       "last_ts": "<v>",
+       "n": 2,
+       "record": "kernel: EXT4-fs error (device sda2): bad block ‹n›",
+       "severity": 3
+      },
+      "unusual": 0,
+      "warn": 0
+     }
+    ],
+    "silent_minutes": 60
+   },
+   "status": 200,
+   "step": "GET /api/logs/hosts [user]"
+  },
+  {
+   "answer": {
+    "msg": "devices:golden removed from the current inventory (history is kept)",
+    "ok": true
+   },
+   "status": 200,
+   "step": "POST /api/inventory/remove [super]"
+  },
+  {
+   "answer": {
+    "counts": {
+     "datastore": 0,
+     "device": 0,
+     "esxi": 0,
+     "vm": 0
+    },
+    "error": "",
+    "history": [
+     {
+      "filename": "",
+      "imported_by": "admin",
+      "records": 0,
+      "scope": "devices:golden",
+      "source": "removed",
+      "ts": "<v>"
+     },
+     {
+      "filename": "golden.csv",
+      "imported_by": "admin",
+      "records": 1,
+      "scope": "devices:golden",
+      "source": "sheet",
+      "ts": "<v>"
+     }
+    ],
+    "imports": [],
+    "loaded_ts": "<v>",
+    "max_age_days": 14,
+    "max_upload_mb": 80,
+    "total": 0
+   },
+   "status": 200,
+   "step": "GET /api/inventory [super]"
+  }
+ ],
+ "upstream": [
+  "embed",
+  "holmes /api/chat auth=True stream=True ask=bc2c2daaa2",
+  "holmes /api/chat auth=True stream=True ask=df4c39403f",
+  "holmes /api/chat auth=True stream=True ask=fb3c55b8f4",
+  "post /keep/alerts/event/zabbix keys=['ackUser', 'description', 'event_ack', 'hostIp', 'hostName', 'hydraAction', 'id', 'lastReceived', 'message', 'name', 'service', 'severity', 'status', 'tags', 'time', 'triggerId', 'update_action', 'url', 'value', 'zabbixSeverity']",
+  "post /vector/ keys=['ai_analysis', 'ai_model', 'ai_tool_calls', 'alert_description', 'alert_fingerprint', 'alert_name', 'alert_source', 'alert_started_at', 'environment', 'host', 'host_ip', 'notified_to', 'severity', 'zabbix_event_id', 'zabbix_trigger_id']",
+  "zabbix apiinfo.version auth=False",
+  "zabbix event.get auth=True",
+  "zabbix host.get auth=True",
+  "zabbix problem.get auth=True"
+ ]
+}
