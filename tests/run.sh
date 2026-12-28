@@ -10,6 +10,8 @@
 #              read-only Zabbix — and a live portal on a free port attacked with bad requests
 #    logic     unusual-log detection, Drain3, settings, memory of earlier cases,
 #              semantic vectors, skill rules, inventory parsing
+#    loadtest  the load test generator against a fake Zabbix: safety gates, lt- hosts only, every
+#              alarm kind fires, everything closes on stop; the portal's per-kind AI limit
 #  When the tool is there (otherwise shown as skipped):
 #    ui           node            UI logic (Markdown is never HTML, incident logic)
 #    integration  ClickHouse bin  real database: schema twice, account rights, the pattern
@@ -36,6 +38,7 @@ export PYTHONDONTWRITEBYTECODE=1 PYTHONWARNINGS="default,ignore::ResourceWarning
 run "static"   python3 -m unittest test_static
 run "security" python3 -m unittest test_security
 run "logic"    python3 -m unittest test_portal_units
+run "loadtest" python3 -m unittest test_loadtest
 
 if command -v node >/dev/null; then
   run "ui" node --test --test-reporter=dot "${ROOT}"/ui/tests/*.test.js

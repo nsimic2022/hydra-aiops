@@ -16,6 +16,8 @@ from typing import Any
 import inventory as inv_mod   # inventory.py next to this file (RVTools / device lists)
 import skills_store           # skills_store.py: skill editor (Settings → Skills)
 import semantic               # semantic.py: embedding model client (semantic memory of earlier cases)
+from loadtest_gate import give_back as lt_give_back, is_loadtest, skipped_answer, take as lt_take
+import llm_relay              # llm_relay.py: cloud AI relay with a request brake (test phase only)
 
 from ai_queue import (
     AI_MAX_RUN_S,
@@ -133,6 +135,10 @@ SECURITY_HEADERS = {
 }
 
 
+# One model request of HolmesGPT (conversation + tool results) through the cloud relay
+LLM_MAX_BODY = 8 * 1024 * 1024
+
+
 class Handler(BaseHTTPRequestHandler):
     """The portal's HTTP handler: route tables, role and Origin checks, static files, security headers."""
     server_version = "HydraPortal"
@@ -180,6 +186,7 @@ class Handler(BaseHTTPRequestHandler):
         "/api/users": "_get_api_users",
         "/healthz": "_get_healthz",
         "/internal/ai": "_get_internal_ai",
+        "/internal/llm/v1/models": "_internal_llm",
         "/api/incidents/search": "_get_api_logs",
         "/api/incident/report": "_get_api_logs",
         "/api/logs/hosts": "_get_api_logs",
@@ -391,6 +398,7 @@ class Handler(BaseHTTPRequestHandler):
         "/internal/ask": "_post_internal_ask",
         "/internal/ai/stop": "_post_internal_ai_stop",
         "/internal/zabbix/sync": "_post_internal_zabbix_sync",
+        "/internal/llm/v1/chat/completions": "_internal_llm",
         "/api/users": "_post_api_users",
         "/api/me/password": "_post_api_users",
         "/api/inventory/upload": "_post_api_inventory_upload",
@@ -512,9 +520,15 @@ class Handler(BaseHTTPRequestHandler):
         event = str(body.pop("hydra_event", "") or "").strip()
         inv_host = str(body.pop("hydra_host", "") or "").strip()[:255] or dedup
         inv_ip = str(body.pop("hydra_ip", "") or "").strip()[:64]
+        loadtest = kind == "alert" and is_loadtest(str(body.pop("hydra_env", "") or ""))
         body.pop("stream", None)
         if not str(body.get("ask") or "").strip():
             self._json(400, {"error": "ask is required"})
+            return
+        lt_name = str(body.get("hydra_alert") or "")
+        if loadtest and not lt_take(lt_name):
+            # Load test: this alarm kind was already analysed — answer at once, the model stays free
+            self._json(200, skipped_answer(lt_name))
             return
         if kind == "alert":
             # Pipeline stage "Inventory": where the host lives, neighbours with open alerts
@@ -540,6 +554,10 @@ class Handler(BaseHTTPRequestHandler):
         threading.Thread(target=watchdog, args=(ctl, lambda: socket_closed(sock)), name="alert-guard", daemon=True).start()
         code, result = ask_for_alert(body, dedup, ctl, kind, event if event.isdigit() else "")
         ctl["done"].set()
+        if loadtest:
+            if code != 200:
+                lt_give_back(lt_name)
+            result = dict(result, mail="yes")
         try:
             self._json(code, result)
         except OSError:
@@ -630,6 +648,39 @@ class Handler(BaseHTTPRequestHandler):
                 return
             code, res = dismiss(event, who, reason, str(body.get("comment") or ""))
             self._json(code, res)
+
+    def _internal_llm(self, path: str) -> None:
+        """Cloud AI relay (test phase, AI_CLOUD=on): HolmesGPT's model calls go to the cloud through the request brake."""
+        key = read_secret("holmes_api_key")
+        given = (self.headers.get("Authorization") or "").removeprefix("Bearer ").strip()
+        if not key or not hmac.compare_digest(given.encode(), key.encode()):
+            self._json(401, {"error": "API key required"})
+            return
+        if not llm_relay.cloud_on():
+            self._json(503, {"error": {"message": "cloud AI is off (hydra ai cloud)", "code": 503}})
+            return
+        body = None
+        if self.command == "POST":
+            data = self._read_json(LLM_MAX_BODY)
+            if data is None:
+                return
+            body = json.dumps(data).encode()
+
+        def head(code: int, ctype: str) -> None:
+            self.send_response(code)
+            self.send_header("Content-Type", ctype)
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("Connection", "close")
+            self.end_headers()
+
+        def write(chunk: bytes) -> None:
+            self.wfile.write(chunk)
+            self.wfile.flush()
+        self.close_connection = True
+        try:
+            llm_relay.forward(path, body, head, write)
+        except OSError:
+            pass  # HolmesGPT left (the analysis was stopped)
 
     def _api_key_ok(self) -> bool:
         """Internal calls (Keep, CLI): the HolmesGPT API key; sends 401 itself."""

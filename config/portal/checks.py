@@ -31,6 +31,7 @@ from core import (
     result,
     tcp_probe,
 )
+from llm_relay import cloud_on, state as cloud_state
 from incidents import (
     INCIDENTS_READ,
     fetch_incidents,
@@ -99,6 +100,23 @@ def probe_vllm() -> dict[str, Any]:
         return result("warn", f"model {model} not loaded", ms)
     short = model.split("/")[-1] if model else (ids[0] if ids else "?")
     return result("ok", short, ms)
+
+
+def probe_cloud_ai() -> dict[str, Any]:
+    """Cloud AI (AI_CLOUD=on, test phase only): the cloud answers /models with the key. Always a warning:
+    alerts, Zabbix data and logs that the AI reads leave the data center."""
+    base = ENV("AI_CLOUD_URL", "").rstrip("/")
+    model = ENV("AI_CLOUD_MODEL", "")
+    ok, code, ms, body = http_probe(f"{base}/models", headers={"Authorization": f"Bearer {read_secret('ai_cloud_key')}"})
+    if not ok:
+        return result("down", f"cloud AI not responding (HTTP {code or '—'})", ms)
+    try:
+        ids = [str(m.get("id", "")).split("/")[-1] for m in json.loads(body).get("data", [])]
+    except (ValueError, AttributeError):
+        ids = []
+    if model and model.split("/")[-1] not in ids:
+        return result("warn", f"cloud model {model} is not offered", ms)
+    return result("warn", f"CLOUD {model} — test only, data leaves the data center", ms)
 
 
 def probe_netbox() -> dict[str, Any]:
@@ -247,7 +265,7 @@ def collect() -> dict[str, Any]:
         "zabbix": probe_zabbix,
         "keep": lambda: probe_http_service("http://keep-api:8080/", label="API running"),
         "holmes": lambda: probe_http_service("http://holmes:5050/healthz", label="ready"),
-        "vllm": probe_vllm,
+        "vllm": probe_cloud_ai if cloud_on() else probe_vllm,
         "netbox": probe_netbox,
         "vector": lambda: probe_tcp_service("vector", 8688, "receiving logs"),
         "superset": lambda: probe_http_service("http://superset:8088/health", label="running"),
@@ -262,7 +280,7 @@ def collect() -> dict[str, Any]:
         probes["rundeck"] = lambda: probe_http_service("http://rundeck:4440/", ok_codes=(200, 302, 401, 403), label="running")
     if SIEM_ENABLED:
         probes["siem"] = probe_siem
-    for name in ("zabbix", "email", "ad", "siem") + (("vllm",) if AI_MODE != "local" else ()):
+    for name in ("zabbix", "email", "ad", "siem") + (("vllm",) if AI_MODE != "local" or cloud_on() else ()):
         if name in probes:
             probes[name] = _every_minute(name, probes[name])
 
@@ -309,7 +327,7 @@ def collect() -> dict[str, Any]:
 
     states = [s["state"] for s in services.values() if s["state"] != "disabled"]
     overall = "down" if "down" in states else ("warn" if "warn" in states else "ok")
-    return {
+    snap = {
         "generated_at": int(time.time()),
         "collect_ms": round((time.monotonic() - started) * 1000),
         "overall": overall,
@@ -335,6 +353,9 @@ def collect() -> dict[str, Any]:
         "zabbix_sync": dict(_SYNC_STATE, every_min=_sync_minutes()),
         "anomaly": anomaly_summary(),
     }
+    if cloud_on():   # test phase: the model is in the cloud (llm_relay.py) — the page shows a warning
+        snap["ai_cloud"] = cloud_state()
+    return snap
 
 
 def refresher() -> None:

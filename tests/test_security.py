@@ -297,10 +297,17 @@ class RunningPortal(unittest.TestCase):
 
     def test_internal_endpoints_need_the_key(self):
         for method, p in (("POST", "/internal/ask"), ("POST", "/internal/ai/stop"), ("POST", "/internal/zabbix/sync"),
-                          ("GET", "/internal/ai")):
+                          ("GET", "/internal/ai"), ("GET", "/internal/llm/v1/models"),
+                          ("POST", "/internal/llm/v1/chat/completions")):
             with self.subTest(path=p):
                 self.assertEqual(self.req(method, p, {**self.SUPER}, {} if method == "POST" else None)[0], 401)
                 self.assertEqual(self.req(method, p, {"X-API-KEY": "wrong"}, {} if method == "POST" else None)[0], 401)
+
+    def test_cloud_relay_needs_the_key_as_bearer(self):
+        """The relay takes the HolmesGPT key only as 'Authorization: Bearer' (what LiteLLM sends), and is off by default."""
+        for auth in ("Bearer wrong", "wrong", ""):
+            with self.subTest(auth=auth):
+                self.assertEqual(self.req("GET", "/internal/llm/v1/models", {"Authorization": auth})[0], 401)
 
     def test_only_listed_files_are_served(self):
         for p in ("/server.py", "/../server.py", "/static/index.html", "/%2e%2e/server.py", "/ui/../../server.py",

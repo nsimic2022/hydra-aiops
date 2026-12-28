@@ -34,9 +34,9 @@ Keep ──/internal/ask (API key)──► portal ──► HolmesGPT ──►
 | File | Lines | What it does | Uses | Used by |
 |---|---|---|---|---|
 | `server.py` | 75 | Hydra AIOps portal: starts the background loops and the HTTP server (the code is in the files next to this one). | checks, core, http_app, inventory_api, memory, skills_api, unusual, zabbix_sync | — |
-| `http_app.py` | 762 | The HTTP handler: the route tables (GET_ROUTES / POST_ROUTES), role checks (super admin, admin), the Origin check on every POST from the page, the API key for /internal/*, static files and the security headers. | ai_queue, core, holmes, incident_actions, incidents, inventory, inventory_api, logs_api, memory, semantic, settings_api, skills_api, skills_store, unusual, users, zabbix_sync | server |
-| `core.py` | 210 | Shared base of the portal: settings from the environment, Docker secrets, TLS with the internal CAs, HTTP/TCP probes, ClickHouse queries (always with {name:Type} parameters), user roles from Authelia's headers, and the status round (read it through snapshot(), never keep a copy). | — | ai_queue, checks, holmes, http_app, incident_actions, incidents, inventory_api, logs_api, memory, server, settings_api, unusual, users, zabbix_sync |
-| `checks.py` | 354 | Component checks and the status round every REFRESH_SECONDS: what /api/status answers (map, tiles, WEB cards, incidents). Checks change nothing; checks of other servers run at most once a minute. | core, incidents, inventory_api, unusual, zabbix_sync | server, settings_api |
+| `http_app.py` | 813 | The HTTP handler: the route tables (GET_ROUTES / POST_ROUTES), role checks (super admin, admin), the Origin check on every POST from the page, the API key for /internal/*, static files and the security headers. | ai_queue, core, holmes, incident_actions, incidents, inventory, inventory_api, llm_relay, loadtest_gate, logs_api, memory, semantic, settings_api, skills_api, skills_store, unusual, users, zabbix_sync | server |
+| `core.py` | 210 | Shared base of the portal: settings from the environment, Docker secrets, TLS with the internal CAs, HTTP/TCP probes, ClickHouse queries (always with {name:Type} parameters), user roles from Authelia's headers, and the status round (read it through snapshot(), never keep a copy). | — | ai_queue, checks, holmes, http_app, incident_actions, incidents, inventory_api, llm_relay, loadtest_gate, logs_api, memory, server, settings_api, unusual, users, zabbix_sync |
+| `checks.py` | 375 | Component checks and the status round every REFRESH_SECONDS: what /api/status answers (map, tiles, WEB cards, incidents). Checks change nothing; checks of other servers run at most once a minute. | core, incidents, inventory_api, llm_relay, unusual, zabbix_sync | server, settings_api |
 | `incidents.py` | 318 | Open incidents: the last state of each Zabbix event in hydra.alert_events (7 days), with the saved AI analysis, counts per Zabbix level, silent log sources (Log Source Alert), the 90-day search and saved reports. | core, log_anomaly, unusual | checks, http_app, incident_actions, settings_api, zabbix_sync |
 | `incident_actions.py` | 277 | Manual actions on an incident: Re-analyze (the same question as Keep's), Stop, Dismiss (Hydra only; Zabbix is not changed), and the details the chat commands inc / an show. | ai_queue, core, holmes, incidents, inventory_api, memory, skills_api | http_app, settings_api |
 | `ai_queue.py` | 200 | The AI queue: every HolmesGPT question (chat, Keep alert, test, Re-analyze) waits here for one of HOLMES_MAX_PARALLEL slots; it can always be stopped; the outcome per Zabbix event is remembered. | core | holmes, http_app, incident_actions, zabbix_sync |
@@ -52,7 +52,9 @@ Keep ──/internal/ask (API key)──► portal ──► HolmesGPT ──►
 | `logs_api.py` | 131 | LOGS tab: one row per machine (what is suspicious, when, how many) and the details of one machine. Read-only (hydra_ro); typed text only as query parameters. | core, log_anomaly, unusual | http_app |
 | `zabbix_sync.py` | 246 | Zabbix stays the source of truth: a read-only sync (*.get with the hydra-read token) sends Keep what the webhook missed (new, resolved, ACK / suppress changes), at start, on a timer, by a button or hydra zabbix sync. | ai_queue, core, incidents | checks, http_app, server, skills_api |
 | `users.py` | 288 | Local accounts (Settings → Users) in Authelia's users.yml: list, add with a one-time password, reset, disable, delete, roles, your own password. Only the part below the marker is written; every value is quoted. | core | http_app |
-| `settings_api.py` | 233 | Settings that are only viewed here (values from .env, no passwords), the backup card, the ready Zabbix media type 'Hydra Keep', and the skill editor card (Settings → Skills). | checks, core, incident_actions, incidents, log_anomaly, skills_api, skills_store | http_app |
+| `settings_api.py` | 236 | Settings that are only viewed here (values from .env, no passwords), the backup card, the ready Zabbix media type 'Hydra Keep', and the skill editor card (Settings → Skills). | checks, core, incident_actions, incidents, log_anomaly, skills_api, skills_store | http_app |
+| `loadtest_gate.py` | 73 | during a load test only a few alerts of each alarm kind reach the AI. | core | http_app |
+| `llm_relay.py` | 148 | Cloud AI relay (TEST phase only): HolmesGPT → portal → a cloud LLM, with a brake on requests. | core | checks, http_app |
 
 ## 3. HTTP routes
 
@@ -71,6 +73,7 @@ Authelia also blocks them from browsers. Super-admin paths are checked by Authel
 | GET | `/api/users` | `users_list()` | Settings → Users: the accounts and their roles (super admins). |
 | GET | `/healthz` | — | Liveness check for Docker and diag: 'ok'. |
 | GET | `/internal/ai` | — | The AI questions running and waiting (hydra ai; needs the HolmesGPT API key). |
+| GET | `/internal/llm/v1/models` | `read_secret()` | Cloud AI relay (test phase, AI_CLOUD=on): HolmesGPT's model calls go to the cloud through the request brake. |
 | GET | `/api/incidents/search` | `_qs()`, `incident_report()`, `incidents_search()`, `logs_host()` | LOGS table and one machine's details, the 90-day incident search, a saved AI report. |
 | GET | `/api/incident/report` | `_qs()`, `incident_report()`, `incidents_search()`, `logs_host()` | LOGS table and one machine's details, the 90-day incident search, a saved AI report. |
 | GET | `/api/logs/hosts` | `_qs()`, `incident_report()`, `incidents_search()`, `logs_host()` | LOGS table and one machine's details, the 90-day incident search, a saved AI report. |
@@ -88,6 +91,7 @@ Authelia also blocks them from browsers. Super-admin paths are checked by Authel
 | POST | `/internal/ask` | — | Keep's alert question to the AI through the shared queue (needs the HolmesGPT API key). |
 | POST | `/internal/ai/stop` | — | Stops every AI question (hydra ai stop, restart, update; needs the API key). |
 | POST | `/internal/zabbix/sync` | `zabbix_sync()` | A sync with Zabbix now (hydra zabbix sync; needs the API key). |
+| POST | `/internal/llm/v1/chat/completions` | `read_secret()` | Cloud AI relay (test phase, AI_CLOUD=on): HolmesGPT's model calls go to the cloud through the request brake. |
 | POST | `/api/users` | — | Settings → Users actions (super admins) and changing your own password. |
 | POST | `/api/me/password` | — | Settings → Users actions (super admins) and changing your own password. |
 | POST | `/api/inventory/upload` | — | Settings → Inventory: upload or remove an import (super admins, same Origin). |
@@ -159,6 +163,7 @@ The HTTP handler: the route tables (GET_ROUTES / POST_ROUTES), role checks (supe
 | `Handler._inventory_post` | Settings → Inventory upload / remove (super admins, same Origin, size limit). | — |
 | `Handler._users_post` | Settings → Users actions (super admins) and changing your own password. | — |
 | `Handler._incident_action` | Buttons and chat commands on one incident. Dismiss: administrators only. | — |
+| `Handler._internal_llm` | Cloud AI relay (test phase, AI_CLOUD=on): HolmesGPT's model calls go to the cloud through the request brake. | — |
 | `Handler._api_key_ok` | Internal calls (Keep, CLI): the HolmesGPT API key; sends 401 itself. | — |
 | `Handler._internal_ai` | CLI (hydra ai / restart / update): list the AI investigations, or stop them all. | — |
 | `Handler._rating` | Stars and a note for an AI analysis (same Origin; host and alert name from the portal's own list). | — |
@@ -172,8 +177,8 @@ Shared base of the portal: settings from the environment, Docker secrets, TLS wi
 | Name | What it does | Used in |
 |---|---|---|
 | `_env_bool` | A true/false setting from the environment; anything but 'false' counts as true. | checks, zabbix_sync |
-| `read_secret` | Reads a Docker secret; empty string if it does not exist. | http_app, checks, incident_actions, ai_queue, memory, inventory_api, zabbix_sync, settings_api |
-| `build_ssl_context` | TLS context: the system CAs plus the internal CAs from certs/trusted/; verify=False only when a setting asks for it. | — |
+| `read_secret` | Reads a Docker secret; empty string if it does not exist. | http_app, checks, incident_actions, ai_queue, memory, inventory_api, zabbix_sync, settings_api, llm_relay |
+| `build_ssl_context` | TLS context: the system CAs plus the internal CAs from certs/trusted/; verify=False only when a setting asks for it. | llm_relay |
 | `http_probe` | Returns (success, http_code, latency_ms, body). ClickHouse answers can be large (50 incidents x 6000 characters of AI analysis), so callers pass a bigger max_bytes. | checks, incidents |
 | `tcp_probe` | Can a TCP connection to host:port be opened? (reachable, milliseconds). | checks |
 | `result` | The state of one component as /api/status reports it: ok \| warn \| down \| disabled, a short detail, the latency. | http_app, checks, inventory_api |
@@ -196,6 +201,7 @@ Component checks and the status round every REFRESH_SECONDS: what /api/status an
 | `probe_zabbix` | Zabbix API reachable? (apiinfo.version, no token needed). | — |
 | `probe_http_service` | A service answers on its HTTP address with one of the expected codes. | — |
 | `probe_vllm` | The AI server answers /v1/models and has the configured model loaded. | — |
+| `probe_cloud_ai` | Cloud AI (AI_CLOUD=on, test phase only): the cloud answers /models with the key. Always a warning: alerts, Zabbix data and logs that the AI reads leave the data center. | — |
 | `probe_netbox` | NetBox answers: the external one by its API, the local container by its login page. | — |
 | `probe_tcp_service` | A service accepts TCP connections (for services without an HTTP health page). | — |
 | `probe_siem` | The optional SIEM endpoint accepts connections (Vector keeps the logs in its buffer when not). | — |
@@ -314,7 +320,7 @@ Hydra AIOps — semantic memory: turns texts into vectors with a small embedding
 | `case_text` | What a rated case is remembered as (the conclusion and the engineer's note carry the meaning). | memory |
 | `query_text` | What a new alert looks like before any analysis. | memory |
 | `embed` | Vectors for texts, or None (server down, model missing). Never raises. | memory |
-| `status` | State of the embedding client for the portal (on, address, model, last result). | http_app, core, holmes, zabbix_sync |
+| `status` | State of the embedding client for the portal (on, address, model, last result). | http_app, core, holmes, zabbix_sync, llm_relay |
 
 ### `skills_api.py`
 
@@ -401,7 +407,7 @@ Hydra AIOps — inventory (a pipeline stage between the alert and the AI).
 | `Table` | Rows of one sheet with columns found by (normalized) header names. | — |
 | `Table.col` | Index of the first column whose header is one of these names (-1 = none). | — |
 | `_get` | One cell of a row as stripped text ('' when the column is missing). | — |
-| `_int` | A number from a cell ('1,024 MB' → 1024); 0 when there is none. | — |
+| `_int` | A number from a cell ('1,024 MB' → 1024); 0 when there is none. | llm_relay |
 | `_split_list` | 'a, b; c' → ['a', 'b', 'c']. | — |
 | `_ipv4s` | Only the IPv4 addresses of a list. | — |
 | `_date` | A date from a cell (Excel serial number or a common text format) as YYYY-MM-DD. | — |
@@ -516,6 +522,33 @@ Settings that are only viewed here (values from .env, no passwords), the backup 
 | `skills_admin_view` | Settings → Skills: every skill with its state and rules, and incidents to test on. | http_app |
 | `skills_admin_post` | Settings → Skills actions: save, new, on/off, delete, versions, restore, test rules or run the AI with a skill. | http_app |
 
+### `loadtest_gate.py`
+
+during a load test only a few alerts of each alarm kind reach the AI.
+
+| Name | What it does | Used in |
+|---|---|---|
+| `_limit` | A whole-number setting from .env (never negative). | — |
+| `is_loadtest` | Is this alert from a load test host (Zabbix tag environment=loadtest)? | http_app |
+| `alarm_kind` | The kind of an alarm: its name in lower case with every number as # (port 24 and port 7 are one kind). | — |
+| `take` | True = analyse this load test alert (and count it); False = skip it. | memory |
+| `give_back` | The analysis failed: the kind gets another chance with its next alert. | — |
+| `skipped_answer` | The answer Keep gets for a skipped load test alert (archived, no email: mail = "no"). | http_app |
+
+### `llm_relay.py`
+
+Cloud AI relay (TEST phase only): HolmesGPT → portal → a cloud LLM, with a brake on requests.
+
+| Name | What it does | Used in |
+|---|---|---|
+| `cloud_on` | Is the cloud AI switched on (AI_CLOUD=on and a URL)? | http_app, checks |
+| `_int` | A whole-number setting (at least 1). | inventory |
+| `slot` | Waits for a free request slot. Returns "" when the call may go, or why it may not (daily limit / waited too long). | — |
+| `retry_after` | How long the cloud asks to wait after a 429: the Retry-After header or Gemini's "retryDelay": "17s". | — |
+| `state` | For /api/status and hydra ai: on/off, model, requests in the last minute / day, counters. | core, incidents, ai_queue, holmes, skills_store |
+| `forward` | Sends one model request to the cloud and passes the answer (also a stream) back unchanged. | http_app |
+| `_error` | An OpenAI-style error answer (LiteLLM shows the message). | — |
+
 ## 5. Portal page (UI)
 
 Svelte 5 source in `ui/src/`, built into `config/portal/static/ui/hydra-ui.{js,css}` (see `ui/README.md`).
@@ -609,6 +642,7 @@ See [TESTING.md](TESTING.md).
 | `tests/test_browser.py` | The page in a real browser (Chromium via Playwright), demo mode, every tab: what is shown, what the buttons do, and that the browser reports no error (a CSP violation is reported as an error). Skipped when Playwright is not installed (pip install playwright && playwright install chromium). |
 | `tests/test_golden.py` | Golden test: what every portal route answers today, and what the portal sends to Zabbix, HolmesGPT, Keep and Vector. Recorded once (HYDRA_GOLDEN_UPDATE=1); every later run must give the same answers, so a cleanup or a split of the code cannot silently change or switch off a function. |
 | `tests/test_integration.py` | Against a REAL ClickHouse (started here in a temp folder) and a real portal process: schema (twice), account rights, the pattern view filled by Vector's insert-only account, unusual-log detection, memory of earlier cases, semantic vectors (with a small fake embedding server), and the portal APIs on top of it. |
+| `tests/test_loadtest.py` | Load test generator (loadtest/) against a fake Zabbix: the safety gates refuse every unsafe token or group, only lt- hosts are ever touched, setup is repeatable, the scenario covers every alarm kind, starts small and closes everything on stop; plus the portal's per-kind AI limit. |
 | `tests/test_portal_units.py` | Portal logic without servers: unusual-log detection and its settings, Drain3 grouping, semantic memory client, memory of earlier cases, skill rules, inventory parsing. Fake ClickHouse answers are given per query; the code under test is the real code. |
 | `tests/test_security.py` | Security as agreed: read-only AI, secrets only as Docker secrets, isolated networks, SSO in front of everything, a strict CSP, typed SQL parameters, least-privilege ClickHouse accounts — checked in the files AND against a running portal (a real HTTP server on a free port, no ClickHouse needed). |
 | `tests/test_static.py` | Static checks: syntax of every script/config, no lab-specific values, no committed secrets, links in the docs, files the page loads, API routes the UI calls, skills, documented settings. |

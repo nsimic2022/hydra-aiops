@@ -184,6 +184,7 @@ Active Directory, the Zabbix read-only account and webhook, the offline bundle, 
 | [REFERENCE.md](docs/REFERENCE.md) | Servers, components, the `hydra` command, security measures, daily operation, repository layout |
 | [TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md) | Common problems with exact steps to fix them |
 | [TESTING.md](docs/TESTING.md) | `hydra selftest`: what is checked and how |
+| [LOADTEST.md](docs/LOADTEST.md) | `hydra loadtest`: hundreds of test incidents and syslog from a test Zabbix, with safety checks and a report |
 | [CHANGELOG.md](CHANGELOG.md) | Contents of version 2.0 and known limits |
 
 ## License

@@ -1,6 +1,7 @@
 {
  "holmes_questions": [
   "Investigate: Disk space is low on /var on itest-host\n\n## Inventory (sheet, imported <ago>)\n- itest-host: role file server, site DC1\n- IPs: 10.0.0.70\nMore: SQL on hydra.inventory (latest import per scope) — e.g. other VMs on the same host or datastore.\n\n## Skills for this alert (Hydra rules)\n- `disk-space` — matches Alert name \"Disk space is low on /var (used > 92%)\"\n- `linux-server` — matches Zabbix host group \"Linux servers\", Zabbix template \"Linux by Zabbix agent\"\nLoad these first (fetch_skill) and follow their checklist; if the evidence points elsewhere, say so.\n\n## Earlier similar cases (Hydra memory: analyses rated by engineers)\nHints, not proof: use one only if today's evidence shows the same; say which one you used.\n- 2026-12-25, itest-host (same host), event 401 — rated 5/5 (correct)\n  Conclusion then: Old logs filled /var. Verdict: conclusive\n  Engineer's note (what was really wrong / what fixed it): cleaned /var/log",
+  "Investigate: Service nginx is not running on lt-linux-0007\n\n## Inventory\n- lt-linux-0007 is not in the imported inventory (1 records: RVTools / device lists).\n\n## Skills for this alert (Hydra rules)\n- `linux-server` — matches Zabbix host group \"Linux servers\", Zabbix template \"Linux by Zabbix agent\"\n- `web-service` — matches Alert name \"Service nginx is not running\"\nLoad these first (fetch_skill) and follow their checklist; if the evidence points elsewhere, say so.",
   "How many errors did itest-sw log?",
   "You are an L2/L3 SRE assistant in a closed (air-gapped) data center.\nYou have STRICTLY read-only access. Do not propose or perform automatic\nchanges to the infrastructure; the engineer decides and acts manually.\n\nInvestigate the following Zabbix alert and find the most likely root cause:\n\n- Alert name:        Disk space is low on /var (used > 92%)\n- Host (Zabbix):     itest-host\n- IP address:        10.0.0.70\n- Severity:          high\n- Time (UTC):        <dt>\n- Zabbix event ID:   7001\n- Zabbix trigger ID: 55\n- Environment:       test\n- Trigger description: \n- Message:           \n\nInvestigation steps:\n1. Zabbix (zabbix_request): event and trigger details, other active problems\n   on the same host and neighbouring devices in the last 60 minutes, relevant metrics.\n2. Where it lives: the \"Inventory\" section at the end of this question (if present:\n   ESXi host, datastore, neighbours with open alerts; more in table hydra.inventory),\n   then NetBox (netbox_request) if it is connected: rack/site, interfaces, cables,\n   the devices on the other end, VLANs and IP addresses.\n3. ClickHouse (table hydra.logs): syslog messages for this host and related devices\n   in the window from 30 minutes before to 10 minutes after the alert time.\n   ALWAYS filter by time and host and use LIMIT.\n4. If the host is a Kubernetes node or service, check Kubernetes too.\n5. Load and follow the skill that matches the alert (fetch it by name), e.g.:\n   network device / interface / BGP / STP / VLAN → \"l2_network\";\n   host or agent unreachable, no data, ping → \"host_unreachable\";\n   disk or filesystem space → \"disk_space\";\n   Linux CPU / memory / service → \"linux_server\";\n   Windows CPU / memory / service → \"windows_server\";\n   PostgreSQL → \"postgresql\"; MS SQL Server → \"mssql\";\n   website / HTTP / certificate → \"web_service\";\n   VMware / ESXi / datastore → \"vmware\"; Kubernetes → \"kubernetes\";\n   server hardware (PSU, fan, temperature, RAID, ECC, iDRAC/iLO) → \"hardware_oob\";\n   UPS / PDU / cooling / room temperature / leak → \"power_cooling\";\n   storage array / SAN / Ceph / FC → \"storage\".\n   For a Disaster alert, or when other hosts nearby have problems too, ALSO follow\n   \"cross_correlation\" (same rack/row/site and time window — find a shared cause).\n   If none matches, investigate with the steps above.\n\nWrite the answer in English, in this format:\n\n## Summary\n(2-3 sentences: what happened and the impact)\n\n## Most likely cause\n(cause + confidence: high / medium / low)\n\n## Evidence\n(concrete findings from Zabbix, NetBox, logs — with times)\n\n## Affected systems\n(devices, ports, services, users)\n\n## Recommended next steps for the engineer\n(numbered; checks first, then possible manual actions)\n\n## What could not be checked\n(sources that were unavailable or missing data)\n\n## Verdict\nExactly one line, the last line of the answer:\nVerdict: conclusive        (the cause is supported by the evidence above)\nVerdict: non-conclusive    (not enough data, sources unavailable, or the cause is a guess)\n\n## Inventory (sheet, imported <ago>)\n- itest-host: role file server, site DC1\n- IPs: 10.0.0.70\nMore: SQL on hydra.inventory (latest import per scope) — e.g. other VMs on the same host or datastore.\n\n## Skills for this alert (Hydra rules)\n- `disk-space` — matches Alert name \"Disk space is low on /var (used > 92%)\"\n- `linux-server` — matches Zabbix host group \"Linux servers\", Zabbix template \"Linux by Zabbix agent\"\nLoad these first (fetch_skill) and follow their checklist; if the evidence points elsewhere, say so.\n\n## Earlier similar cases (Hydra memory: analyses rated by engineers)\nHints, not proof: use one only if today's evidence shows the same; say which one you used.\n- 2026-12-25, itest-host (same host), event 401 — rated 5/5 (correct)\n  Conclusion then: Old logs filled /var. Verdict: conclusive\n  Engineer's note (what was really wrong / what fixed it): cleaned /var/log"
  ],
@@ -524,6 +525,31 @@
        {
         "key": "VLLM_HF_REPO",
         "label": "Local vLLM model (HF)",
+        "value": ""
+       },
+       {
+        "key": "AI_CLOUD",
+        "label": "Cloud AI, test only (on / off: hydra ai cloud / local)",
+        "value": ""
+       },
+       {
+        "key": "AI_CLOUD_URL",
+        "label": "Cloud AI URL",
+        "value": ""
+       },
+       {
+        "key": "AI_CLOUD_MODEL",
+        "label": "Cloud AI model",
+        "value": ""
+       },
+       {
+        "key": "AI_CLOUD_RPM",
+        "label": "Cloud AI requests a minute",
+        "value": ""
+       },
+       {
+        "key": "AI_CLOUD_RPD",
+        "label": "Cloud AI requests a day",
         "value": ""
        }
       ],
@@ -1885,6 +1911,37 @@
    "step": "POST /internal/ask [super]"
   },
   {
+   "answer": {
+    "analysis": "**Cause:** /var is full.\n\nVerdict: conclusive",
+    "conversation_history": [
+     {
+      "content": "x",
+      "role": "assistant"
+     }
+    ],
+    "mail": "yes",
+    "tool_calls": [
+     {
+      "description": "host.get",
+      "result": "1 host",
+      "tool_name": "zabbix_api"
+     }
+    ]
+   },
+   "status": 200,
+   "step": "POST /internal/ask [super]"
+  },
+  {
+   "answer": {
+    "analysis": "Load test: AI skipped — an alarm of this kind (service nginx is not running) was already analysed in this load test (LOADTEST_AI_PER_KIND / LOADTEST_AI_MAX).",
+    "conversation_history": [],
+    "mail": "no",
+    "tool_calls": []
+   },
+   "status": 200,
+   "step": "POST /internal/ask [super]"
+  },
+  {
    "answer": [
     {
      "slots": 2,
@@ -2443,6 +2500,26 @@
   },
   {
    "answer": {
+    "error": {
+     "code": 503,
+     "message": "cloud AI is off (hydra ai cloud)"
+    }
+   },
+   "status": 503,
+   "step": "GET /internal/llm/v1/models [super]"
+  },
+  {
+   "answer": {
+    "error": {
+     "code": 503,
+     "message": "cloud AI is off (hydra ai cloud)"
+    }
+   },
+   "status": 503,
+   "step": "POST /internal/llm/v1/chat/completions [super]"
+  },
+  {
+   "answer": {
     "stopped": []
    },
    "status": 200,
@@ -2676,6 +2753,7 @@
  ],
  "upstream": [
   "embed",
+  "holmes /api/chat auth=True stream=True ask=0798e91d99",
   "holmes /api/chat auth=True stream=True ask=bc2c2daaa2",
   "holmes /api/chat auth=True stream=True ask=df4c39403f",
   "holmes /api/chat auth=True stream=True ask=fb3c55b8f4",

@@ -88,6 +88,8 @@ MANUAL_SECRETS=(
   smtp_password
   llm_api_key
   kubeconfig
+  loadtest_zabbix_token
+  ai_cloud_key
 )
 
 # -----------------------------------------------------------------------------
@@ -957,6 +959,32 @@ missing_images() {
 #  OPTION 1 — Installation and start
 # =============================================================================
 
+# Writes one Keep workflow from its template: _render_workflow SRC DST VARIANT MAIL_YAML MAIL_CSV SMTP_HOST
+#   VARIANT "" = the real workflow; "loadtest" = the copy for load test hosts (tag environment=loadtest)
+#   SMTP_HOST empty = the email parts are left out (Keep rejects a workflow whose provider is missing)
+_render_workflow() {
+  local src="$1" dst="$2" variant="$3" myaml="$4" mcsv="$5" smtp="$6" suffix="" title="" tag="" op="!="
+  if [[ "${variant}" == "loadtest" ]]; then
+    suffix="-loadtest"; title=" (LOAD TEST)"; tag=" LOAD TEST"; op="=="
+  fi
+  sed -e "s|__HYDRA_MAIL_FROM__|$(sed_escape "${MAIL_FROM}")|g" \
+      -e "s|__HYDRA_MAIL_TO_YAML__|$(sed_escape "${myaml}")|g" \
+      -e "s|__HYDRA_MAIL_TO_CSV__|$(sed_escape "${mcsv}")|g" \
+      -e "s|__HYDRA_DOMAIN__|$(sed_escape "${HYDRA_DOMAIN}")|g" \
+      -e "s|__HYDRA_ZABBIX_WEB_URL__|$(sed_escape "${ZABBIX_WEB_URL}")|g" \
+      -e "s|__HYDRA_AI_MODEL__|$(sed_escape "${AI_LLM_MODEL}")|g" \
+      -e "s|__HYDRA_HOLMES_API_KEY__|$(sed_escape "$(cat "${SECRETS_DIR}/holmes_api_key" 2>/dev/null || true)")|g" \
+      -e "s|__HYDRA_VECTOR_INGEST_BASIC__|$(printf 'keep:%s' "$(cat "${SECRETS_DIR}/vector_ingest_password" 2>/dev/null || true)" | base64 -w0)|g" \
+      -e "s|__HYDRA_WF_SUFFIX__|${suffix}|g" -e "s|__HYDRA_WF_TITLE__|${title}|g" \
+      -e "s|__HYDRA_WF_TAG__|${tag}|g" -e "s|__HYDRA_ENV_OP__|${op}|g" \
+      "${src}" \
+    | if [[ "${variant}" == "loadtest" ]]; then sed 's|  # HYDRA-LOADTEST-LINE$||'; else sed '/# HYDRA-LOADTEST-LINE$/d'; fi \
+    | if [[ -z "${smtp}" ]]; then sed '/# HYDRA-SMTP-BEGIN/,/# HYDRA-SMTP-END/d'; else cat; fi \
+    > "${dst}"
+  chmod 644 "${dst}"
+  ok "runtime/keep/workflows/$(basename "${dst}")"
+}
+
 generate_secrets() {
   title "Secrets (Docker Secrets)"
   mkdir -p "${SECRETS_DIR}"
@@ -1752,6 +1780,11 @@ EOF_USERS
   chmod -R u+rwX,go+rX,go-w "${RUNTIME_DIR}/portal"
   ok "runtime/portal (settings from the portal)"
 
+  # --- Load test journal (hydra loadtest; written by the generator, read by the portal report) ---
+  mkdir -p "${RUNTIME_DIR}/loadtest"
+  chown 65534:65534 "${RUNTIME_DIR}/loadtest" 2>/dev/null || true
+  chmod 755 "${RUNTIME_DIR}/loadtest"
+
   # --- StackStorm htpasswd: password hash only (apr1), the password stays in secrets/ ---
   local st2_hash
   st2_hash="$(_reuse_hash -apr1 "$(sed -n 's/^st2admin://p' "${RUNTIME_DIR}/stackstorm/htpasswd" 2>/dev/null | head -1 || true)" \
@@ -1770,26 +1803,18 @@ EOF_USERS
   chmod 700 "${RUNTIME_DIR}/stackstorm"
   ok "runtime/stackstorm/st2.docker.conf"
 
-  # --- Keep workflow-i ---
-  local wf
+  # --- Keep workflows ---
+  # The AI triage workflow is written twice: the real one (environment != "loadtest") and the
+  # load test copy (environment == "loadtest", mail to LOADTEST_EMAIL or no mail at all).
+  local wf lt_mail lt_yaml="[]"
+  lt_mail="$(env_get LOADTEST_EMAIL "")"; lt_mail="${lt_mail// /}"
+  [[ "${lt_mail}" =~ ^[^[:space:],]+@[^[:space:],]+$ ]] && lt_yaml="[\"${lt_mail}\"]" || lt_mail=""
   for wf in "${SCRIPT_DIR}"/config/keep/workflows/*.yaml; do
-    sed -e "s|__HYDRA_MAIL_FROM__|$(sed_escape "${MAIL_FROM}")|g" \
-        -e "s|__HYDRA_MAIL_TO_YAML__|$(sed_escape "${mail_yaml}")|g" \
-        -e "s|__HYDRA_MAIL_TO_CSV__|$(sed_escape "${MAIL_TO}")|g" \
-        -e "s|__HYDRA_DOMAIN__|$(sed_escape "${HYDRA_DOMAIN}")|g" \
-        -e "s|__HYDRA_ZABBIX_WEB_URL__|$(sed_escape "${ZABBIX_WEB_URL}")|g" \
-        -e "s|__HYDRA_AI_MODEL__|$(sed_escape "${AI_LLM_MODEL}")|g" \
-        -e "s|__HYDRA_HOLMES_API_KEY__|$(sed_escape "$(cat "${SECRETS_DIR}/holmes_api_key" 2>/dev/null || true)")|g" \
-        -e "s|__HYDRA_VECTOR_INGEST_BASIC__|$(printf 'keep:%s' "$(cat "${SECRETS_DIR}/vector_ingest_password" 2>/dev/null || true)" | base64 -w0)|g" \
-        "${wf}" \
-      | if [[ -z "${SMTP_HOST:-}" ]]; then
-          # No SMTP yet: leave the email parts out — Keep rejects the WHOLE workflow
-          # (AI analysis included) when a provider it names does not exist
-          sed '/# HYDRA-SMTP-BEGIN/,/# HYDRA-SMTP-END/d'
-        else cat; fi \
-      > "${RUNTIME_DIR}/keep/workflows/$(basename "${wf}")"
-    chmod 644 "${RUNTIME_DIR}/keep/workflows/$(basename "${wf}")"
-    ok "runtime/keep/workflows/$(basename "${wf}")"
+    _render_workflow "${wf}" "${RUNTIME_DIR}/keep/workflows/$(basename "${wf}")" "" "${mail_yaml}" "${MAIL_TO}" "${SMTP_HOST:-}"
+    if grep -q '__HYDRA_ENV_OP__' "${wf}"; then
+      _render_workflow "${wf}" "${RUNTIME_DIR}/keep/workflows/$(basename "${wf}" .yaml)_loadtest.yaml" loadtest \
+        "${lt_yaml}" "${lt_mail}" "$([[ -n "${lt_mail}" ]] && printf '%s' "${SMTP_HOST:-}")"
+    fi
   done
 
   # --- ClickHouse (Storage server or local container) ---

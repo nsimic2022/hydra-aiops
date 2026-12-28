@@ -120,6 +120,26 @@ when option 1 rewrites the file. After editing `.env` by hand: `hydra update`.
 | `AI_MAX_RUN_MINUTES` | `30` | one AI investigation (chat, alert or test) is stopped after this many minutes, so a stuck question never keeps the model busy; `hydra ai` shows what is running |
 | `ALERT_DEDUP_MINUTES` | `15` | during alert storms the same host is investigated at most once in this many minutes (the same analysis is reused) |
 
+### Cloud AI (test phase only)
+Set with `hydra ai cloud` and switched back with `hydra ai local`. HolmesGPT then calls the portal at
+`/internal/llm/v1` with its own API key, and the portal (`llm_relay.py`) forwards each model call to the
+cloud with the cloud key and a request brake. **The alert, Zabbix data and logs the AI reads leave the data
+center** (a free plan may use them for training). The page shows **CLOUD AI · TEST ONLY**. The local model
+and the embedding model keep running unchanged.
+
+| Variable | Example | Description |
+|---|---|---|
+| `AI_CLOUD` | `off` / `on` | on = HolmesGPT uses the cloud model through the portal |
+| `AI_CLOUD_URL` | `https://generativelanguage.googleapis.com/v1beta/openai` | any OpenAI-compatible `https://` API (Google Gemini by default) |
+| `AI_CLOUD_MODEL` | `gemini-…-flash` | chosen from the list the cloud returns |
+| `AI_CLOUD_RPM` / `AI_CLOUD_RPD` | `10` / `1000` | the brake: model calls a minute / a day; a call waits for a free slot (up to 10 min), a "429 too many requests" answer is retried after the wait the cloud asks for |
+| `AI_CLOUD_CONTEXT` | `32768` | max context tokens for the cloud model (the answer gets 4096) |
+
+### Load test (test Zabbix only)
+`LOADTEST_EMAIL`, `LOADTEST_HOSTS`, `LOADTEST_MINUTES`, `LOADTEST_START_OPEN`, `LOADTEST_PEAK_OPEN`,
+`LOADTEST_RAMP_MINUTES`, `LOADTEST_NEW_PER_MIN`, `LOADTEST_LOGS_PER_SEC`, `LOADTEST_SEED`, `LOADTEST_AI_PER_KIND`,
+`LOADTEST_AI_MAX`, `LOADTEST_GROUP`, `LOADTEST_ZABBIX_URL` — see [LOADTEST.md](LOADTEST.md#5-settings).
+
 ### ClickHouse (Storage server or local container)
 | Variable | Example | Description |
 |---|---|---|
@@ -293,6 +313,8 @@ All versions are fixed (no `latest`). Changed **manually**, followed by `hydra u
 | `llm_api_key` | option 1 (may be empty) | holmes, portal |
 | `kubeconfig` | option 1 (path to the file) | holmes |
 | `netbox_ro_token` | option 4 | holmes, portal |
+| `ai_cloud_key` | `hydra ai cloud` (test phase only) | portal (cloud AI relay) |
+| `loadtest_zabbix_token` | `hydra loadtest token` (test Zabbix only) | loadtest |
 
 ### Rotating a password
 - **Entered secret** (token, AD password): run option 1 or 4 again. By hand:
@@ -439,6 +461,7 @@ hydra 2fa reset <user>     # lost phone: the user registers the app again
 | ID | Trigger | What it does |
 |---|---|---|
 | `hydra-ai-incident-triage` | Zabbix alert, `firing`, Zabbix **High** or **Disaster** (Keep calls them `high`/`critical`) | portal `POST /internal/ask` → HolmesGPT (shared queue, one investigation per host) → email L2/L3 → report to ClickHouse (through Vector 8688). On failure it sends the email "AI analysis FAILED" |
+| `hydra-ai-incident-triage-loadtest` | the same, but only for load test hosts (Zabbix tag `environment=loadtest`) — the real workflow skips them | only the first alert of each kind goes to the AI; email only to `LOADTEST_EMAIL` (none when empty) |
 | `hydra-alert-events-archive` | every Zabbix alert (and recovery) | alert state into `hydra.alert_events` (through Vector 8689), the basis for MTTR |
 
 ### Common changes

@@ -21,8 +21,8 @@
 #  (alert.zabbixSeverity from the Hydra media type): Disaster, High, Average…
 # =============================================================================
 workflow:
-  id: hydra-ai-incident-triage
-  name: "Hydra: AI triage of Zabbix incidents"
+  id: hydra-ai-incident-triage__HYDRA_WF_SUFFIX__
+  name: "Hydra: AI triage of Zabbix incidents__HYDRA_WF_TITLE__"
   description: >-
     For every new Zabbix High/Disaster alert, runs a read-only HolmesGPT
     investigation, emails the AI report to the L2/L3 team and archives it in ClickHouse.
@@ -31,8 +31,10 @@ workflow:
   triggers:
     - type: alert
       # CEL filter: Zabbix only, active only, High and Disaster only
-      # Zabbix Disaster and High (Keep calls them "critical" and "high" internally)
-      cel: 'source.contains("zabbix") && status == "firing" && (severity == "critical" || severity == "high")'
+      # Zabbix Disaster and High (Keep calls them "critical" and "high" internally).
+      # install.sh writes this file twice: the real workflow (environment != "loadtest") and the
+      # load test copy (environment == "loadtest", mail to LOADTEST_EMAIL, see hydra loadtest).
+      cel: 'source.contains("zabbix") && status == "firing" && (severity == "critical" || severity == "high") && environment __HYDRA_ENV_OP__ "loadtest"'
 
   consts:
     mail_from: "__HYDRA_MAIL_FROM__"
@@ -54,7 +56,7 @@ workflow:
         from_email: "{{ consts.mail_from }}"
         from_name: "Hydra AIOps"
         to_email: __HYDRA_MAIL_TO_YAML__
-        subject: "[Hydra] {{ alert.zabbixSeverity }} | {{ alert.hostname }} | {{{ alert.name }}} (AI analysis FAILED)"
+        subject: "[Hydra__HYDRA_WF_TAG__] {{ alert.zabbixSeverity }} | {{ alert.hostname }} | {{{ alert.name }}} (AI analysis FAILED)"
         body: |
           The AI analysis for this alert failed (the AI server or a data source is unavailable).
           The alert was still received and processed in Keep — please triage it manually.
@@ -99,6 +101,8 @@ workflow:
             hydra_ip: "{{ alert.ip_address }}"
             # Pipeline stage "Skills": the alert name for the skill rules (Settings → Skills)
             hydra_alert: "{{ alert.name }}"
+            # "loadtest" for load test hosts: the portal analyses only the first alerts of each kind
+            hydra_env: "{{ alert.environment }}"
             ask: |
               You are an L2/L3 SRE assistant in a closed (air-gapped) data center.
               You have STRICTLY read-only access. Do not propose or perform automatic
@@ -175,6 +179,8 @@ workflow:
   actions:
     # HYDRA-SMTP-BEGIN
     - name: email-l2-l3
+      # Load test copy only: no email for alerts the portal skipped (one per alarm kind is enough)  # HYDRA-LOADTEST-LINE
+      if: "'{{ steps.holmes-rca.results.body.mail }}' != 'no'"  # HYDRA-LOADTEST-LINE
       provider:
         type: smtp
         config: "{{ providers.hydra-smtp }}"
@@ -182,7 +188,7 @@ workflow:
           from_email: "{{ consts.mail_from }}"
           from_name: "Hydra AIOps"
           to_email: __HYDRA_MAIL_TO_YAML__
-          subject: "[Hydra AI] {{ alert.zabbixSeverity }} | {{ alert.hostname }} | {{{ alert.name }}}"
+          subject: "[Hydra AI__HYDRA_WF_TAG__] {{ alert.zabbixSeverity }} | {{ alert.hostname }} | {{{ alert.name }}}"
           body: |
             ============================================================
              HYDRA AIOps — AI incident analysis

@@ -46,6 +46,18 @@ export OPENAI_API_KEY="${OPENAI_API_KEY:-none}"
 HOLMES_API_KEY="$(read_secret holmes_api_key)"
 if [ -n "${HOLMES_API_KEY}" ]; then export HOLMES_API_KEY; else unset HOLMES_API_KEY; fi
 
+# --- Test phase only: cloud AI through the portal's relay (AI_CLOUD=on, hydra ai cloud) ---
+# HolmesGPT never sees the cloud key: it calls the portal with its own API key, the portal
+# adds the cloud key and the request brake (llm_relay.py).
+if [ "${HYDRA_AI_CLOUD:-off}" = "on" ] && [ -n "${HOLMES_API_KEY:-}" ] && [ -n "${HYDRA_AI_CLOUD_MODEL:-}" ]; then
+  echo "[hydra] CLOUD AI (test only): model ${HYDRA_AI_CLOUD_MODEL} through the portal relay — data leaves the data center" >&2
+  export OPENAI_API_BASE="http://portal:8080/internal/llm/v1"
+  export MODEL="openai/${HYDRA_AI_CLOUD_MODEL}"
+  export OPENAI_API_KEY="${HOLMES_API_KEY}"
+  export OVERRIDE_MAX_CONTENT_SIZE="${HYDRA_AI_CLOUD_CONTEXT:-32768}"
+  export OVERRIDE_MAX_OUTPUT_TOKEN="4096"
+fi
+
 # --- Zabbix -------------------------------------------------------------------
 ZABBIX_TOKEN="$(read_secret zabbix_api_token)"
 export ZABBIX_TOKEN

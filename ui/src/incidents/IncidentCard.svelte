@@ -96,6 +96,7 @@
       <button type="button" class="inc-title" title={x.name || ""} aria-expanded={open}>{x.name || "(no name)"}</button>
       <div class="inc-badges">
         <span class="sev-badge">{sev.label}</span>
+        {#if x.environment === "loadtest"}<span class="lt-badge" title="A test host of hydra loadtest (TEST Zabbix), not a real device">LOAD TEST</span>{/if}
         {#if x.ack}<span class="ack-badge" title="Acknowledged in Zabbix — someone is working on it">{x.ack_user ? `✓ ACK · ${x.ack_user}` : "✓ ACK"}</span>{/if}
       </div>
       {#if open && zurl}<a class="mini-btn zlink" href={zurl} target="_blank" rel="noopener noreferrer" onclick={stop}>Open in Zabbix ↗</a>{/if}

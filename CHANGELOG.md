@@ -1,5 +1,24 @@
 # Changelog
 
+## Unreleased
+
+**Testing**
+- `hydra loadtest`: a load test against a **test** Zabbix ([docs/LOADTEST.md](docs/LOADTEST.md)):
+  - over 1000 test hosts and 82 alarm kinds at every level;
+  - starts with about 20 open incidents and grows to a peak;
+  - storms, flapping, ACK/suppress/close and hostile input;
+  - syslog with Drain3 cases;
+  - a report of what Hydra received.
+- The load test's safety checks: a dedicated Zabbix user that may write only to the group "Hydra loadtest"
+  (Super admin refused), only `lt-` hosts are touched, hard caps, stop and clean.
+- During a load test only the first alert of each alarm kind goes to the AI. A separate Keep workflow sends
+  load test emails to `LOADTEST_EMAIL` only, and INCIDENTS shows a LOAD TEST badge.
+
+**AI**
+- `hydra ai cloud` / `hydra ai local` (**test phase only**): HolmesGPT can use an OpenAI-compatible cloud model
+  (e.g. Google Gemini) through the portal's relay. The cloud key stays in the portal, a request brake fits
+  free plans (`AI_CLOUD_RPM` / `AI_CLOUD_RPD`, 429 retried), and the page shows CLOUD AI · TEST ONLY.
+
 ## 2.0.0 — 2026-12-25
 
 First published version of Hydra AIOps: a local, read-only AIOps platform for air-gapped data centers.

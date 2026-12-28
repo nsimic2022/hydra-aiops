@@ -421,3 +421,76 @@ class IncidentsUnseen(unittest.TestCase):
         self.assertIn("Storage server not responding", checks.incidents_error({"state": "down", "detail": "Storage server not responding"}))
         with mock.patch.dict(incidents.INCIDENTS_READ, {"ok": False}):
             self.assertIn("query of the open incidents failed", checks.incidents_error({"state": "ok"}))
+
+
+class CloudRelay(unittest.TestCase):
+    """llm_relay.py: the request brake for a free cloud plan and the pass-through of answers."""
+
+    def setUp(self):
+        import llm_relay
+        self.r = llm_relay
+        llm_relay._MINUTE.clear()
+        llm_relay._DAY.clear()
+
+    def test_brake_waits_for_a_free_minute_and_stops_at_the_daily_limit(self):
+        clock = {"t": 1000.0}
+        sleep = lambda s: clock.__setitem__("t", clock["t"] + s)  # noqa: E731
+        now = lambda: clock["t"]  # noqa: E731
+        with mock.patch.dict(os.environ, {"AI_CLOUD_RPM": "2", "AI_CLOUD_RPD": "3"}):
+            self.assertEqual(self.r.slot(now, sleep), "")
+            self.assertEqual(self.r.slot(now, sleep), "")
+            self.assertEqual(self.r.slot(now, sleep), "")          # waited for the minute to pass
+            self.assertGreaterEqual(clock["t"], 1060.0)
+            self.assertIn("daily limit", self.r.slot(now, sleep))
+
+    def test_retry_after(self):
+        self.assertEqual(self.r.retry_after({"Retry-After": "7"}, b""), 7.0)
+        self.assertEqual(self.r.retry_after({}, b'{"error":{"details":[{"retryDelay": "17s"}]}}'), 17.0)
+        self.assertEqual(self.r.retry_after({}, b"{}"), 20.0)
+
+    def test_forward_retries_429_and_streams_the_answer(self):
+        seen = []
+
+        class Up(http.server.BaseHTTPRequestHandler):
+            def do_POST(self):  # noqa: N802
+                body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+                seen.append((self.path, self.headers.get("Authorization"), body.get("model")))
+                if len(seen) == 1:
+                    raw = b'{"error":{"code":429,"details":[{"retryDelay":"1s"}]}}'
+                    self.send_response(429)
+                    self.send_header("Content-Length", str(len(raw)))
+                    self.end_headers()
+                    self.wfile.write(raw)
+                    return
+                self.send_response(200)
+                self.send_header("Content-Type", "text/event-stream")
+                self.end_headers()
+                for part in (b"data: {\"a\":1}\n\n", b"data: [DONE]\n\n"):
+                    self.wfile.write(part)
+                    self.wfile.flush()
+
+            def log_message(self, *a):
+                pass
+        srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Up)
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+        env = {"AI_CLOUD": "on", "AI_CLOUD_URL": f"http://127.0.0.1:{srv.server_address[1]}/v1beta/openai",
+               "AI_CLOUD_MODEL": "cloud-flash"}
+        heads, chunks = [], []
+        try:
+            with mock.patch.dict(os.environ, env), mock.patch.object(self.r, "read_secret", lambda n: "CLOUDKEY"), \
+                    mock.patch.object(self.r.time, "sleep", lambda s: None):
+                self.assertTrue(self.r.cloud_on())
+                self.r.forward("/internal/llm/v1/chat/completions", b'{"model":"openai/x","messages":[]}',
+                               lambda c, t: heads.append((c, t)), chunks.append)
+        finally:
+            srv.shutdown()
+            srv.server_close()
+        self.assertEqual(len(seen), 2)
+        self.assertEqual(seen[1], ("/v1beta/openai/chat/completions", "Bearer CLOUDKEY", "cloud-flash"))
+        self.assertEqual(heads, [(200, "text/event-stream")])
+        self.assertEqual(b"".join(chunks), b"data: {\"a\":1}\n\ndata: [DONE]\n\n")
+
+    def test_off_by_default(self):
+        with mock.patch.dict(os.environ, {}, clear=False):
+            os.environ.pop("AI_CLOUD", None)
+            self.assertFalse(self.r.cloud_on())

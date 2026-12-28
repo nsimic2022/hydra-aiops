@@ -247,6 +247,7 @@ After installation everything goes through the **`hydra`** command (works from a
 | `hydra move /opt/hydra` | move the installation to another folder (data is kept) |
 | `hydra backup` / `hydra backup list` / `hydra restore <file>` | backup (automatic before every update and every night), list, restore |
 | `hydra 2fa code` / `hydra 2fa reset <user>` | two-factor sign-in: phone registration code, lost phone |
+| `hydra loadtest …` | test Zabbix only: test hosts, random incidents and syslog, report, clean ([LOADTEST.md](LOADTEST.md)) |
 
 ### Menu
 

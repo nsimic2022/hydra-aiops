@@ -27,6 +27,7 @@ never counted as passed silently.
 | static | `tests/test_static.py` | Python 3 (bash, shellcheck, PyYAML used when present) | ✅ |
 | security | `tests/test_security.py` | Python 3 (PyYAML for the compose checks; Ubuntu has it as `python3-yaml`) | ✅ |
 | logic | `tests/test_portal_units.py` | Python 3 | ✅ |
+| loadtest | `tests/test_loadtest.py` | Python 3 | ✅ |
 | ui | `ui/tests/*.test.js` | Node.js | when `node` is installed |
 | integration | `tests/test_integration.py` | a ClickHouse binary (`HYDRA_TEST_CLICKHOUSE`) | when the variable is set |
 | golden | `tests/test_golden.py` | a ClickHouse binary (`HYDRA_TEST_CLICKHOUSE`) | when the variable is set |
@@ -65,6 +66,17 @@ Only the Python standard library is required. Nothing is installed by the tests.
 **logic** — the portal's own modules with fake inputs: unusual-log detection (new / variant / surge / stop / ignore / limits /
 ClickHouse down), Drain3 settings, semantic memory client (Ollama and OpenAI-compatible, down / 404), memory of earlier cases,
 skill rules and the skill store, inventory import.
+
+**loadtest** — the load test generator ([LOADTEST.md](LOADTEST.md)) against a fake Zabbix API. These checks cover:
+- the safety checks refuse a Super admin, a token that can write to other groups, a missing test group,
+  and a foreign host (or an `lt-` host without the tag) in the test group;
+- every write only reaches test hosts;
+- `setup` can run twice without creating anything new;
+- a run on a fake clock writes the journal and closes every problem;
+- `clean` deletes only test hosts.
+
+The scenario starts with 20 open problems and fires every alarm kind. New problems per minute are capped,
+and everything is closed on stop. The hard caps hold, and the portal's per-kind AI limit works.
 
 **ui** — Markdown is shown as text (no HTML injection), incident logic, Hydra checks, chat context, Zabbix URL encoding, number formatting.
 

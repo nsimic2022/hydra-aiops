@@ -344,12 +344,17 @@ services:
       - zabbix_api_token
       # Re-analyze from the portal: the report is archived through Vector like Keep's
       - vector_ingest_password
+      # Test phase only (AI_CLOUD=on): key of the cloud LLM — only the portal's relay uses it
+      - ai_cloud_key
     volumes:
       # Backup status for Settings (written by backup.sh; no secrets)
       - ./runtime/backup:/hydra/backup:ro
       - ./config/portal:/app:ro
       # Zabbix webhook script → ready media type to import (Settings, administrators only)
       - ./config/zabbix:/hydra/zabbix:ro
+      # hydra loadtest report: the generator's journal and the report script (read-only)
+      - ./runtime/loadtest:/hydra/loadtest:ro
+      - ./loadtest:/hydra/loadtest-tools:ro
       - ./certs/trusted:/hydra/trusted:ro
       # List of HolmesGPT skills for the portal panel (read-only)
       - ./config/holmes/skills:/hydra/skills:ro
@@ -504,6 +509,11 @@ services:
       # --- LLM: AI server or local container "llm" (OpenAI-compatible API: vLLM or Ollama) ---
       MODEL: openai/${AI_LLM_MODEL}
       OPENAI_API_BASE: ${AI_LLM_BASE_URL}
+      # Test phase only: AI_CLOUD=on sends the model calls through the portal's relay to a cloud LLM
+      # (the entrypoint points HolmesGPT at http://portal:8080/internal/llm/v1; the cloud key stays in the portal)
+      HYDRA_AI_CLOUD: ${AI_CLOUD:-off}
+      HYDRA_AI_CLOUD_MODEL: ${AI_CLOUD_MODEL:-}
+      HYDRA_AI_CLOUD_CONTEXT: ${AI_CLOUD_CONTEXT:-32768}
       OVERRIDE_MAX_CONTENT_SIZE: ${AI_MAX_CONTEXT:-131072}
       OVERRIDE_MAX_OUTPUT_TOKEN: ${AI_MAX_OUTPUT:-16384}
       # Built-in tools enabled by default: ONLY Kubernetes reading.
@@ -669,6 +679,56 @@ services:
     networks:
       - hydra_edge
       - hydra_data
+
+  # ===========================================================================
+  #  TEST ONLY — LOAD TEST (profile "loadtest", one-shot: hydra loadtest …)
+  # ===========================================================================
+  #  Fills a TEST Zabbix with test hosts and fires random incidents plus syslog at
+  #  Hydra (loadtest/). Never started by "hydra start" or "hydra update".
+  #  Safety: its own Zabbix user that may write ONLY to the host group "Hydra loadtest"
+  #  (checked before every run, refused on a Super admin), only lt- hosts are touched,
+  #  hard caps on hosts/incidents/logs, its own network (no Hydra service is reachable
+  #  except the published syslog port), no other secret than its own token.
+  loadtest:
+    profiles: ["loadtest"]
+    mem_limit: ${MEM_LOADTEST:-256m}
+    cpus: 0.5
+    <<: *hardening
+    restart: "no"
+    image: ${PORTAL_IMAGE}
+    read_only: true
+    user: "65534:65534"
+    cap_drop:
+      - ALL
+    # On stop the generator closes every open test problem first
+    stop_grace_period: 90s
+    entrypoint: ["python3", "-I", "-u", "/loadtest/loadtest.py"]
+    command: ["plan"]
+    environment:
+      TZ: ${TZ:-UTC}
+      LOADTEST_ZABBIX_URL: ${LOADTEST_ZABBIX_URL:-${ZABBIX_API_URL}}
+      ZABBIX_VERIFY_SSL: ${ZABBIX_VERIFY_SSL:-true}
+      LOADTEST_GROUP: ${LOADTEST_GROUP:-Hydra loadtest}
+      LOADTEST_HOSTS: ${LOADTEST_HOSTS:-1200}
+      LOADTEST_MINUTES: ${LOADTEST_MINUTES:-120}
+      LOADTEST_START_OPEN: ${LOADTEST_START_OPEN:-20}
+      LOADTEST_PEAK_OPEN: ${LOADTEST_PEAK_OPEN:-150}
+      LOADTEST_RAMP_MINUTES: ${LOADTEST_RAMP_MINUTES:-60}
+      LOADTEST_NEW_PER_MIN: ${LOADTEST_NEW_PER_MIN:-30}
+      LOADTEST_LOGS_PER_SEC: ${LOADTEST_LOGS_PER_SEC:-40}
+      LOADTEST_SEED: ${LOADTEST_SEED:-}
+      LOADTEST_SYSLOG_HOST: hydra-host
+    extra_hosts:
+      # Hydra's published syslog port 514 on this server
+      - "hydra-host:host-gateway"
+    secrets:
+      - loadtest_zabbix_token
+    volumes:
+      - ./loadtest:/loadtest:ro
+      - ./runtime/loadtest:/state:rw
+      - ./certs/trusted:/hydra/trusted:ro
+    networks:
+      - hydra_loadtest
 
   # ===========================================================================
   #  OPTIONAL — AUTOMATION: StackStorm (profile "stackstorm")
@@ -1161,6 +1221,14 @@ networks:
     ipam:
       config:
         - subnet: ${HYDRA_DOCKER_NET:-192.168.252}.96/27
+  # Load test generator only (profile "loadtest"): out to the test Zabbix and Hydra's syslog port.
+  # Inside HYDRA_DOCKER_NET.0/24, so Vector's sender allowlist accepts its syslog.
+  hydra_loadtest:
+    name: hydra_loadtest
+    driver: bridge
+    ipam:
+      config:
+        - subnet: ${HYDRA_DOCKER_NET:-192.168.252}.160/28
   # Local ClickHouse and local LLM (no way out of the host)
   hydra_data:
     name: hydra_data
@@ -1276,3 +1344,9 @@ secrets:
     file: ./secrets/llm_api_key
   kubeconfig:
     file: ./secrets/kubeconfig
+  # Test phase only: key of the cloud LLM (hydra ai cloud); read only by the portal's relay
+  ai_cloud_key:
+    file: ./secrets/ai_cloud_key
+  # Load test only: token of the Zabbix user that may write to "Hydra loadtest" (hydra loadtest token)
+  loadtest_zabbix_token:
+    file: ./secrets/loadtest_zabbix_token
