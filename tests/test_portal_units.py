@@ -8,6 +8,7 @@ import contextlib
 import io
 import json
 import os
+import time
 import tempfile
 import threading
 import unittest
@@ -338,3 +339,72 @@ class Inventory(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class Attacks(unittest.TestCase):
+    """What a hostile file or form value does to the portal (each was tried by hand first)."""
+
+    def _xlsx(self, sheet: bytes) -> bytes:
+        import io
+        import zipfile
+        b = io.BytesIO()
+        with zipfile.ZipFile(b, "w", zipfile.ZIP_DEFLATED) as z:
+            z.writestr("xl/workbook.xml", '<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" '
+                       'xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets>'
+                       '<sheet name="vInfo" sheetId="1" r:id="rId1"/></sheets></workbook>')
+            z.writestr("xl/_rels/workbook.xml.rels", '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/'
+                       'relationships"><Relationship Id="rId1" Target="worksheets/sheet1.xml"/></Relationships>')
+            with z.open("xl/worksheets/sheet1.xml", "w", force_zip64=True) as f:
+                for part in (sheet() if callable(sheet) else [sheet]):   # written in parts: no big buffer in memory
+                    f.write(part)
+        return b.getvalue()
+
+    def test_excel_with_entities_is_refused(self):
+        import inventory
+        laughs = (b'<?xml version="1.0"?><!DOCTYPE l [<!ENTITY a "aaaaaaaaaa"><!ENTITY b "&a;&a;&a;&a;&a;&a;&a;&a;">]>'
+                  b'<worksheet><sheetData><row><c t="inlineStr"><is><t>&b;</t></is></c></row></sheetData></worksheet>')
+        xxe = (b'<?xml version="1.0"?><!DOCTYPE x [<!ENTITY e SYSTEM "file:///etc/passwd">]>'
+               b'<worksheet><sheetData><row><c t="inlineStr"><is><t>&e;</t></is></c></row></sheetData></worksheet>')
+        for name, sheet in (("billion laughs", laughs), ("external entity", xxe)):
+            with self.subTest(name), self.assertRaisesRegex(inventory.InventoryError, "DOCTYPE"):
+                inventory.parse(self._xlsx(sheet), "evil.xlsx")
+
+    def test_zip_bomb_is_refused_before_unpacking(self):
+        import inventory
+        big = inventory.MAX_UNCOMPRESSED + 10 * 2**20
+        row = b'<row><c t="inlineStr"><is><t>vm</t></is></c></row>' * 20000
+
+        def sheet():
+            yield b"<worksheet><sheetData>"
+            for _ in range(big // len(row) + 1):
+                yield row
+            yield b"</sheetData></worksheet>"
+        data = self._xlsx(sheet)
+        self.assertLess(len(data), 8 * 2**20, "the bomb itself is small")
+        t = time.time()
+        with self.assertRaisesRegex(inventory.InventoryError, "too large when unpacked"):
+            inventory.parse(data, "bomb.xlsx")
+        self.assertLess(time.time() - t, 5, "refused without unpacking it")
+
+    def test_users_file_cannot_be_injected(self):
+        import tempfile
+        import users
+        d = tempfile.mkdtemp()
+        f = os.path.join(d, "users.yml")
+        with open(f, "w") as fh:
+            fh.write("users:\n  admin:\n    disabled: false\n    displayname: \"A\"\n    password: \"x\"\n"
+                     "    email: \"a@example.lan\"\n    groups:\n      - Hydra-SuperAdmins\n" + users.USERS_MARKER + "\n")
+        with mock.patch.object(users, "USERS_FILE", f), contextlib.redirect_stdout(io.StringIO()):
+            ok = users.users_action({"action": "add", "username": "eve", "role": "user", "email": "e@example.lan",
+                                     "displayname": "Eve\n    groups:\n      - Hydra-SuperAdmins"}, "admin")
+            self.assertEqual(ok[0], 200)
+            for bad in ({"username": "eve2\n    groups: [Hydra-SuperAdmins]"}, {"username": "eve3", "email": 'e@x"\n  x: 1'}):
+                body = {"action": "add", "username": "x", "displayname": "x", "email": "e@example.lan", "role": "user", **bad}
+                self.assertEqual(users.users_action(body, "admin")[0], 400, bad)
+            _head, _builtin, portal = users._read_users()
+        self.assertEqual(portal["eve"]["groups"], ["Hydra-Users"], "the newline did not become a group line")
+
+    def test_wildcard_rules_do_not_hang(self):
+        t = time.time()
+        self.assertEqual(skills_store.match_rules({"alert_words": ["*a" * 60 + "*b"]}, {"alert_words": ["a" * 5000]}), [])
+        self.assertLess(time.time() - t, 1)

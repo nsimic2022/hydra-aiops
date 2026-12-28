@@ -229,7 +229,8 @@ def _parse_rvtools(x: Xlsx, sheets: dict[str, str], filename: str) -> tuple[str,
         return Table(x.rows(real))
 
     vi = table("vInfo")
-    assert vi is not None
+    if vi is None:   # parse() sends only exports with a vInfo sheet here; checked anyway (not an assert: python -O drops those)
+        raise InventoryError("the vInfo sheet is missing — is this an RVTools export?")
     c = {k: vi.col(*v) for k, v in {
         "vm": ("vm",), "power": ("powerstate",), "template": ("template",), "dns": ("dnsname",),
         "ip": ("primaryipaddress", "ipaddress"),

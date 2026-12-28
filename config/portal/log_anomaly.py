@@ -281,7 +281,7 @@ def detect(query: Query, now: float | None = None) -> dict[str, Any]:
                 "recent": g["recent"], "per_hour_now": round(g["recent"] / elapsed, 1),
                 "per_hour_usual": round(usual, 1), "first_ts": g["first_ts"] or rstart,
                 "window_start": rstart, "days": cfg["days"],
-                "key": hashlib.sha1(f"{g['kind']}|{template}".encode()).hexdigest()[:12],
+                "key": hashlib.sha1(f"{g['kind']}|{template}".encode(), usedforsecurity=False).hexdigest()[:12],   # an id, not security
             })
         items.sort(key=lambda f: (f["severity"], {"new": 0, "surge": 1, "stop": 2}[f["kind"]], -f["recent"]))
         findings.extend(items[: cfg["max_per_host"]])
