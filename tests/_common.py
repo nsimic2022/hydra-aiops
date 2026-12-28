@@ -75,3 +75,8 @@ def shell_scripts() -> list[str]:
             except OSError:
                 pass
     return sorted(set(out))
+
+
+def portal_code() -> str:
+    """All of the portal's own Python (not vendor/), as one text — for checks that read the source."""
+    return "\n".join(p.read_text(encoding="utf-8") for p in sorted(PORTAL.glob("*.py")))

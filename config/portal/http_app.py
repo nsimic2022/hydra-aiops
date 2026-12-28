@@ -1,0 +1,677 @@
+"""Hydra portal — http_app: The HTTP handler: routes, roles, Origin checks, static files, security headers.
+
+Part of the portal (server.py starts it); code moved here unchanged."""
+from __future__ import annotations
+
+import hmac
+import json
+import os
+import threading
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+from http import HTTPStatus
+from http.server import BaseHTTPRequestHandler
+from typing import Any
+import inventory as inv_mod   # inventory.py next to this file (RVTools / device lists)
+import skills_store           # skills_store.py: skill editor (Settings → Skills)
+import semantic               # semantic.py: embedding model client (semantic memory of earlier cases)
+
+from ai_queue import (
+    AI_MAX_RUN_S,
+    ASK_MAX_BODY,
+    ASK_MAX_CHARS,
+    ASK_QUEUE_MAX_S,
+    ClientGone,
+    HOLMES_MAX_PARALLEL,
+    _HOLMES_SLOTS,
+    _shutdown_resp,
+    alert_behavior,
+    ask_finished,
+    ask_register,
+    ask_running,
+    new_ctl,
+    socket_closed,
+    stop_ctl,
+    watchdog,
+)
+from core import (
+    STATIC_DIR,
+    _LOCK,
+    is_admin,
+    is_superadmin,
+    read_secret,
+    snapshot,
+)
+from holmes import (
+    ai_list,
+    ai_stop_all,
+    ask_for_alert,
+    ask_holmes_stream,
+    with_ai_state,
+)
+from incident_actions import (
+    DISMISS_REASONS,
+    ask_queue_state,
+    dismiss,
+    incident_info,
+    list_skills,
+    reanalyze,
+    stop_event,
+)
+from incidents import (
+    incident_report,
+    incidents_search,
+)
+from inventory_api import (
+    INVENTORY_MAX_UPLOAD,
+    inventory_context,
+    inventory_import,
+    inventory_index,
+    inventory_remove,
+    inventory_summary,
+    with_inventory,
+)
+from logs_api import (
+    _qs,
+    logs_context,
+    logs_host,
+    logs_hosts,
+    logs_list,
+    logs_sources,
+)
+from memory import (
+    memory_for,
+    memory_on,
+    save_rating,
+    similar_cases,
+)
+from settings_api import (
+    settings_view,
+    skills_admin_post,
+    skills_admin_view,
+    zabbix_mediatype_yaml,
+)
+from skills_api import (
+    SKILLS,
+    alert_facts,
+    skill_hint,
+)
+from unusual import (
+    anomaly_admin_post,
+    anomaly_admin_view,
+)
+from users import (
+    change_own_password,
+    users_action,
+    users_list,
+    users_local,
+)
+from zabbix_sync import (
+    zabbix_sync,
+)
+
+
+ADMIN_PATHS = {"/settings", "/settings.html", "/api/settings", "/api/users",
+               "/downloads/zabbix-hydra-keep.yaml", "/api/inventory", "/api/inventory/template.csv"}   # super admins only (Authelia checks it too)
+
+STATIC_FILES = {
+    "/": ("index.html", "text/html; charset=utf-8"),
+    "/index.html": ("index.html", "text/html; charset=utf-8"),
+    "/app.css": ("app.css", "text/css; charset=utf-8"),
+    "/favicon.svg": ("favicon.svg", "image/svg+xml"),
+    "/theme.js": ("theme.js", "text/javascript; charset=utf-8"),
+    # The portal app (Svelte; source: ui/, built with: cd ui && npm ci && npm run build). Settings,
+    # demo data and all tabs are in it; the data itself comes only from the /api/ routes (roles checked there).
+    "/ui/hydra-ui.js": ("ui/hydra-ui.js", "text/javascript; charset=utf-8"),
+    "/ui/hydra-ui.css": ("ui/hydra-ui.css", "text/css; charset=utf-8"),
+}
+
+SECURITY_HEADERS = {
+    # Strict CSP: own files only, no inline scripts and no external resources
+    "Content-Security-Policy": ("default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; "
+                                "connect-src 'self'; frame-ancestors 'self'; base-uri 'none'; form-action 'none'"),
+    "X-Content-Type-Options": "nosniff",
+    "Referrer-Policy": "same-origin",
+}
+
+
+class Handler(BaseHTTPRequestHandler):
+    server_version = "HydraPortal"
+    sys_version = ""
+
+    def log_message(self, fmt: str, *args: Any) -> None:  # quieter log: errors only
+        if args and str(args[1]).startswith(("4", "5")):
+            super().log_message(fmt, *args)
+
+    def _send(self, code: int, body: bytes, ctype: str, cache: str = "no-store") -> None:
+        self.send_response(code)
+        self.send_header("Content-Type", ctype)
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", cache)
+        for key, value in SECURITY_HEADERS.items():
+            self.send_header(key, value)
+        self.end_headers()
+        if self.command != "HEAD":
+            self.wfile.write(body)
+
+    def do_HEAD(self) -> None:  # noqa: N802
+        self.do_GET()
+
+    def _path(self) -> str:
+        """Request path exactly as Authelia sees it: urlsplit keeps ';…' in the path
+        (urlparse would cut it off and open a way around the access rules), and
+        '//x' is not treated as a host name."""
+        raw = self.path or ""
+        if not raw.startswith("/") or raw.startswith("//"):
+            return ""
+        return urllib.parse.urlsplit(raw).path
+
+    def do_GET(self) -> None:  # noqa: N802
+        path = self._path()
+        if (path in ADMIN_PATHS or path.startswith("/api/settings/")) and not is_superadmin(self.headers):
+            self._json(403, {"error": "super admins only"})
+            return
+        if path in ("/settings", "/settings.html"):   # /settings opens the SETTINGS tab
+            self.send_response(302)
+            self.send_header("Location", "/#settings")
+            self.send_header("Content-Length", "0")
+            for key, value in SECURITY_HEADERS.items():
+                self.send_header(key, value)
+            self.end_headers()
+            return
+        if path == "/api/settings/skills":
+            self._json(200, skills_admin_view())
+            return
+        if path == "/api/settings/anomaly":
+            self._json(200, anomaly_admin_view())
+            return
+        if path in ("/api/settings/skill", "/api/settings/skill/versions", "/api/settings/skill/version"):
+            q = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
+            name, vid = (q.get("name") or [""])[0], (q.get("id") or [""])[0]
+            try:
+                if path == "/api/settings/skill":
+                    self._json(200, SKILLS.get(name) if name else {"name": "", "description": "", "rules": {},
+                                                                 "body": SKILLS.template(), "origin": "new"})
+                elif path.endswith("/versions"):
+                    self._json(200, {"versions": SKILLS.version_list(name)})
+                else:
+                    self._json(200, SKILLS.version_get(name, vid))
+            except skills_store.SkillError as exc:
+                self._json(404, {"error": str(exc)})
+            return
+        if path == "/api/users":
+            try:
+                self._json(200, users_list((self.headers.get("Remote-User") or "").strip()))
+            except (OSError, RuntimeError) as exc:
+                self._json(503, {"error": f"cannot read the users file: {exc}"})
+            return
+        if path == "/healthz":
+            self._send(200, b"ok\n", "text/plain")
+            return
+        if path == "/internal/ai":
+            self._internal_ai(stop=False)
+            return
+        if path in ("/api/logs", "/api/logs/sources", "/api/logs/context", "/api/incidents/search", "/api/incident/report",
+                    "/api/logs/hosts", "/api/logs/host"):
+            q = _qs(self.path)
+            code, res = (logs_hosts() if path == "/api/logs/hosts" else logs_host(q) if path == "/api/logs/host"
+                         else logs_list(q) if path == "/api/logs" else logs_sources() if path == "/api/logs/sources"
+                         else logs_context(q) if path == "/api/logs/context" else incidents_search(q)
+                         if path == "/api/incidents/search" else incident_report((q.get("id") or "").strip()))
+            self._json(code, res)
+            return
+        if path == "/api/incident":
+            event = (urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query).get("id") or [""])[0].strip()
+            info = incident_info(event) if event.isdigit() else None
+            if info is None:
+                self._json(404, {"error": f"event {event or '?'} is not in Hydra"})
+            else:
+                self._json(200, info)
+            return
+        if path == "/api/incident/memory":
+            # Earlier rated cases of the same kind of alert (the incident card shows them; no AI)
+            event = (urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query).get("id") or [""])[0].strip()
+            with _LOCK:
+                known = next((i for i in snapshot().get("incidents") or [] if i.get("id") == event), None)
+            if known is None or not event.isdigit():
+                self._json(404, {"error": "unknown incident"})
+                return
+            self._json(200, {"on": memory_on(), "semantic": semantic.status(),
+                             "cases": similar_cases(event, str(known.get("host") or ""), str(known.get("name") or ""))})
+            return
+        if path == "/api/settings":
+            self._json(200, settings_view(True))
+            return
+        if path == "/api/inventory":
+            self._json(200, inventory_summary())
+            return
+        if path == "/api/inventory/template.csv":
+            body = inv_mod.TEMPLATE_CSV.encode("utf-8-sig")
+            self.send_response(200)
+            self.send_header("Content-Type", "text/csv; charset=utf-8")
+            self.send_header("Content-Disposition", 'attachment; filename="hydra_inventory_template.csv"')
+            self.send_header("Content-Length", str(len(body)))
+            for key, value in SECURITY_HEADERS.items():
+                self.send_header(key, value)
+            self.end_headers()
+            if self.command != "HEAD":
+                self.wfile.write(body)
+            return
+        if path == "/downloads/zabbix-hydra-keep.yaml":
+            try:
+                body = zabbix_mediatype_yaml().encode("utf-8")
+            except OSError:
+                self._send(404, b"webhook script not found\n", "text/plain")
+                return
+            self.send_response(200)
+            self.send_header("Content-Type", "application/x-yaml; charset=utf-8")
+            self.send_header("Content-Disposition", 'attachment; filename="zabbix_mediatype_hydra_keep.yaml"')
+            self.send_header("Content-Length", str(len(body)))
+            self.send_header("Cache-Control", "no-store")
+            for key, value in SECURITY_HEADERS.items():
+                self.send_header(key, value)
+            self.end_headers()
+            if self.command != "HEAD":
+                self.wfile.write(body)
+            return
+        if path == "/api/skills":
+            self._json(200, {"skills": list_skills()})
+            return
+        if path == "/api/status":
+            with _LOCK:
+                snap = dict(snapshot())
+            snap["age_s"] = max(0, int(time.time()) - int(snap.get("generated_at", 0)))
+            snap["holmes_queue"] = ask_queue_state()
+            snap["incidents"] = with_inventory(with_ai_state(snap.get("incidents") or []))
+            snap["is_admin"] = is_admin(self.headers)
+            snap["is_superadmin"] = is_superadmin(self.headers)
+            snap["user"] = (self.headers.get("Remote-User") or "").strip()[:64]
+            snap["local_accounts"] = users_local()
+            self._send(200, json.dumps(snap, ensure_ascii=False).encode(), "application/json; charset=utf-8")
+            return
+        if path in STATIC_FILES:
+            name, ctype = STATIC_FILES[path]
+            try:
+                with open(os.path.join(STATIC_DIR, name), "rb") as handle:
+                    body = handle.read()
+            except OSError:
+                self._send(404, b"not found\n", "text/plain")
+                return
+            self._send(200, body, ctype, cache="no-cache")
+            return
+        self._send(404, b"not found\n", "text/plain")
+
+    def _json(self, code: int, obj: dict[str, Any]) -> None:
+        self._send(code, json.dumps(obj, ensure_ascii=False).encode(), "application/json; charset=utf-8")
+
+    def _same_origin(self) -> bool:
+        """CSRF protection: POST only from the portal's own page."""
+        host = (self.headers.get("X-Forwarded-Host") or self.headers.get("Host") or "").split(",")[0].strip()
+        origin = self.headers.get("Origin") or ""
+        if not origin:
+            referer = self.headers.get("Referer") or ""
+            origin = "{0.scheme}://{0.netloc}".format(urllib.parse.urlparse(referer)) if referer else ""
+        return bool(host) and urllib.parse.urlparse(origin).netloc == host
+
+    def _read_ask(self) -> tuple[str, list[Any] | None, str] | None:
+        """Shared checks for /api/ask/stream; None = the answer was already sent."""
+        if not self._same_origin():
+            self._json(403, {"error": "request is not from the Hydra portal"})
+            return None
+        if not (self.headers.get("Content-Type") or "").startswith("application/json"):
+            self._json(415, {"error": "application/json expected"})
+            return None
+        body = self._read_json(ASK_MAX_BODY)
+        if body is None:
+            return None
+        question = str(body.get("ask") or "").strip()
+        history = body.get("history")
+        mode = str(body.get("mode") or "")
+        if mode not in ("fast", "deep"):
+            mode = ""
+        if not question or len(question) > ASK_MAX_CHARS:
+            self._json(400, {"error": f"the question must have 1–{ASK_MAX_CHARS} characters"})
+            return None
+        if history is not None and not isinstance(history, list):
+            history = None
+        return question, history, mode
+
+    def do_POST(self) -> None:  # noqa: N802
+        path = self._path()
+        if path == "/api/ask/stream":
+            self._ask_stream()
+            return
+        if path == "/api/rating":
+            self._rating()
+            return
+        if path == "/internal/ask":
+            self._internal_ask()
+            return
+        if path == "/internal/ai/stop":
+            self._internal_ai(stop=True)
+            return
+        if path == "/internal/zabbix/sync":
+            if self._api_key_ok():
+                self._json(200, zabbix_sync("cli"))
+            return
+        if path in ("/api/users", "/api/me/password"):
+            self._users_post(path)
+            return
+        if path in ("/api/inventory/upload", "/api/inventory/remove"):
+            self._inventory_post(path)
+            return
+        if path == "/api/settings/anomaly":
+            if not self._same_origin():
+                self._json(403, {"error": "request is not from the Hydra portal"})
+                return
+            if not is_superadmin(self.headers):
+                self._json(403, {"error": "super admins only"})
+                return
+            body = self._read_json(64 * 1024)
+            if body is not None:
+                code, res = anomaly_admin_post(body, (self.headers.get("Remote-User") or "").strip()[:64] or "unknown")
+                self._json(code, res)
+            return
+        if path == "/api/settings/skills":
+            if not self._same_origin():
+                self._json(403, {"error": "request is not from the Hydra portal"})
+                return
+            if not is_superadmin(self.headers):
+                self._json(403, {"error": "super admins only"})
+                return
+            body = self._read_json(256 * 1024)
+            if body is not None:
+                code, res = skills_admin_post(body, (self.headers.get("Remote-User") or "").strip()[:64] or "unknown")
+                self._json(code, res)
+            return
+        if path in ("/api/ai/reanalyze", "/api/ai/stop", "/api/incident/dismiss"):
+            self._incident_action(path)
+            return
+        if path == "/api/zabbix/sync":
+            if not self._same_origin():
+                self._json(403, {"error": "request is not from the Hydra portal"})
+                return
+            who = (self.headers.get("Remote-User") or "").strip() or "portal"
+            self._json(200, zabbix_sync(f"button ({who[:40]})"))
+            return
+        self._send(int(HTTPStatus.METHOD_NOT_ALLOWED), b"method not allowed\n", "text/plain")
+
+    def _read_json(self, max_bytes: int) -> dict[str, Any] | None:
+        """Body as a JSON object; None = an error answer was already sent."""
+        try:
+            length = int(self.headers.get("Content-Length") or 0)
+        except ValueError:
+            length = 0
+        if length <= 0 or length > max_bytes:
+            self._json(413, {"error": "request is empty or too large"})
+            return None
+        try:
+            body = json.loads(self.rfile.read(length).decode("utf-8"))
+        except (ValueError, UnicodeDecodeError):
+            body = None
+        if not isinstance(body, dict):
+            self._json(400, {"error": "invalid JSON"})
+            return None
+        return body
+
+    def _internal_ask(self) -> None:
+        """Keep workflow -> HolmesGPT (same queue as the chat). Needs the HolmesGPT API key."""
+        key = read_secret("holmes_api_key")
+        given = self.headers.get("X-API-Key") or ""
+        if not key or not hmac.compare_digest(given.encode(), key.encode()):
+            self._json(401, {"error": "API key required"})
+            return
+        body = self._read_json(ASK_MAX_BODY)
+        if body is None:
+            return
+        dedup = str(body.pop("hydra_dedup", "") or "").strip().lower()[:255]
+        kind = "test" if body.pop("hydra_kind", "") == "test" else "alert"
+        event = str(body.pop("hydra_event", "") or "").strip()
+        inv_host = str(body.pop("hydra_host", "") or "").strip()[:255] or dedup
+        inv_ip = str(body.pop("hydra_ip", "") or "").strip()[:64]
+        body.pop("stream", None)
+        if not str(body.get("ask") or "").strip():
+            self._json(400, {"error": "ask is required"})
+            return
+        if kind == "alert":
+            # Pipeline stage "Inventory": where the host lives, neighbours with open alerts
+            ctx = inventory_context(inv_host, inv_ip)
+            if ctx:
+                body["ask"] = str(body["ask"]).rstrip() + "\n\n" + ctx
+                print(f"[hydra-portal] inventory: {inv_host or inv_ip}: "
+                      f"{inventory_index().card_line(inv_host, inv_ip) or 'not in the inventory'}", flush=True)
+            # Pipeline stage "Skills": rules from the skill editor (Zabbix groups/templates/tags, inventory)
+            alert_name = str(body.pop("hydra_alert", "") or "")
+            hint, found = skill_hint(alert_facts(inv_host, inv_ip, event, alert_name))
+            if hint:
+                body["ask"] = str(body["ask"]).rstrip() + "\n\n" + hint
+                print(f"[hydra-portal] skills for {inv_host or event}: {', '.join(m['name'] for m in found)}", flush=True)
+            # Pipeline stage "Memory": earlier rated analyses of the same kind of alert
+            mem = memory_for(event, inv_host, alert_name)
+            if mem:
+                body["ask"] = str(body["ask"]).rstrip() + "\n\n" + mem
+        if "behavior_controls" not in body and alert_behavior():
+            body["behavior_controls"] = alert_behavior()
+        ctl = new_ctl()
+        sock = self.connection
+        threading.Thread(target=watchdog, args=(ctl, lambda: socket_closed(sock)), name="alert-guard", daemon=True).start()
+        code, result = ask_for_alert(body, dedup, ctl, kind, event if event.isdigit() else "")
+        ctl["done"].set()
+        try:
+            self._json(code, result)
+        except OSError:
+            pass  # the caller already left
+
+    def _inventory_post(self, path: str) -> None:
+        if not self._same_origin():
+            self._json(403, {"error": "request is not from the Hydra portal"})
+            return
+        if not is_superadmin(self.headers):
+            self._json(403, {"error": "super admins only"})
+            return
+        if path in ("/settings", "/settings.html"):   # /settings opens the SETTINGS tab
+            self.send_response(302)
+            self.send_header("Location", "/#settings")
+            self.send_header("Content-Length", "0")
+            for key, value in SECURITY_HEADERS.items():
+                self.send_header(key, value)
+            self.end_headers()
+            return
+        who = (self.headers.get("Remote-User") or "").strip()[:64] or "unknown"
+        if path == "/api/inventory/remove":
+            body = self._read_json(4096)
+            if body is not None:
+                code, res = inventory_remove(str(body.get("scope") or ""), who)
+                self._json(code, res)
+            return
+        try:
+            length = int(self.headers.get("Content-Length") or 0)
+        except ValueError:
+            length = 0
+        if length <= 0 or length > INVENTORY_MAX_UPLOAD:
+            self._json(413, {"error": f"the file is empty or larger than {INVENTORY_MAX_UPLOAD // (1024 * 1024)} MB"})
+            return
+        name = urllib.parse.unquote(self.headers.get("X-File-Name") or "inventory.xlsx")[:200]
+        data = self.rfile.read(length)
+        code, res = inventory_import(data, name, who)
+        self._json(code, res)
+
+    def _users_post(self, path: str) -> None:
+        if not self._same_origin():
+            self._json(403, {"error": "request is not from the Hydra portal"})
+            return
+        body = self._read_json(8192)
+        if body is None:
+            return
+        who = (self.headers.get("Remote-User") or "").strip()[:64]
+        if path == "/api/users":
+            if not is_superadmin(self.headers):
+                self._json(403, {"error": "super admins only"})
+                return
+            code, res = users_action(body, who or "unknown")
+        else:
+            if not who:
+                self._json(403, {"error": "not signed in"})
+                return
+            code, res = change_own_password(who.lower(), str(body.get("old") or ""), str(body.get("new") or ""))
+        self._json(code, res)
+
+    def _incident_action(self, path: str) -> None:
+        """Buttons and chat commands on one incident. Dismiss: administrators only."""
+        if not self._same_origin():
+            self._json(403, {"error": "request is not from the Hydra portal"})
+            return
+        body = self._read_json(8192)
+        if body is None:
+            return
+        event = str(body.get("event") or "").strip()
+        if not event.isdigit():
+            self._json(400, {"error": "event (Zabbix event ID) is required"})
+            return
+        who = (self.headers.get("Remote-User") or "").strip()[:64] or "unknown"
+        if path == "/api/ai/reanalyze":
+            res = reanalyze(event, who)
+            self._json(200 if res["ok"] else 409, res)
+        elif path == "/api/ai/stop":
+            res = stop_event(event, who)
+            self._json(200 if res["ok"] else 404, res)
+        else:
+            if not is_admin(self.headers):
+                self._json(403, {"error": "only administrators can dismiss incidents"})
+                return
+            reason = str(body.get("reason") or "dismissed").strip().lower()
+            if reason not in DISMISS_REASONS:
+                self._json(400, {"error": f"reason must be one of: {', '.join(DISMISS_REASONS)}"})
+                return
+            code, res = dismiss(event, who, reason, str(body.get("comment") or ""))
+            self._json(code, res)
+
+    def _api_key_ok(self) -> bool:
+        """Internal calls (Keep, CLI): the HolmesGPT API key; sends 401 itself."""
+        key = read_secret("holmes_api_key")
+        given = self.headers.get("X-API-Key") or ""
+        if not key or not hmac.compare_digest(given.encode(), key.encode()):
+            self._json(401, {"error": "API key required"})
+            return False
+        return True
+
+    def _internal_ai(self, stop: bool) -> None:
+        """CLI (hydra ai / restart / update): list the AI investigations, or stop them all."""
+        if not self._api_key_ok():
+            return
+        if not stop:
+            self._json(200, {"investigations": ai_list(), "max_run_minutes": AI_MAX_RUN_S // 60})
+            return
+        body = self._read_json(8192)
+        if body is None:
+            return
+        reason = str(body.get("reason") or "stopped by an administrator")[:120]
+        self._json(200, {"stopped": ai_stop_all(reason)})
+
+    def _rating(self) -> None:
+        if not self._same_origin():
+            self._json(403, {"error": "request is not from the Hydra portal"})
+            return
+        body = self._read_json(8192)
+        if body is None:
+            return
+        event_id = str(body.get("id") or "").strip()
+        try:
+            rating = int(body.get("rating"))
+        except (TypeError, ValueError):
+            rating = 0
+        if not event_id or not 1 <= rating <= 5:
+            self._json(400, {"error": "id and rating 1-5 are required"})
+            return
+        # Host and alert name come from the portal's own incident list, not from the browser
+        with _LOCK:
+            known = next((i for i in snapshot().get("incidents") or [] if i.get("id") == event_id), None)
+        if known is None:
+            self._json(404, {"error": "unknown incident (it may have been resolved) — reload the page"})
+            return
+        user = (self.headers.get("Remote-User") or "").strip()
+        code, result = save_rating(event_id, rating, str(known.get("host") or ""), str(known.get("name") or ""),
+                                   user, str(body.get("comment") or ""))
+        self._json(code, result)
+
+    def _ask_stream(self) -> None:
+        """NDJSON: one JSON object per line (queue, tool_start, tool_end, thought, info, done, error)."""
+        parsed = self._read_ask()
+        if parsed is None:
+            return
+        question, history, mode = parsed
+        self.send_response(200)
+        self.send_header("Content-Type", "application/x-ndjson; charset=utf-8")
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("X-Accel-Buffering", "no")
+        self.send_header("Connection", "close")
+        for key, value in SECURITY_HEADERS.items():
+            self.send_header(key, value)
+        self.end_headers()
+        self.close_connection = True
+
+        ctl = new_ctl()
+
+        def emit(obj: dict[str, Any]) -> None:
+            if ctl["gone"].is_set():
+                raise ClientGone()
+            try:
+                with ctl["wlock"]:
+                    self.wfile.write((json.dumps(obj, ensure_ascii=False) + "\n").encode("utf-8"))
+                    self.wfile.flush()
+                    ctl["last"] = time.time()
+            except (BrokenPipeError, ConnectionResetError, OSError) as exc:
+                ctl["gone"].set()
+                raise ClientGone() from exc
+
+        def guard() -> None:
+            """Every 15 s of silence sends a "tick"; if the user is gone, it stops HolmesGPT.
+            Also stops an investigation that runs longer than AI_MAX_RUN_MINUTES."""
+            while not ctl["done"].wait(1):
+                if ctl.get("t_run") and time.time() - ctl["t_run"] > AI_MAX_RUN_S:
+                    stop_ctl(ctl, f"time limit {AI_MAX_RUN_S // 60} min (AI_MAX_RUN_MINUTES)")
+                if time.time() - ctl["last"] < 15:
+                    continue
+                try:
+                    emit({"type": "tick"})
+                except ClientGone:
+                    if ctl["resp"] is not None:
+                        _shutdown_resp(ctl["resp"])
+                    return
+
+        threading.Thread(target=guard, name="ask-guard", daemon=True).start()
+
+        me = ask_register("chat", (self.headers.get("Remote-User") or "").strip(), ctl)
+        got = False
+        try:
+            t_wait = time.time()
+            while not _HOLMES_SLOTS.acquire(timeout=3):
+                if ctl.get("stopped"):
+                    emit({"type": "error", "error": f"Stopped while waiting: {ctl['stopped']}"})
+                    return
+                waited = int(time.time() - t_wait)
+                if waited > ASK_QUEUE_MAX_S:
+                    emit({"type": "error", "error": "HolmesGPT has been busy too long — try again later"})
+                    return
+                emit({"type": "queue", "waited_s": waited, **ask_queue_state()})
+            got = True
+            if ctl.get("stopped"):
+                emit({"type": "error", "error": f"Stopped while waiting: {ctl['stopped']}"})
+                return
+            ask_running(me, ctl)
+            emit({"type": "start", "slots": HOLMES_MAX_PARALLEL})
+            ask_holmes_stream(question, history, mode, emit, ctl)
+        except ClientGone:
+            pass  # the user stopped; the connection to HolmesGPT is closed in ask_holmes_stream
+        finally:
+            ctl["done"].set()
+            ask_finished(me)
+            if got:
+                _HOLMES_SLOTS.release()
+
+    def _method_not_allowed(self) -> None:
+        self._send(int(HTTPStatus.METHOD_NOT_ALLOWED), b"method not allowed\n", "text/plain")
+
+    do_PUT = do_DELETE = do_PATCH = _method_not_allowed  # noqa: N815

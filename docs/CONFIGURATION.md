@@ -762,7 +762,8 @@ only (`/settings` opens it too). A click on a severity tile opens INCIDENTS filt
 
 | File | Role |
 |---|---|
-| `config/portal/server.py` | small HTTP server (Python standard library only) |
+| `config/portal/server.py` | starts the portal (background loops + HTTP server); Python standard library only |
+| `config/portal/*.py` | the portal by area, one file each: `core` (settings, secrets, ClickHouse helpers, roles), `checks` (component checks, status round), `incidents`, `incident_actions`, `ai_queue` + `holmes` (AI queue, HolmesGPT stream), `zabbix_sync`, `memory`, `inventory_api` (+ `inventory.py` reader), `skills_api` (+ `skills_store.py`), `unusual` (+ `log_anomaly.py`, Drain3), `logs_api`, `users`, `settings_api`, `http_app` (routes and checks of every request); the first lines of each file say what it does |
 | `ui/src/` (Svelte) → `config/portal/static/ui/hydra-ui.js`, `hydra-ui.css` | the whole page: tabs, incidents, chat, logs, map (SVG), settings, demo data. Built on a dev computer, see `ui/README.md`; the built files are in git, so the server needs no Node |
 | `config/portal/static/index.html`, `app.css` | the empty page that loads the app; the shared look (all tabs) |
 | `config/portal/static/theme.js` | themes (loaded first, so the colors do not "flash") |
@@ -872,7 +873,7 @@ needs the HolmesGPT key; blocked by Authelia for browsers).
 The portal uses variables from `.env` (as `env_file`, read-only) and the secrets
 `ch_ro_password`, `ch_rating_password`, `holmes_api_key`, `keep_zabbix_api_key` and
 `llm_api_key`. The refresh interval (`REFRESH_SECONDS`) and the probe timeout (`PROBE_TIMEOUT`)
-are at the top of `server.py`.
+are at the top of `config/portal/core.py`.
 
 ### The AI in the portal (INVESTIGATION)
 The portal asks HolmesGPT through `POST /api/ask/stream` (NDJSON, one event per line) and shows
@@ -908,7 +909,7 @@ useful for presentations.
    `x`, `y`, `role`, `where`, `ports`). Groups/colors: `src` cyan, `alert` pink, `ai` purple,
    `data` blue, `auto` yellow.
 2. Same file → the `EDGES` array: links (`from`, `to`, `kind: "flow"` or `"ro"`).
-3. `server.py` → a new check in `collect()` and a link in `tool_urls()`.
+3. `config/portal/checks.py` → a new check in `collect()` and a link in `tool_urls()`.
 4. Build the UI (`cd ui && npm ci && npm run build`), commit, then `hydra update` and Ctrl+F5.
 
 ---

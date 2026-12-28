@@ -1,0 +1,196 @@
+"""Hydra portal — ai_queue: The AI queue: one place for every HolmesGPT question (chat, Keep alert, test), slots, stop, outcome per event.
+
+Part of the portal (server.py starts it); code moved here unchanged."""
+from __future__ import annotations
+
+import re
+import select
+import socket
+import threading
+import time
+from typing import Any
+
+from core import (
+    AI_ENGINE,
+    AI_MODE,
+    ENV,
+    read_secret,
+)
+
+
+# -----------------------------------------------------------------------------
+# HTTP server
+# -----------------------------------------------------------------------------
+# -----------------------------------------------------------------------------
+# HolmesGPT: questions from the portal and from Keep
+# -----------------------------------------------------------------------------
+# HolmesGPT stays STRICTLY read-only (it only reads Zabbix, NetBox, ClickHouse, K8s).
+# Protection: only requests from the portal's own page (Origin), limited size, at most
+# HOLMES_MAX_PARALLEL questions at once; Authelia sign-in in front of everything.
+HOLMES_URL = ENV("HOLMES_URL", "http://holmes:5050").rstrip("/")
+HOLMES_TIMEOUT = 600            # (replaced below by AI_MAX_RUN_S: on CPU one model step can take >10 min)
+ASK_MAX_CHARS = 4000
+ASK_MAX_BODY = 2 * 1024 * 1024  # the conversation history (with tool results) can be large
+ASK_QUEUE_MAX_S = 900           # longest wait in the queue before giving up
+
+
+def _max_run_s() -> int:
+    """Hard limit for ONE investigation (AI_MAX_RUN_MINUTES, default 30): after it the
+    portal stops it, so a stuck question never keeps the model busy for hours."""
+    try:
+        return max(5, int(ENV("AI_MAX_RUN_MINUTES", "30") or 30)) * 60
+    except ValueError:
+        return 1800
+
+
+AI_MAX_RUN_S = _max_run_s()
+# Longest silence between two events of one analysis. One step of a small model on CPU (a large
+# context to read again) can take well over 10 minutes, so the only limit is AI_MAX_RUN_MINUTES.
+HOLMES_TIMEOUT = AI_MAX_RUN_S
+
+
+def alert_behavior() -> dict[str, bool] | None:
+    """Automatic / manual alert analyses: AI_ALERT_MODE fast (no planning phase: fewer, shorter
+    steps) or deep. Default: fast on a local CPU model, deep otherwise."""
+    mode = (ENV("AI_ALERT_MODE", "") or "").strip().lower()
+    if mode not in ("fast", "deep"):
+        cpu = ENV("AI_MODE", "") == "local" and ENV("AI_ENGINE", "") == "ollama" and ENV("OLLAMA_GPU", "true") == "false"
+        mode = "fast" if cpu else "deep"
+    return behavior_for(mode)
+
+
+def _holmes_parallel() -> int:
+    """How many portal questions may run at once. A local CPU model does one at a time
+    (OLLAMA_NUM_PARALLEL), so the portal keeps the others in a queue and shows it clearly."""
+    raw = ENV("HOLMES_PORTAL_PARALLEL", "")
+    if not raw and AI_MODE == "local" and AI_ENGINE == "ollama":
+        raw = ENV("OLLAMA_NUM_PARALLEL", "1")
+    try:
+        return max(1, min(4, int(raw or "2")))
+    except ValueError:
+        return 2
+
+
+HOLMES_MAX_PARALLEL = _holmes_parallel()
+_HOLMES_SLOTS = threading.Semaphore(HOLMES_MAX_PARALLEL)
+_ASK_LOCK = threading.Lock()
+_ASK_ACTIVE: dict[int, float] = {}    # question id → start (duration only, no content)
+_ASK_WAITING: dict[int, float] = {}
+_ASK_SEQ = [0]
+# Every question (waiting or running): kind (chat | alert | test), host for alerts, and its
+# control dict, so "hydra ai stop", "hydra restart" and "hydra update" can stop it.
+_ASK_INFO: dict[int, dict[str, Any]] = {}
+
+
+def new_ctl() -> dict[str, Any]:
+    return {"resp": None, "gone": threading.Event(), "done": threading.Event(),
+            "last": time.time(), "wlock": threading.Lock(), "stopped": "", "t_run": 0.0}
+
+
+def stop_ctl(ctl: dict[str, Any], reason: str) -> None:
+    """Stops one question: closing the stream makes HolmesGPT stop after its current step,
+    and HolmesGPT closing its model request makes Ollama/vLLM stop generating."""
+    if ctl.get("stopped"):
+        return
+    ctl["stopped"] = reason
+    if ctl.get("resp") is not None:
+        _shutdown_resp(ctl["resp"])
+
+
+def ask_register(kind: str, what: str, ctl: dict[str, Any], event: str = "") -> int:
+    with _ASK_LOCK:
+        _ASK_SEQ[0] += 1
+        me = _ASK_SEQ[0]
+        _ASK_WAITING[me] = time.time()
+        _ASK_INFO[me] = {"kind": kind, "what": what[:120], "since": time.time(), "ctl": ctl, "event": event[:32]}
+    return me
+
+
+def ask_running(me: int, ctl: dict[str, Any]) -> None:
+    ctl["t_run"] = time.time()
+    with _ASK_LOCK:
+        _ASK_WAITING.pop(me, None)
+        _ASK_ACTIVE[me] = ctl["t_run"]
+
+
+def ask_finished(me: int) -> None:
+    with _ASK_LOCK:
+        _ASK_WAITING.pop(me, None)
+        _ASK_ACTIVE.pop(me, None)
+        info = _ASK_INFO.pop(me, None)
+    ctl = (info or {}).get("ctl") or {}
+    if ctl.get("stopped"):
+        mins = int((time.time() - (ctl.get("t_run") or info["since"])) / 60)
+        what = f"{info['kind']} {info['what']}".strip()
+        print(f"[hydra-portal] AI investigation stopped ({ctl['stopped']}): {what} after {mins} min", flush=True)
+
+
+def watchdog(ctl: dict[str, Any], peer_gone=None, every: float = 2.0) -> None:
+    """Stops a question that runs longer than AI_MAX_RUN_MINUTES, or whose caller left."""
+    while not ctl["done"].wait(every):
+        if peer_gone is not None and peer_gone():
+            stop_ctl(ctl, "the caller disconnected")
+        if ctl.get("t_run") and time.time() - ctl["t_run"] > AI_MAX_RUN_S:
+            stop_ctl(ctl, f"time limit {AI_MAX_RUN_S // 60} min (AI_MAX_RUN_MINUTES)")
+        if ctl.get("stopped"):
+            return
+
+
+def socket_closed(sock: Any) -> bool:
+    """True when the other side closed the connection (Keep timed out, test was stopped)."""
+    try:
+        readable, _, _ = select.select([sock], [], [], 0)
+        return bool(readable) and sock.recv(1, socket.MSG_PEEK) == b""
+    except OSError:
+        return True
+
+
+def _holmes_headers() -> dict[str, str]:
+    headers = {"Content-Type": "application/json"}
+    key = read_secret("holmes_api_key")
+    if key:
+        headers["X-API-Key"] = key
+    return headers
+
+
+# Last outcome of an automatic / manual analysis per Zabbix event (memory: failed and stopped
+# analyses leave no report in ClickHouse; after a portal restart only the reports remain)
+_AI_RESULT: dict[str, dict[str, Any]] = {}
+_VERDICT_RE = re.compile(r"(?im)^\W*verdict\W*[:\-]\s*\W*(non[- ]?conclusive|inconclusive|conclusive)")
+
+
+def ai_result(event: str, state: str, msg: str = "", log: list[str] | None = None) -> None:
+    with _ASK_LOCK:
+        _AI_RESULT[event] = {"state": state, "at": int(time.time()), "msg": msg[:700], "log": list(log or [])[-80:]}
+        for k in sorted(_AI_RESULT, key=lambda k: _AI_RESULT[k]["at"])[:-500]:
+            _AI_RESULT.pop(k, None)
+
+
+def verdict_of(text: str) -> str:
+    """The LAST "Verdict:" line of the answer (the prompt asks for it as the last line)."""
+    found = _VERDICT_RE.findall(text or "")
+    if not found:
+        return ""
+    return "conclusive" if found[-1].lower() == "conclusive" else "nonconclusive"
+
+
+def behavior_for(mode: str) -> dict[str, bool] | None:
+    """Fast = no planning phase (TodoWrite); deep = with planning."""
+    if mode == "fast":
+        return {"todowrite_instructions": False, "todowrite_reminder": False}
+    if mode == "deep":
+        return {"todowrite_instructions": True, "todowrite_reminder": True}
+    return None
+
+
+class ClientGone(Exception):
+    """The user stopped (STOP button or closed page)."""
+
+
+def _shutdown_resp(resp: Any) -> None:
+    """Stops reading the answer from another thread (the user clicked STOP)."""
+    try:
+        sock = resp.fp.raw._sock  # noqa: SLF001 — http.client has no public access to the socket
+        sock.shutdown(socket.SHUT_RDWR)
+    except Exception:  # noqa: BLE001
+        pass

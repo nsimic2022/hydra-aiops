@@ -449,8 +449,9 @@ hydra/                      (default /opt/hydra)
 │   ├── traefik/traefik.yml       ← static configuration (entry :443)
 │   ├── traefik/dynamic.yml       ← routes, SSO, security headers, TLS
 │   ├── authelia/configuration.yml← SSO with Active Directory, access rules, 2FA
-│   ├── portal/                   ← home page server (Python stdlib): server.py, log_anomaly.py (Drain3),
-│   │                               semantic.py (memory), skills_store.py, inventory.py, vendor/drain3, static/ui (built UI)
+│   ├── portal/                   ← home page server (Python stdlib): server.py starts it; one file per area
+│   │                               (core, checks, incidents, ai_queue, holmes, zabbix_sync, memory, logs_api,
+│   │                               users, settings_api, http_app …), vendor/drain3, static/ui (built UI)
 │   ├── rundeck/                  ← (optional) ACL: who may create and who may run jobs
 │   ├── stackstorm/               ← (optional) StackStorm configuration
 │   ├── keep/

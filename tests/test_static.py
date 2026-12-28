@@ -10,7 +10,16 @@ import subprocess
 import tempfile
 import unittest
 
-from _common import PORTAL, ROOT, load_yaml, read, shell_scripts, text_files, tracked_files, yaml
+from _common import (
+    PORTAL,
+    ROOT,
+    portal_code,
+    read,
+    shell_scripts,
+    text_files,
+    tracked_files,
+    yaml,
+)
 
 
 class Syntax(unittest.TestCase):
@@ -214,6 +223,14 @@ class PortalFiles(unittest.TestCase):
             with self.subTest(url=url):
                 self.assertTrue((PORTAL / "static" / name).is_file(), name)
 
+    def test_tests_do_not_patch_the_server_facade(self):
+        """server.py only re-exports the portal modules: patching server.X does not change what a function in
+        memory.py or holmes.py uses, so such a test would silently check nothing. Patch the module itself."""
+        bad = [f"{p.name}:{i}" for p in (ROOT / "tests").glob("test_*.py")
+               for i, line in enumerate(p.read_text(encoding="utf-8").splitlines(), 1)
+               if re.search(r"patch(?:\.object)?\(\s*(?:self\.s|server)\s*,|patch\(\s*[\"']server\.", line)]
+        self.assertEqual(bad, [])
+
     def test_every_css_class_is_used(self):
         """No leftovers in app.css: every class it styles appears in the UI source (also as the start of a name the
         code builds, e.g. md-h{level}, st-{state}). A class used only in a style sheet is dead code."""
@@ -235,7 +252,7 @@ class PortalFiles(unittest.TestCase):
         self.assertNotRegex(html, r"\son[a-z]+=", "inline event handler")
 
     def test_ui_calls_only_existing_api_routes(self):
-        src = read("config/portal/server.py")
+        src = portal_code()
         used = set()
         call = re.compile(r"(?:getJSON|postJSON|act|fetch)\(\s*[\"'`](/(?:api|downloads)/[a-z0-9_./-]+)")
         link = re.compile(r"href=\{?[^\"'`]*[\"'`](/(?:api|downloads)/[a-z0-9_./-]+)")
@@ -312,7 +329,7 @@ class Skills(unittest.TestCase):
 class SettingsAreDocumented(unittest.TestCase):
     def test_env_names_used_by_code_are_documented(self):
         """Every .env setting the portal/installer reads is in .env.example or docs/CONFIGURATION.md."""
-        code = read("config/portal/server.py") + read("config/portal/log_anomaly.py") + read("config/portal/semantic.py")
+        code = portal_code()
         names = set(re.findall(r'ENV\("([A-Z][A-Z0-9_]+)"', code)) | set(re.findall(r'_env\("([A-Z][A-Z0-9_]+)"', code))
         names |= {v[0] for v in __import__("log_anomaly").FIELDS.values()}
         docs = read(".env.example") + read("docs/CONFIGURATION.md")

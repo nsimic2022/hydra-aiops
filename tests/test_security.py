@@ -13,7 +13,15 @@ import tempfile
 import time
 import unittest
 
-from _common import PORTAL, ROOT, can_read_compose, free_port, load_yaml, read
+from _common import (
+    PORTAL,
+    ROOT,
+    can_read_compose,
+    free_port,
+    load_yaml,
+    portal_code,
+    read,
+)
 
 DB_SERVICES = {"postgres", "redis", "clickhouse", "st2-mongo", "st2-rabbitmq", "st2-redis"}
 INTERNAL_NETS = {"hydra_internal", "hydra_data", "hydra_automation", "hydra_rundeck"}
@@ -133,7 +141,7 @@ class PortalCode(unittest.TestCase):
     def test_sql_never_formats_request_values(self):
         """f-string SQL may only use known constants / validated fragments; values are {name:Type} parameters."""
         allowed = {"LOG_PATTERN", "LOG_COLS", "window", "k", "upd", "ack", "where", "cols", "_INV_ORDER", "limit"}
-        src = read("config/portal/server.py") + read("config/portal/log_anomaly.py")
+        src = portal_code()
         bad = []
         for m in re.finditer(r'_ch_query\(\s*f("""|")(.*?)\1', src, re.S):
             body = m.group(2).replace("{{", "").replace("}}", "")
@@ -147,9 +155,9 @@ class PortalCode(unittest.TestCase):
 
     def test_hydra_only_reads_zabbix(self):
         methods = set()
-        for f in ("config/portal/server.py", "install.sh", "hydra", "diag.sh", "testlinks.sh"):
-            methods |= set(re.findall(r'"method"\s*:\s*"([a-z]+\.[a-zA-Z]+)"', read(f)))
-            methods |= set(re.findall(r'\(\s*"([a-z]+\.(?:get|create|update|delete|acknowledge|massupdate|execute))"', read(f)))
+        for text in (portal_code(), read("install.sh"), read("hydra"), read("diag.sh"), read("testlinks.sh")):
+            methods |= set(re.findall(r'"method"\s*:\s*"([a-z]+\.[a-zA-Z]+)"', text))
+            methods |= set(re.findall(r'\(\s*"([a-z]+\.(?:get|create|update|delete|acknowledge|massupdate|execute))"', text))
         self.assertTrue(methods)
         self.assertEqual({m for m in methods if not (m.endswith(".get") or m == "apiinfo.version")}, set())
 
@@ -160,7 +168,7 @@ class PortalCode(unittest.TestCase):
         self.assertIn("hydra_ro:", read("config/holmes/holmes-entrypoint.sh"))
 
     def test_internal_endpoints_compare_keys_in_constant_time(self):
-        src = read("config/portal/server.py")
+        src = portal_code()
         self.assertGreaterEqual(src.count("hmac.compare_digest(given.encode(), key.encode())"), 2)
 
 

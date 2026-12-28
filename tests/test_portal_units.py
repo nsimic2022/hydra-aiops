@@ -263,8 +263,9 @@ class Memory(unittest.TestCase):
                      for i, (r, c) in enumerate([(5, "fixed"), (4, ""), (1, "wrong: it was the NFS"), (5, ""), (5, ""), (2, "")])]
         sem_rows = [{"ev": "90", "h": "h9", "nm": "Filesystem /var almost full", "stars": 2, "note": "n", "concl": "c", "at": 1, "sim": 0.9},
                     {"ev": "91", "h": "h9", "nm": "x", "stars": 5, "note": "", "concl": "c", "at": 1, "sim": 0.95}]
-        with mock.patch.object(self.s, "_ch_query", lambda sql, p=None: name_rows if "ai_reports" in sql and "rt.stars" in sql else []), \
-                mock.patch.object(self.s, "semantic_rows", lambda *a: sem_rows), \
+        import memory   # patch where the function looks the names up (memory.py), not the server facade
+        with mock.patch.object(memory, "_ch_query", lambda sql, p=None: name_rows if "ai_reports" in sql and "rt.stars" in sql else []), \
+                mock.patch.object(memory, "semantic_rows", lambda *a: sem_rows), \
                 mock.patch.dict(os.environ, {"AI_MEMORY": "on"}):
             cases = self.s.similar_cases("500", "h1", "Disk full")
         good = [c for c in cases if c["rating"] >= 4]

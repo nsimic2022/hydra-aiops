@@ -1,7 +1,7 @@
 # Hydra UI (Svelte)
 
 The whole portal page is a [Svelte 5](https://svelte.dev) app. The Python server
-(`config/portal/server.py`) only serves the built files and the JSON APIs.
+(`config/portal/`, started by `server.py`) only serves the built files and the JSON APIs.
 
 | Part | Where |
 |---|---|
