@@ -2,7 +2,7 @@
   "name": "hydra-ui",
   "private": true,
   "version": "0.1.0",
-  "description": "Hydra AIOps portal UI (Svelte). Built into config/portal/static/ui/ \u2014 the server needs no Node.",
+  "description": "Hydra AIOps portal UI (Svelte). Built into config/portal/static/ui/ — the server needs no Node.",
   "type": "module",
   "license": "Apache-2.0",
   "scripts": {
@@ -12,6 +12,7 @@
   },
   "devDependencies": {
     "@sveltejs/vite-plugin-svelte": "^5.0.0",
+    "axe-core": "4.14.1",
     "svelte": "^5.0.0",
     "vite": "^6.0.0"
   }

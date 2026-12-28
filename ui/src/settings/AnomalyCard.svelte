@@ -188,7 +188,7 @@
   .an-field { display: flex; flex-direction: column; gap: 5px; }
   .an-wide { grid-column: 1 / -1; }
   .an-field input[type="number"], .an-field select, .an-try select { padding: 6px 9px; border-radius: 8px; border: 1px solid var(--line-d);
-    background: #0f141c; color: var(--text); font: 13.5px var(--sans); max-width: 260px; }
+    background: var(--card-3); color: var(--text); font: 13.5px var(--sans); max-width: 260px; }
   .an-pair { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
   .an-pair input[type="number"] { width: 90px; }
   .an-pair input[type="range"] { flex: 0 1 260px; accent-color: var(--accent); }

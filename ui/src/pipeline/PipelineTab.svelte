@@ -255,7 +255,7 @@
         {#each shownNodes as n (n.id)}
           <g class={["node", { busy: n.id === "holmes" && busy, disabled: svcOf(n.id).state === "disabled", hl: hlSet?.nodes.has(n.id) }]}
              tabindex="0" role="button" data-id={n.id} transform="translate({n.x - W / 2},{n.y - H / 2})" style:--node-c={COLORS[n.group]}
-             aria-label="{nameOf(n)}: {STATE_TEXT[svcOf(n.id).state] || svcOf(n.id).state}. {s?.urls?.[n.id] ? 'Opens the tool in a new tab.' : 'Shows details.'}"
+             aria-label="{n.code} {nameOf(n)} {subtitle(n.id)}: {STATE_TEXT[svcOf(n.id).state] || svcOf(n.id).state}. {s?.urls?.[n.id] ? 'Opens the tool in a new tab.' : 'Shows details.'}"
              onclick={() => activateNode(n.id)} onkeydown={(ev) => nodeKey(ev, n.id)}
              onmouseenter={() => (hl = n.id)} onmouseleave={() => (hl = null)} onfocus={() => (hl = n.id)} onblur={() => (hl = null)}>
             <rect class="ring" x="-3" y="-3" width={W + 6} height={H + 6} rx="14" transform-origin="{W / 2} {H / 2}" />
@@ -265,7 +265,7 @@
             <text class="name" x="14" y="38">{nameOf(n)}</text>
             <text class="sub" x="14" y="55">{subtitle(n.id)}</text>
             <circle class="status {svcOf(n.id).state}" cx={W - 14} cy="14" r="5" />
-            <text class="ext" x={W - 26} y="18" text-anchor="end">{s ? (s.urls?.[n.id] ? "↗" : "ⓘ") : ""}</text>
+            <text class="ext" x={W - 26} y="18" text-anchor="end" aria-hidden="true">{s ? (s.urls?.[n.id] ? "↗" : "ⓘ") : ""}</text>
             <title>{nameOf(n)} — {n.role}</title>
           </g>
         {/each}

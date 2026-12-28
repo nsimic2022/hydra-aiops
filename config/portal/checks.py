@@ -33,6 +33,7 @@ from core import (
     tcp_probe,
 )
 from incidents import (
+    INCIDENTS_READ,
     fetch_incidents,
 )
 from inventory_api import (
@@ -219,6 +220,16 @@ def _every_minute(name: str, fn):
     return run
 
 
+def incidents_error(ch: dict[str, Any]) -> str:
+    if ch.get("state") == "disabled":
+        return "ClickHouse is not configured (CLICKHOUSE_HOST), so Hydra cannot read the alerts."
+    if ch.get("state") != "ok":
+        return f"ClickHouse: {ch.get('detail') or ch.get('state') or 'not reachable'}."
+    if not INCIDENTS_READ["ok"]:
+        return "the query of the open incidents failed (hydra.alert_events) — hydra diag shows why."
+    return ""
+
+
 def collect() -> dict[str, Any]:
     started = time.monotonic()
     probes: dict[str, Any] = {
@@ -306,6 +317,8 @@ def collect() -> dict[str, Any]:
         "services": services,
         "metrics": metrics,
         "incidents": incidents,
+        # Not empty = Hydra cannot see the incidents now (the list may be empty or old); shown on INCIDENTS
+        "incidents_error": incidents_error(services.get("clickhouse") or {}),
         "severity_counts": severity_counts,
         "zabbix_configured": bool(ENV("ZABBIX_API_URL", "")),
         "zabbix_sync": dict(_SYNC_STATE, every_min=_sync_minutes()),

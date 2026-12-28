@@ -18,7 +18,7 @@ import time
 import unittest
 from unittest import mock
 
-from _common import PORTAL, free_port
+from _common import PORTAL, ROOT, free_port
 
 from _clickhouse import HAVE_CH, PW, ClickHouseFixture, fake_embedding
 
@@ -134,7 +134,8 @@ class RealClickHouse(ClickHouseFixture, unittest.TestCase):
                  " 'Disk space is low on /var (used > 92%)', 'itest-host', '10.0.0.70', 'high', 'High', 'firing', 'test')",
                  "hydra_writer", PW["writer"])
         port = free_port()
-        env = dict(os.environ, PORTAL_PORT=str(port), HYDRA_SKILLS_DATA=f"{self.tmp}/sk", AI_MEMORY_SEMANTIC="off")
+        env = dict(os.environ, PORTAL_PORT=str(port), HYDRA_SKILLS_DATA=f"{self.tmp}/sk", AI_MEMORY_SEMANTIC="off",
+                   HYDRA_SKILLS_DIR=str(ROOT / "config/holmes/skills"))
         proc = subprocess.Popen([sys.executable, str(PORTAL / "server.py")], cwd=str(PORTAL), env=env,
                                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         self.addCleanup(lambda: (proc.terminate(), proc.wait(5)))

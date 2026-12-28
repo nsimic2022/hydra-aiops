@@ -93,6 +93,9 @@
     </div>
     <span class={["sync-info", { bad: syncBad }]} id="zbx-sync-info" aria-live="polite">{syncText}</span>
   </div>
+  {#if !DEMO && s?.incidents_error}
+    <p class="inc-unseen" role="alert">⚠ Hydra cannot see the incidents right now: {s.incidents_error} The list below may be empty or old — check Zabbix directly.</p>
+  {/if}
 
   <div class="inc-list" id="inc-list" aria-live="polite">
     {#if scope === "all"}

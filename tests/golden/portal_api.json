@@ -83,6 +83,7 @@
       "trigger_id": "55"
      }
     ],
+    "incidents_error": "",
     "is_admin": true,
     "is_superadmin": true,
     "k8s_enabled": false,
@@ -277,6 +278,7 @@
       "trigger_id": "55"
      }
     ],
+    "incidents_error": "",
     "is_admin": false,
     "is_superadmin": false,
     "k8s_enabled": false,
@@ -2287,6 +2289,7 @@
       "trigger_id": "55"
      }
     ],
+    "incidents_error": "",
     "is_admin": false,
     "is_superadmin": false,
     "k8s_enabled": false,

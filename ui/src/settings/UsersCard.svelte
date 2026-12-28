@@ -60,7 +60,7 @@
     {:else if d}
       <table class="users-tbl">
         <tbody>
-          <tr>{#each ["User", "Name", "Role", "State", "Password", ""] as h}<th>{h}</th>{/each}</tr>
+          <tr>{#each ["User", "Name", "Role", "State", "Password", ""] as h}<th>{#if h}{h}{:else}<span class="sr-only">Actions</span>{/if}</th>{/each}</tr>
           {#each d.users || [] as u (u.username)}
             <tr class={u.disabled ? "off" : ""}>
               <td class="mono" title={u.builtin ? "Made by the installer; its first password is in secrets/authelia_local_admin_password" : undefined}>{u.username}</td>

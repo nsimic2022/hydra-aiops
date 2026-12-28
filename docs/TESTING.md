@@ -80,7 +80,9 @@ are replaced by placeholders, everything else must stay exactly the same. A code
 changes any answer fails here. After a **deliberate** change, record again and review the diff in git:
 `HYDRA_GOLDEN_UPDATE=1 HYDRA_TEST_CLICKHOUSE=… python3 -m unittest test_golden`.
 
-**browser** — the whole portal in demo mode in Chromium: all six tabs, panels, keyboard, no console or JavaScript errors.
+**browser** — the whole portal in demo mode in Chromium: all six tabs, panels, keyboard, no console or JavaScript errors;
+and readability with axe-core (when `ui/node_modules` is installed): text contrast at least 4.5:1 (WCAG AA), no button
+inside a button, no unnamed control — in all 7 themes, at normal and at the largest text size, with an incident open.
 
 ## 3. Running the optional levels
 

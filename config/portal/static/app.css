@@ -383,6 +383,9 @@ a { color: inherit; }
 .inc-title { margin: 8px 0 8px; font-size: 16px; font-weight: 650; line-height: 1.32; color: var(--text); word-break: break-word;
   display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
 .inc.open .inc-title { -webkit-line-clamp: unset; display: block; }
+/* the title is the card's open/close button: it looks like the title text */
+button.inc-title { background: none; border: 0; padding: 0; font-family: inherit; text-align: left; cursor: pointer; width: 100%; }
+button.inc-title:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; border-radius: 4px; }
 .zlink { display: inline-block; margin-top: 10px; }
 .inc-badges { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
 .sev-badge {
@@ -588,7 +591,8 @@ body { zoom: var(--ui-zoom, 1); }
 .chip-nc   { --ai-c: #d4d4d8; }                                                   /* white-grey */
 .chip-fail { --ai-c: #f87171; }                                                   /* red */
 .chip-stop { --ai-c: #a1a1aa; border-style: dashed; }                             /* grey */
-@keyframes ai-pulse { 0%, 100% { opacity: 1; } 50% { opacity: .4; } }
+/* the glow around the chip blinks, the text stays fully readable */
+@keyframes ai-pulse { 0%, 100% { box-shadow: 0 0 0 0 transparent; } 50% { box-shadow: 0 0 0 3px color-mix(in srgb, var(--ai-c) 45%, transparent); } }
 @media (prefers-reduced-motion: reduce) { .chip-run { animation: none; } }
 :root[data-theme="day"] .chip-run { --ai-c: #15803d; }
 :root[data-theme="day"] .chip-fin { --ai-c: #c2410c; }
@@ -796,3 +800,29 @@ a.act-btn { text-decoration: none; display: inline-block; }
 /* helpers of the Svelte app */
 .copy-tmp { position: fixed; top: 0; left: 0; opacity: 0; }
 .noscript { margin: 40vh auto 0; text-align: center; color: var(--text-3); font: 14px var(--sans); }
+
+/* ---------- Readable coloured text (contrast at least 4.5:1, WCAG AA; checked with axe-core in every theme) ----------
+   Severity and status colours keep their hue (Zabbix colours on borders and backgrounds are unchanged); only the
+   TEXT in that colour is mixed with the theme's text colour: lighter on dark themes, darker on the light theme. */
+:root { --tint: 72%; }
+:root[data-theme="steel"] { --tint: 58%; }
+:root[data-theme="ink"] { --tint: 64%; }
+:root[data-theme="day"] { --tint: 38%; }
+.sev-badge, .sev-tile-k { color: color-mix(in srgb, var(--sev-c) var(--tint), var(--text)); }
+.ai-chip { color: color-mix(in srgb, var(--ai-c) var(--tint), var(--text)); }
+.ack-badge { color: color-mix(in srgb, var(--ok) var(--tint), var(--text)); }
+.set-chip.ok, .sk-toggle.on { color: color-mix(in srgb, #4ade80 var(--tint), var(--text)); }
+.users-tbl tr.stale td { color: color-mix(in srgb, #fbbf24 var(--tint), var(--text)); }
+.card .code { color: color-mix(in srgb, var(--card-c) var(--tint), var(--text)); }
+.inc-v.link { color: color-mix(in srgb, var(--link) var(--tint), var(--text)); }
+.set-dl dd.empty { color: var(--text-3); }
+.wh-dl { color: #ffffff; }
+.demo-flag { color: color-mix(in srgb, var(--warn) var(--tint), var(--text)); }
+/* Text for screen readers only (e.g. the header of a column of buttons) */
+.sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
+/* Zoomed in (150–200 %): a wide table scrolls inside its card, the page itself does not move sideways */
+.set-body { overflow-x: auto; }
+/* INCIDENTS: Hydra cannot read the alerts (ClickHouse down) — an empty list must not look like "all quiet" */
+.inc-unseen { margin: 0 0 12px; padding: 10px 14px; border-radius: 10px; font-size: 14px; line-height: 1.5;
+  color: color-mix(in srgb, var(--down) var(--tint), var(--text)); border: 1px solid color-mix(in srgb, var(--down) 55%, transparent);
+  background: color-mix(in srgb, var(--down) 10%, transparent); }

@@ -408,3 +408,16 @@ class Attacks(unittest.TestCase):
         t = time.time()
         self.assertEqual(skills_store.match_rules({"alert_words": ["*a" * 60 + "*b"]}, {"alert_words": ["a" * 5000]}), [])
         self.assertLess(time.time() - t, 1)
+
+
+class IncidentsUnseen(unittest.TestCase):
+    """An empty INCIDENTS list must not look like "all quiet" when Hydra cannot read the alerts."""
+
+    def test_message_when_clickhouse_or_the_query_fails(self):
+        import checks
+        import incidents
+        self.assertEqual(checks.incidents_error({"state": "ok"}), "")
+        self.assertIn("not configured", checks.incidents_error({"state": "disabled"}))
+        self.assertIn("Storage server not responding", checks.incidents_error({"state": "down", "detail": "Storage server not responding"}))
+        with mock.patch.dict(incidents.INCIDENTS_READ, {"ok": False}):
+            self.assertIn("query of the open incidents failed", checks.incidents_error({"state": "ok"}))

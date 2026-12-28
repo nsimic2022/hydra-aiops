@@ -754,7 +754,9 @@ IP; the *Machine*, *Err · warn* and *Last log* headers sort (click again: most 
 A click on a row opens the details **under that row**: Hydra's own count first (not AI: totals and the
 most frequent records, problems first), then **Summarize** asks the AI to merge duplicates,
 leave out routine noise and list the real problems; ask anything else below. No raw lines are
-shown — the AI reads them from `hydra.logs` when it needs them. **INCIDENTS** has a search box:
+shown — the AI reads them from `hydra.logs` when it needs them. When Hydra **cannot read** the alerts (ClickHouse down or not configured, or the query fails), INCIDENTS says so
+in a red line at the top (`incidents_error` in `/api/status`): an empty list then does not mean "all quiet" — check
+Zabbix directly. When everything works and nothing is open, the list is simply empty. **INCIDENTS** has a search box:
 **OPEN** filters the open incidents as you type; **ALL · 90 D** searches the archive (open,
 resolved and closed) and shows the saved AI report with a chat. The SYNC text appears only
 when a sync fails (the button tooltip has the last result). SETTINGS is shown to super admins

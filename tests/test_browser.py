@@ -11,7 +11,7 @@ import time
 import unittest
 import urllib.request
 
-from _common import PORTAL, free_port
+from _common import PORTAL, ROOT, free_port
 
 try:
     from playwright.sync_api import sync_playwright
@@ -26,6 +26,7 @@ class Page(unittest.TestCase):
         cls.tmp = tempfile.TemporaryDirectory()
         cls.port = free_port()
         env = dict(os.environ, PORTAL_PORT=str(cls.port), PORTAL_DATA_DIR=cls.tmp.name, HYDRA_SKILLS_DATA=cls.tmp.name + "/sk",
+                   HYDRA_SKILLS_DIR=str(ROOT / "config/holmes/skills"),
                    HYDRA_SECRETS_DIR=cls.tmp.name, CLICKHOUSE_HOST="")
         cls.proc = subprocess.Popen([sys.executable, str(PORTAL / "server.py")], cwd=str(PORTAL), env=env,
                                     stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
@@ -182,10 +183,42 @@ class Page(unittest.TestCase):
         self.assertTrue(pg.url.endswith("#investigation"))
         pg.keyboard.press("ArrowLeft")
         self.assertEqual(pg.evaluate("document.activeElement.id"), "tab-incidents")
-        pg.focus(".inc-head")
+        title = pg.locator("button.inc-title").first          # the card's open/close button for the keyboard
+        title.focus()
         pg.keyboard.press("Enter")
         pg.wait_for_timeout(300)
         self.assertEqual(pg.locator(".inc.open").count(), 1)
+        self.assertEqual(title.get_attribute("aria-expanded"), "true")
+        pg.keyboard.press(" ")
+        pg.wait_for_timeout(300)
+        self.assertEqual(pg.locator(".inc.open").count(), 0, "Space closes it again")
+
+
+    @unittest.skipUnless((ROOT / "ui/node_modules/axe-core/axe.min.js").exists(), "axe-core not installed (cd ui && npm ci)")
+    def test_readable_in_every_theme(self):
+        """axe-core (accessibility rules): text contrast at least 4.5:1, no button inside a button, no empty
+        column header — in all 7 themes, at normal and at the largest text size, with an incident open."""
+        axe = (ROOT / "ui/node_modules/axe-core/axe.min.js").read_text(encoding="utf-8")
+        rules = ["color-contrast", "nested-interactive", "empty-table-header", "button-name", "label", "image-alt", "aria-allowed-attr"]
+        found = []
+        for theme in ("hydra", "graphite", "steel", "ink", "ocean", "wallboard", "day"):
+            for size in ("m", "xl"):
+                ctx = self.browser.new_context(viewport={"width": 1440, "height": 1000}, bypass_csp=True, reduced_motion="reduce",
+                                               extra_http_headers={"Remote-User": "admin", "Remote-Groups": "Hydra-SuperAdmins"})
+                ctx.add_init_script(f"try {{ localStorage.setItem('hydra.theme', JSON.stringify({{id: '{theme}', size: '{size}'}})); }} catch (e) {{}}")
+                pg = ctx.new_page()
+                for tab in ("incidents", "investigation", "logs", "web", "pipeline", "settings"):
+                    pg.goto(f"http://127.0.0.1:{self.port}/?demo=1#{tab}")
+                    pg.wait_for_timeout(700)
+                    if tab == "incidents":
+                        pg.locator("button.inc-title").first.click()
+                        pg.wait_for_timeout(400)
+                    pg.add_script_tag(content=axe)
+                    res = pg.evaluate("async (r) => (await axe.run(document, {runOnly: r})).violations"
+                                      ".map(v => v.id + ': ' + v.nodes.slice(0, 2).map(n => n.target.join(' ')).join(' | '))", rules)
+                    found += [f"{theme}/{size}/{tab}: {x}" for x in res]
+                ctx.close()
+        self.assertEqual(found, [])
 
 
 if __name__ == "__main__":

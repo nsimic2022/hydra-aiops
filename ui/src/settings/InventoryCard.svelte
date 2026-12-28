@@ -53,7 +53,7 @@
       {#if imps.length}
         <table class="users-tbl">
           <tbody>
-            <tr>{#each ["Scope", "File", "Records", "Imported", ""] as h}<th>{h}</th>{/each}</tr>
+            <tr>{#each ["Scope", "File", "Records", "Imported", ""] as h}<th>{#if h}{h}{:else}<span class="sr-only">Actions</span>{/if}</th>{/each}</tr>
             {#each imps as i (i.scope)}
               <tr class={i.age_days > d.max_age_days ? "stale" : ""}>
                 <td class="mono">{i.scope}</td><td>{i.filename || "—"}</td><td>{i.records}</td>

@@ -225,6 +225,7 @@ class RunningPortal(unittest.TestCase):
             fh.write("test-internal-key-123")
         cls.port = free_port()
         env = dict(os.environ, PORTAL_PORT=str(cls.port), PORTAL_DATA_DIR=os.path.join(t, "pd"),
+                   HYDRA_SKILLS_DIR=str(ROOT / "config/holmes/skills"),
                    HYDRA_SKILLS_DATA=os.path.join(t, "sk"), HYDRA_SECRETS_DIR=secrets, HYDRA_USERS_FILE=os.path.join(t, "users.yml"),
                    CLICKHOUSE_HOST="", HYDRA_DOMAIN="hydra.test")
         cls.proc = subprocess.Popen([sys.executable, str(PORTAL / "server.py")], cwd=str(PORTAL), env=env,

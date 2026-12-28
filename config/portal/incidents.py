@@ -217,8 +217,14 @@ def fetch_silent_sources(base: str, auth: str) -> list[dict[str, Any]]:
     return out
 
 
+# Whether the last read of the open incidents worked: an empty list must not look like "nothing is open"
+INCIDENTS_READ: dict[str, bool] = {"ok": True}
+
+
 def fetch_incidents(base: str, auth: str) -> tuple[list[dict[str, Any]], dict[str, int]]:
-    rows = _ch_rows(base, auth, _INCIDENTS_SQL) or []
+    rows = _ch_rows(base, auth, _INCIDENTS_SQL)
+    INCIDENTS_READ["ok"] = rows is not None
+    rows = rows or []
     out = []
     for r in rows:
         ai_ts = int(r.get("ai_ts") or 0)

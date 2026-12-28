@@ -82,19 +82,18 @@
     if (window.getSelection && String(window.getSelection()).length > 0) return;   // selecting text ≠ click
     ontoggle();
   }
-  function headKey(ev) {
-    if (ev.target !== ev.currentTarget) return;
-    if (ev.key === "Enter" || ev.key === " ") { ev.preventDefault(); ontoggle(); }
-  }
   const stop = (ev) => ev.stopPropagation();
 </script>
 
 <article class={["inc", sev.cls, { open }]}>
-  <div class="inc-head" tabindex="0" role="button" aria-expanded={open} onclick={headClick} onkeydown={headKey}>
+  <!-- A mouse click anywhere on the head opens the card; for the keyboard and screen readers the title is the button
+       (the links and buttons inside the head are then not nested in another button). -->
+  <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
+  <div class="inc-head" onclick={headClick}>
     <!-- 1) type, title, level (+ link to Zabbix when expanded) -->
     <div class="inc-col">
       <div class="inc-type"><span class="inc-ico"><Icon name={type.icon} /></span><span>{type.label}</span></div>
-      <div class="inc-title" title={x.name || ""}>{x.name || "(no name)"}</div>
+      <button type="button" class="inc-title" title={x.name || ""} aria-expanded={open}>{x.name || "(no name)"}</button>
       <div class="inc-badges">
         <span class="sev-badge">{sev.label}</span>
         {#if x.ack}<span class="ack-badge" title="Acknowledged in Zabbix — someone is working on it">{x.ack_user ? `✓ ACK · ${x.ack_user}` : "✓ ACK"}</span>{/if}

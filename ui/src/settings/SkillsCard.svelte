@@ -123,7 +123,7 @@
       </div>
       <table class="users-tbl sk-tbl">
         <tbody>
-          <tr>{#each ["Skill", "Kind", "Rules", "AI uses it", ""] as h}<th>{h}</th>{/each}</tr>
+          <tr>{#each ["Skill", "Kind", "Rules", "AI uses it", ""] as h}<th>{#if h}{h}{:else}<span class="sr-only">Actions</span>{/if}</th>{/each}</tr>
           {#each view.skills as x (x.name)}
             <tr class={x.enabled ? "" : "off"}>
               <td class="mono" title={x.description}>{x.name}</td>

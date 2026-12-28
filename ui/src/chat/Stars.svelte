@@ -65,6 +65,6 @@
   .stars-msg { font-size: 12.5px; color: var(--text-2); }
   .note { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; flex-basis: 100%; margin-top: 8px; }
   .note input { flex: 1 1 320px; min-width: 220px; padding: 6px 10px; border-radius: 8px; border: 1px solid var(--line-d);
-    background: #0f141c; color: var(--text); font: 13.5px var(--sans); }
+    background: var(--card-3); color: var(--text); font: 13.5px var(--sans); }
   .note input:focus { outline: none; border-color: var(--accent); }
 </style>
