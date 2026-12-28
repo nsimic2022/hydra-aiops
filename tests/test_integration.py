@@ -194,8 +194,6 @@ class RealClickHouse(ClickHouseFixture, unittest.TestCase):
                                       "source_type": "syslog", "message": f"EXT4-fs error (device sda{i % 3}): bad block {i}"})
                            for i in range(9))
         self.sql("INSERT INTO hydra.logs FORMAT JSONEachRow", "hydra_writer", PW["writer"], fresh)
-        st, logs = call("GET", "/api/logs?host=itest-sw&limit=5")
-        self.assertEqual(st, 200)
         st, table = call("GET", "/api/logs/hosts")
         self.assertEqual(st, 200, table)
         row = next(h for h in table["hosts"] if h["host"] == "itest-sw")

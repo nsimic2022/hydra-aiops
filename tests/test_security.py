@@ -140,14 +140,14 @@ class PortalCode(unittest.TestCase):
 
     def test_sql_never_formats_request_values(self):
         """f-string SQL may only use known constants / validated fragments; values are {name:Type} parameters."""
-        allowed = {"LOG_PATTERN", "LOG_COLS", "window", "k", "upd", "ack", "where", "cols", "_INV_ORDER", "limit"}
+        allowed = {"LOG_PATTERN", "window", "k", "upd", "ack", "where", "cols", "_INV_ORDER"}
         src = portal_code()
         bad = []
         for m in re.finditer(r'_ch_query\(\s*f("""|")(.*?)\1', src, re.S):
             body = m.group(2).replace("{{", "").replace("}}", "")
             for name in re.findall(r"\{([^{}:!]+)", body):
-                if name.strip() in ("' AND '.join(where)", "','.join(repr(i) for i in ids)"):
-                    continue   # conditions with {x:Type} placeholders / import ids checked by a regex first
+                if name.strip() == "','.join(repr(i) for i in ids)":
+                    continue   # import ids, checked by a regex first
                 root = re.split(r"[\[\.\(\s]", name.strip())[0]
                 if root not in allowed:
                     bad.append(f"line {src[:m.start()].count(chr(10)) + 1}: {{{name}}}")

@@ -1,7 +1,6 @@
 """Shared helpers for the Hydra test suite (standard library only; PyYAML is used when present)."""
 from __future__ import annotations
 
-import os
 import re
 import socket
 import subprocess

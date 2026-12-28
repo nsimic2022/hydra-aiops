@@ -75,11 +75,8 @@ from inventory_api import (
 )
 from logs_api import (
     _qs,
-    logs_context,
     logs_host,
     logs_hosts,
-    logs_list,
-    logs_sources,
 )
 from memory import (
     memory_for,
@@ -180,9 +177,6 @@ class Handler(BaseHTTPRequestHandler):
         "/api/users": "_get_api_users",
         "/healthz": "_get_healthz",
         "/internal/ai": "_get_internal_ai",
-        "/api/logs": "_get_api_logs",
-        "/api/logs/sources": "_get_api_logs",
-        "/api/logs/context": "_get_api_logs",
         "/api/incidents/search": "_get_api_logs",
         "/api/incident/report": "_get_api_logs",
         "/api/logs/hosts": "_get_api_logs",
@@ -266,12 +260,11 @@ class Handler(BaseHTTPRequestHandler):
         self._internal_ai(stop=False)
 
     def _get_api_logs(self, path: str) -> None:
-        """GET /api/logs, /api/logs/sources, /api/logs/context, /api/incidents/search, /api/incident/report, /api/logs/hosts, /api/logs/host"""
+        """GET /api/incidents/search, /api/incident/report, /api/logs/hosts, /api/logs/host"""
         q = _qs(self.path)
         code, res = (logs_hosts() if path == "/api/logs/hosts" else logs_host(q) if path == "/api/logs/host"
-                     else logs_list(q) if path == "/api/logs" else logs_sources() if path == "/api/logs/sources"
-                     else logs_context(q) if path == "/api/logs/context" else incidents_search(q)
-                     if path == "/api/incidents/search" else incident_report((q.get("id") or "").strip()))
+                     else incidents_search(q) if path == "/api/incidents/search"
+                     else incident_report((q.get("id") or "").strip()))
         self._json(code, res)
 
     def _get_api_incident(self, path: str) -> None:

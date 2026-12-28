@@ -310,9 +310,6 @@ class Golden(ClickHouseFixture, unittest.TestCase):
             ("GET", "/api/inventory", None, "super", None),
             ("GET", "/api/inventory/template.csv", None, "super", None),
             ("GET", "/downloads/zabbix-hydra-keep.yaml", None, "super", None),
-            ("GET", "/api/logs?host=itest-sw&limit=5", None, "user", None),
-            ("GET", "/api/logs?q=EXT4&sev=3&limit=5", None, "user", None),
-            ("GET", "/api/logs/sources", None, "user", None),
             ("GET", "/api/logs/hosts", None, "user", None),
             ("GET", "/api/logs/host?host=itest-sw", None, "user", None),
             ("GET", "/api/incidents/search?q=itest", None, "user", None),
@@ -352,7 +349,6 @@ class Golden(ClickHouseFixture, unittest.TestCase):
             ("GET", "/api/inventory", None, "super", None),
             ("GET", "/settings.html", None, "super", None),
             ("GET", "/api/settings/skill/version?name=disk_space&id=1", None, "super", None),
-            ("GET", f"/api/logs/context?host=itest-sw&ts={int(time.time() * 1000) - 120000}", None, "user", None),
             ("POST", "/api/me/password", {"old": "wrong", "new": "a-new-password-123"}, "user", None),
         ]
         out = []

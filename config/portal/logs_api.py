@@ -22,10 +22,6 @@ from unusual import (
 # -----------------------------------------------------------------------------
 # LOGS tab and the incident search (read-only, hydra_ro; typed text only as query parameters)
 # -----------------------------------------------------------------------------
-LOG_COLS = ("toUnixTimestamp64Milli(timestamp) AS ts, host, source_ip, app, severity, severity_name, "
-            "substring(message, 1, 4000) AS message")
-
-
 def _qs(path: str) -> dict[str, str]:
     return {k: v[0] for k, v in urllib.parse.parse_qs(urllib.parse.urlsplit(path).query).items() if v}
 
@@ -133,71 +129,3 @@ def merge_records(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
     out = [{"record": g["cluster"].get_template(), "n": g["n"], "severity": g["severity"], "last_ts": g["last_ts"],
             "sample": g["sample"], "variants": g["variants"]} for g in groups.values()]
     return sorted(out, key=lambda x: (x["severity"], -x["n"]))
-
-
-def logs_list(q: dict[str, str]) -> tuple[int, dict[str, Any]]:
-    """Newest logs; filters: text (90 days), host, lowest severity, since (ms, for the live view)."""
-    where, params = [], {}
-    text = (q.get("q") or "").strip()[:200]
-    since = q.get("since", "")
-    if text:
-        where.append("timestamp > now() - INTERVAL 90 DAY")
-        where.append("positionCaseInsensitiveUTF8(concat(host, ' ', app, ' ', source_ip, ' ', message), {q:String}) > 0")
-        params["q"] = text
-    else:
-        where.append("timestamp > now() - INTERVAL 1 DAY")
-    if since.isdigit():
-        where.append("timestamp > fromUnixTimestamp64Milli({since:Int64})")
-        params["since"] = since
-    if q.get("host"):
-        where.append("host = {host:String}")
-        params["host"] = q["host"][:255]
-    sev = q.get("sev", "")
-    if sev.isdigit() and int(sev) <= 7:
-        where.append("severity <= {sev:UInt8}")
-        params["sev"] = sev
-    try:
-        limit = max(1, min(500, int(q.get("limit") or 200)))
-    except ValueError:
-        limit = 200
-    rows = _ch_query(f"SELECT {LOG_COLS} FROM hydra.logs WHERE {' AND '.join(where)} "
-                     f"ORDER BY timestamp DESC LIMIT {limit} FORMAT JSON", params)
-    if rows is None:
-        return 503, {"error": "ClickHouse is not available (hydra.logs)"}
-    for r in rows:
-        r["ts"] = int(r["ts"])
-        r["severity"] = int(r["severity"])
-    return 200, {"logs": rows, "searched_days": 90 if text else 1}
-
-
-def logs_sources() -> tuple[int, dict[str, Any]]:
-    """Who sends logs: last message (exact, last hour) and messages per minute (log_sources)."""
-    rates = _ch_query("""SELECT host, any(source_ip) AS ip, toUnixTimestamp(max(minute)) AS last_min,
-        sumIf(events, minute >= now() - INTERVAL 5 MINUTE) AS last5, sum(events) AS day
-        FROM hydra.log_sources WHERE minute > now() - INTERVAL 1 DAY GROUP BY host ORDER BY last_min DESC LIMIT 300 FORMAT JSON""")
-    if rates is None:
-        return 503, {"error": "ClickHouse is not available (hydra.log_sources)"}
-    exact = _ch_query("""SELECT host, toUnixTimestamp64Milli(max(timestamp)) AS last_ts
-        FROM hydra.logs WHERE timestamp > now() - INTERVAL 1 HOUR GROUP BY host FORMAT JSON""") or []
-    last = {r["host"]: int(r["last_ts"]) for r in exact}
-    out = [{"host": r["host"], "ip": r["ip"], "per_min": round(int(r["last5"]) / 5, 1), "day": int(r["day"]),
-            "last_ts": last.get(r["host"]) or int(r["last_min"]) * 1000} for r in rates]
-    out.sort(key=lambda x: -x["last_ts"])
-    return 200, {"sources": out}
-
-
-def logs_context(q: dict[str, str]) -> tuple[int, dict[str, Any]]:
-    """The same host, 5 minutes before and after one log line."""
-    ts, host = q.get("ts", ""), (q.get("host") or "")[:255]
-    if not ts.isdigit() or not host:
-        return 400, {"error": "host and ts are required"}
-    rows = _ch_query(f"""SELECT {LOG_COLS} FROM hydra.logs WHERE host = {{host:String}}
-        AND timestamp BETWEEN fromUnixTimestamp64Milli({{ts:Int64}}) - INTERVAL 5 MINUTE
-                          AND fromUnixTimestamp64Milli({{ts:Int64}}) + INTERVAL 5 MINUTE
-        ORDER BY timestamp LIMIT 300 FORMAT JSON""", {"host": host, "ts": ts})
-    if rows is None:
-        return 503, {"error": "ClickHouse is not available (hydra.logs)"}
-    for r in rows:
-        r["ts"] = int(r["ts"])
-        r["severity"] = int(r["severity"])
-    return 200, {"logs": rows}
