@@ -1,6 +1,5 @@
-"""Hydra portal — holmes: Talking to HolmesGPT: Keep alerts with dedup per host, the SSE stream, live progress, failure reasons.
-
-Part of the portal (server.py starts it); code moved here unchanged."""
+"""Hydra portal — holmes: Talking to HolmesGPT: Keep alerts (one analysis per host at a time, reused for ALERT_DEDUP_MINUTES), the SSE
+stream turned into short JSON lines for the chat, live progress, and plain-words reasons when an analysis fails."""
 from __future__ import annotations
 
 import json
@@ -38,6 +37,7 @@ from core import (
 
 
 def ai_list() -> list[dict[str, Any]]:
+    """Every AI question now running or waiting, with its progress (hydra ai, /internal/ai)."""
     now = time.time()
     with _ASK_LOCK:
         items = [{"id": me, "kind": i["kind"], "what": i["what"], "event": i.get("event", ""),
@@ -57,6 +57,7 @@ def ai_list() -> list[dict[str, Any]]:
 
 
 def ai_stop_all(reason: str) -> list[dict[str, Any]]:
+    """Stops every running and waiting AI question (hydra ai stop, restart, update)."""
     items = ai_list()
     with _ASK_LOCK:
         ctls = [i["ctl"] for i in _ASK_INFO.values()]
@@ -127,6 +128,7 @@ _ALERT_DONE: dict[str, tuple[float, int, dict[str, Any]]] = {}
 
 
 def _alert_dedup_s() -> int:
+    """How long one analysis per host is reused for the next alert of that host (ALERT_DEDUP_MINUTES)."""
     try:
         return max(0, int(ENV("ALERT_DEDUP_MINUTES", "15") or 15)) * 60
     except ValueError:
@@ -169,6 +171,7 @@ def _stopped_answer(ctl: dict[str, Any], waiting: bool = False) -> tuple[int, di
 
 def ask_for_alert(payload: dict[str, Any], key: str, ctl: dict[str, Any], kind: str = "alert",
                   event: str = "", what: str = "") -> tuple[int, dict[str, Any]]:
+    """One Keep alert → HolmesGPT through the queue: at most one analysis per host at a time, reused for ALERT_DEDUP_MINUTES."""
     now = time.time()
     with _ALERT_LOCK:
         for k in [k for k, (t, _c, _r) in _ALERT_DONE.items() if now - t > _alert_dedup_s()]:
@@ -274,6 +277,7 @@ def ask_holmes_stream(question: str, history: list[Any] | None, mode: str, emit,
 
 
 def _fmt_k(n: int) -> str:
+    """11200 → '11.2K' (context tokens in the progress line)."""
     return f"{n / 1000:.1f}K" if n >= 1000 else str(n)
 
 
@@ -331,6 +335,7 @@ def _progress(ctl: dict[str, Any] | None, name: str, d: dict[str, Any]) -> None:
 
 
 def ai_progress(ctl: dict[str, Any]) -> dict[str, Any]:
+    """Progress of a running analysis: model step n of AI_MAX_STEPS, what it does now, context used, last activity."""
     p = ctl.get("prog") or {"round": 0, "phase": "thinking", "tool": "", "act": ctl.get("t_run") or time.time()}
     try:
         max_steps = int(ENV("AI_MAX_STEPS", "30") or 30)

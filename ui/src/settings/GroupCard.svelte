@@ -1,4 +1,5 @@
 <script>
+  // One Settings card of values from .env (read-only, no passwords) and how to change them.
   let { g } = $props();
 </script>
 

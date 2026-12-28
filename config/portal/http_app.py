@@ -1,6 +1,5 @@
-"""Hydra portal — http_app: The HTTP handler: routes, roles, Origin checks, static files, security headers.
-
-Part of the portal (server.py starts it); code moved here unchanged."""
+"""Hydra portal — http_app: The HTTP handler: the route tables (GET_ROUTES / POST_ROUTES), role checks (super admin, admin), the Origin
+check on every POST from the page, the API key for /internal/*, static files and the security headers."""
 from __future__ import annotations
 
 import hmac
@@ -135,14 +134,17 @@ SECURITY_HEADERS = {
 
 
 class Handler(BaseHTTPRequestHandler):
+    """The portal's HTTP handler: route tables, role and Origin checks, static files, security headers."""
     server_version = "HydraPortal"
     sys_version = ""
 
     def log_message(self, fmt: str, *args: Any) -> None:  # quieter log: errors only
+        """Access log: only answers with an error (4xx, 5xx)."""
         if args and str(args[1]).startswith(("4", "5")):
             super().log_message(fmt, *args)
 
     def _send(self, code: int, body: bytes, ctype: str, cache: str = "no-store") -> None:
+        """Sends an answer with the security headers (CSP and others) on every response."""
         self.send_response(code)
         self.send_header("Content-Type", ctype)
         self.send_header("Content-Length", str(len(body)))
@@ -154,6 +156,7 @@ class Handler(BaseHTTPRequestHandler):
             self.wfile.write(body)
 
     def do_HEAD(self) -> None:  # noqa: N802
+        """HEAD = GET without the body."""
         self.do_GET()
 
     def _path(self) -> str:
@@ -192,6 +195,7 @@ class Handler(BaseHTTPRequestHandler):
     }
 
     def do_GET(self) -> None:  # noqa: N802
+        """GET: the super-admin check, then the route table, then static files, else 404."""
         path = self._path()
         if (path in ADMIN_PATHS or path.startswith("/api/settings/")) and not is_superadmin(self.headers):
             self._json(403, {"error": "super admins only"})
@@ -213,7 +217,7 @@ class Handler(BaseHTTPRequestHandler):
         self._send(404, b"not found\n", "text/plain")
 
     def _get_settings(self, path: str) -> None:
-        """GET /settings, /settings.html"""
+        """The old Settings address: redirects to the SETTINGS tab (/#settings), so old links still work."""
         self.send_response(302)
         self.send_header("Location", "/#settings")
         self.send_header("Content-Length", "0")
@@ -222,15 +226,15 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
 
     def _get_api_settings_skills(self, path: str) -> None:
-        """GET /api/settings/skills"""
+        """Settings → Skills: every skill with its state and rules (super admins)."""
         self._json(200, skills_admin_view())
 
     def _get_api_settings_anomaly(self, path: str) -> None:
-        """GET /api/settings/anomaly"""
+        """Settings → Unusual logs: current values, defaults, history, devices for the dry run (super admins)."""
         self._json(200, anomaly_admin_view())
 
     def _get_api_settings_skill(self, path: str) -> None:
-        """GET /api/settings/skill, /api/settings/skill/versions, /api/settings/skill/version"""
+        """One skill for the editor, its saved versions, or one version (super admins)."""
         q = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
         name, vid = (q.get("name") or [""])[0], (q.get("id") or [""])[0]
         try:
@@ -245,22 +249,22 @@ class Handler(BaseHTTPRequestHandler):
             self._json(404, {"error": str(exc)})
 
     def _get_api_users(self, path: str) -> None:
-        """GET /api/users"""
+        """Settings → Users: the accounts and their roles (super admins)."""
         try:
             self._json(200, users_list((self.headers.get("Remote-User") or "").strip()))
         except (OSError, RuntimeError) as exc:
             self._json(503, {"error": f"cannot read the users file: {exc}"})
 
     def _get_healthz(self, path: str) -> None:
-        """GET /healthz"""
+        """Liveness check for Docker and diag: 'ok'."""
         self._send(200, b"ok\n", "text/plain")
 
     def _get_internal_ai(self, path: str) -> None:
-        """GET /internal/ai"""
+        """The AI questions running and waiting (hydra ai; needs the HolmesGPT API key)."""
         self._internal_ai(stop=False)
 
     def _get_api_logs(self, path: str) -> None:
-        """GET /api/incidents/search, /api/incident/report, /api/logs/hosts, /api/logs/host"""
+        """LOGS table and one machine's details, the 90-day incident search, a saved AI report."""
         q = _qs(self.path)
         code, res = (logs_hosts() if path == "/api/logs/hosts" else logs_host(q) if path == "/api/logs/host"
                      else incidents_search(q) if path == "/api/incidents/search"
@@ -268,7 +272,7 @@ class Handler(BaseHTTPRequestHandler):
         self._json(code, res)
 
     def _get_api_incident(self, path: str) -> None:
-        """GET /api/incident"""
+        """Details of one incident for the chat command 'inc' (state, times, AI state, inventory)."""
         event = (urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query).get("id") or [""])[0].strip()
         info = incident_info(event) if event.isdigit() else None
         if info is None:
@@ -277,7 +281,7 @@ class Handler(BaseHTTPRequestHandler):
             self._json(200, info)
 
     def _get_api_incident_memory(self, path: str) -> None:
-        """GET /api/incident/memory"""
+        """Earlier rated cases of the same kind for an open incident (the HYDRA · MEMORY card; no AI)."""
         # Earlier rated cases of the same kind of alert (the incident card shows them; no AI)
         event = (urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query).get("id") or [""])[0].strip()
         with _LOCK:
@@ -289,15 +293,15 @@ class Handler(BaseHTTPRequestHandler):
                          "cases": similar_cases(event, str(known.get("host") or ""), str(known.get("name") or ""))})
 
     def _get_api_settings(self, path: str) -> None:
-        """GET /api/settings"""
+        """Settings page: values from .env by group, webhook state, skills, backups (super admins)."""
         self._json(200, settings_view(True))
 
     def _get_api_inventory(self, path: str) -> None:
-        """GET /api/inventory"""
+        """Settings → Inventory: what is loaded, imports and their history (super admins)."""
         self._json(200, inventory_summary())
 
     def _get_api_inventory_template_csv(self, path: str) -> None:
-        """GET /api/inventory/template.csv"""
+        """A CSV template for a device list (super admins)."""
         body = inv_mod.TEMPLATE_CSV.encode("utf-8-sig")
         self.send_response(200)
         self.send_header("Content-Type", "text/csv; charset=utf-8")
@@ -310,7 +314,7 @@ class Handler(BaseHTTPRequestHandler):
             self.wfile.write(body)
 
     def _get_downloads_zabbix_hydra_keep_yaml(self, path: str) -> None:
-        """GET /downloads/zabbix-hydra-keep.yaml"""
+        """The ready Zabbix media type 'Hydra Keep' with this Hydra's URL and key (super admins)."""
         try:
             body = zabbix_mediatype_yaml().encode("utf-8")
         except OSError:
@@ -328,11 +332,11 @@ class Handler(BaseHTTPRequestHandler):
             self.wfile.write(body)
 
     def _get_api_skills(self, path: str) -> None:
-        """GET /api/skills"""
+        """The skills the AI uses (the SKILLS panel of every chat)."""
         self._json(200, {"skills": list_skills()})
 
     def _get_api_status(self, path: str) -> None:
-        """GET /api/status"""
+        """Everything the page shows: components, numbers, incidents with AI state and inventory, the user's role."""
         with _LOCK:
             snap = dict(snapshot())
         snap["age_s"] = max(0, int(time.time()) - int(snap.get("generated_at", 0)))
@@ -345,6 +349,7 @@ class Handler(BaseHTTPRequestHandler):
         self._send(200, json.dumps(snap, ensure_ascii=False).encode(), "application/json; charset=utf-8")
 
     def _json(self, code: int, obj: dict[str, Any]) -> None:
+        """Sends a JSON answer."""
         self._send(code, json.dumps(obj, ensure_ascii=False).encode(), "application/json; charset=utf-8")
 
     def _same_origin(self) -> bool:
@@ -399,6 +404,7 @@ class Handler(BaseHTTPRequestHandler):
     }
 
     def do_POST(self) -> None:  # noqa: N802
+        """POST: the route table (each route checks its own role and Origin), else 405."""
         path = self._path()
         handler = self.POST_ROUTES.get(path)
         if handler is not None:
@@ -407,36 +413,36 @@ class Handler(BaseHTTPRequestHandler):
         self._send(int(HTTPStatus.METHOD_NOT_ALLOWED), b"method not allowed\n", "text/plain")
 
     def _post_api_ask_stream(self, path: str) -> None:
-        """POST /api/ask/stream"""
+        """A chat question to the AI, answered as a stream of steps and the answer (same Origin)."""
         self._ask_stream()
 
     def _post_api_rating(self, path: str) -> None:
-        """POST /api/rating"""
+        """Stars and a note for an AI analysis (same Origin)."""
         self._rating()
 
     def _post_internal_ask(self, path: str) -> None:
-        """POST /internal/ask"""
+        """Keep's alert question to the AI through the shared queue (needs the HolmesGPT API key)."""
         self._internal_ask()
 
     def _post_internal_ai_stop(self, path: str) -> None:
-        """POST /internal/ai/stop"""
+        """Stops every AI question (hydra ai stop, restart, update; needs the API key)."""
         self._internal_ai(stop=True)
 
     def _post_internal_zabbix_sync(self, path: str) -> None:
-        """POST /internal/zabbix/sync"""
+        """A sync with Zabbix now (hydra zabbix sync; needs the API key)."""
         if self._api_key_ok():
             self._json(200, zabbix_sync("cli"))
 
     def _post_api_users(self, path: str) -> None:
-        """POST /api/users, /api/me/password"""
+        """Settings → Users actions (super admins) and changing your own password."""
         self._users_post(path)
 
     def _post_api_inventory_upload(self, path: str) -> None:
-        """POST /api/inventory/upload, /api/inventory/remove"""
+        """Settings → Inventory: upload or remove an import (super admins, same Origin)."""
         self._inventory_post(path)
 
     def _post_api_settings_anomaly(self, path: str) -> None:
-        """POST /api/settings/anomaly"""
+        """Settings → Unusual logs: save, defaults, check now, dry run (super admins, same Origin)."""
         if not self._same_origin():
             self._json(403, {"error": "request is not from the Hydra portal"})
             return
@@ -449,7 +455,7 @@ class Handler(BaseHTTPRequestHandler):
             self._json(code, res)
 
     def _post_api_settings_skills(self, path: str) -> None:
-        """POST /api/settings/skills"""
+        """Settings → Skills actions: save, new, on/off, delete, versions, test (super admins, same Origin)."""
         if not self._same_origin():
             self._json(403, {"error": "request is not from the Hydra portal"})
             return
@@ -462,11 +468,11 @@ class Handler(BaseHTTPRequestHandler):
             self._json(code, res)
 
     def _post_api_ai_reanalyze(self, path: str) -> None:
-        """POST /api/ai/reanalyze, /api/ai/stop, /api/incident/dismiss"""
+        """Incident buttons: Re-analyze, Stop analysis, Dismiss (same Origin; Dismiss for admins)."""
         self._incident_action(path)
 
     def _post_api_zabbix_sync(self, path: str) -> None:
-        """POST /api/zabbix/sync"""
+        """The SYNC WITH ZABBIX button (same Origin)."""
         if not self._same_origin():
             self._json(403, {"error": "request is not from the Hydra portal"})
             return
@@ -540,6 +546,7 @@ class Handler(BaseHTTPRequestHandler):
             pass  # the caller already left
 
     def _inventory_post(self, path: str) -> None:
+        """Settings → Inventory upload / remove (super admins, same Origin, size limit)."""
         if not self._same_origin():
             self._json(403, {"error": "request is not from the Hydra portal"})
             return
@@ -574,6 +581,7 @@ class Handler(BaseHTTPRequestHandler):
         self._json(code, res)
 
     def _users_post(self, path: str) -> None:
+        """Settings → Users actions (super admins) and changing your own password."""
         if not self._same_origin():
             self._json(403, {"error": "request is not from the Hydra portal"})
             return
@@ -646,6 +654,7 @@ class Handler(BaseHTTPRequestHandler):
         self._json(200, {"stopped": ai_stop_all(reason)})
 
     def _rating(self) -> None:
+        """Stars and a note for an AI analysis (same Origin; host and alert name from the portal's own list)."""
         if not self._same_origin():
             self._json(403, {"error": "request is not from the Hydra portal"})
             return
@@ -747,6 +756,7 @@ class Handler(BaseHTTPRequestHandler):
                 _HOLMES_SLOTS.release()
 
     def _method_not_allowed(self) -> None:
+        """PUT, DELETE, PATCH: not used by the portal → 405."""
         self._send(int(HTTPStatus.METHOD_NOT_ALLOWED), b"method not allowed\n", "text/plain")
 
     do_PUT = do_DELETE = do_PATCH = _method_not_allowed  # noqa: N815

@@ -1,6 +1,5 @@
-"""Hydra portal — memory: Ratings and the memory of earlier cases (same kind of alert, and by meaning with vectors).
-
-Part of the portal (server.py starts it); code moved here unchanged."""
+"""Hydra portal — memory: Ratings and the memory of earlier cases: stars and notes go to hydra.ai_ratings; for a new alert the
+rated analyses of the same kind (and, with vectors, of a similar meaning) become hints or warnings for the AI."""
 from __future__ import annotations
 
 import base64
@@ -87,6 +86,7 @@ FORMAT JSON
 
 
 def memory_on() -> bool:
+    """Memory of earlier cases on? (AI_MEMORY)."""
     return (ENV("AI_MEMORY", "on") or "on").strip().lower() not in ("off", "0", "false", "no")
 
 
@@ -224,6 +224,7 @@ def vectors_once() -> int:
 
 
 def vector_loop() -> None:
+    """Background loop: turns rated analyses into vectors (semantic memory), again when the rating changes."""
     time.sleep(60)
     while True:
         try:
@@ -235,6 +236,7 @@ def vector_loop() -> None:
 
 
 def memory_context(cases: list[dict[str, Any]]) -> str:
+    """Earlier rated cases as text for the AI question: good ones as hints, wrong ones as a warning."""
     if not cases:
         return ""
     out = ["## Earlier similar cases (Hydra memory: analyses rated by engineers)",
@@ -255,6 +257,7 @@ def memory_context(cases: list[dict[str, Any]]) -> str:
 
 
 def memory_for(event: str, host: str, alert_name: str) -> str:
+    """Memory section for one alert (never fails the analysis: an error gives no section)."""
     try:
         cases = similar_cases(event, host, alert_name)
     except Exception as exc:  # noqa: BLE001 — memory must never break an analysis

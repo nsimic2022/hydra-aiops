@@ -1,6 +1,5 @@
-"""Hydra portal — unusual: Unusual logs: the periodic check on hydra.log_patterns_hourly (log_anomaly.py) and its Settings card.
-
-Part of the portal (server.py starts it); code moved here unchanged."""
+"""Hydra portal — unusual: Unusual logs in the portal: runs the check of log_anomaly.py (Drain3) every LOG_ANOMALY_EVERY_MIN minutes on
+hydra.log_patterns_hourly, keeps the findings for INCIDENTS / LOGS / the map, and serves the Settings card."""
 from __future__ import annotations
 
 import threading
@@ -32,11 +31,13 @@ def anomaly_summary() -> dict[str, Any]:
 
 
 def anomaly_findings() -> list[dict[str, Any]]:
+    """The findings of the last unusual-log check."""
     with _ANOMALY_LOCK:
         return list(_ANOMALY["findings"])
 
 
 def anomaly_loop() -> None:
+    """Background loop: the unusual-log check every LOG_ANOMALY_EVERY_MIN minutes (or at once on 'Check now')."""
     time.sleep(20)
     while True:
         t0 = time.time()
@@ -61,6 +62,7 @@ def anomaly_loop() -> None:
 
 
 def anomaly_admin_view() -> dict[str, Any]:
+    """Settings → Unusual logs: current values, defaults, who changed what, devices for the dry run."""
     data = log_anomaly.stored()
     return {"settings": log_anomaly.settings(), "defaults": log_anomaly.env_defaults(),
             "custom": sorted((data.get("values") or {}).keys()), "updated_by": data.get("updated_by", ""),
@@ -70,6 +72,7 @@ def anomaly_admin_view() -> dict[str, Any]:
 
 
 def anomaly_admin_post(body: dict[str, Any], user: str) -> tuple[int, dict[str, Any]]:
+    """Settings → Unusual logs actions: save, back to defaults, check now, dry run on a device."""
     action = str(body.get("action") or "")
     if action == "save":
         ok, msg = log_anomaly.save(body.get("values") or {}, user)

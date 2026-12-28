@@ -1,4 +1,5 @@
 <script>
+  // Page arrows under the LOGS table (page n of m, how many machines).
   let { page = $bindable(0), pages = 1, total = 0 } = $props();
 </script>
 

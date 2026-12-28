@@ -122,11 +122,13 @@ def split_skill(text: str) -> tuple[dict[str, str], str]:
 
 
 def make_skill(name: str, description: str, body: str) -> str:
+    """SKILL.md text from a name, a description and the body (the header HolmesGPT reads)."""
     # json.dumps gives a valid YAML double-quoted string (escapes quotes, backslashes, newlines)
     return f"---\nname: {name}\ndescription: {json.dumps(description, ensure_ascii=False)}\n---\n\n{body.strip()}\n"
 
 
 def _norm_list(value: Any) -> list[str]:
+    """A rule value as a clean list of words (comma-separated text or a list; at most 30)."""
     if isinstance(value, str):
         value = re.split(r"[,\n;]+", value)
     out = []
@@ -138,6 +140,7 @@ def _norm_list(value: Any) -> list[str]:
 
 
 def clean_rules(rules: Any) -> dict[str, list[str]]:
+    """Rules with only the known fields and clean values."""
     rules = rules if isinstance(rules, dict) else {}
     return {k: _norm_list(rules.get(k)) for k in RULE_FIELDS if _norm_list(rules.get(k))}
 
@@ -170,6 +173,7 @@ def match_rules(rules: dict[str, list[str]], facts: dict[str, list[str]]) -> lis
 
 
 class SkillStore:
+    """Skills: the standard ones (git, read-only) plus edits and new ones (runtime/skills, with versions); builds the active folder HolmesGPT reads."""
     def __init__(self, standard_dir: str, data_dir: str) -> None:
         self.std = standard_dir
         self.data = data_dir
@@ -181,10 +185,12 @@ class SkillStore:
 
     # ---- files --------------------------------------------------------------
     def writable(self) -> bool:
+        """Can the editor save? (runtime/skills is writable)."""
         return os.path.isdir(self.data) and os.access(self.data, os.W_OK)
 
     @staticmethod
     def _write(path: str, text: str) -> None:
+        """Writes a file atomically."""
         os.makedirs(os.path.dirname(path), mode=0o755, exist_ok=True)
         tmp = f"{path}.tmp{os.getpid()}"
         with open(tmp, "w", encoding="utf-8") as fh:
@@ -194,6 +200,7 @@ class SkillStore:
 
     @staticmethod
     def _read(path: str) -> str:
+        """Reads a file ('' when missing)."""
         try:
             with open(path, encoding="utf-8") as fh:
                 return fh.read(MAX_BODY * 2)
@@ -201,6 +208,7 @@ class SkillStore:
             return ""
 
     def _names(self, base: str) -> set[str]:
+        """Skill folders (with a SKILL.md) under a base folder."""
         try:
             return {n for n in os.listdir(base) if NAME_RE.fullmatch(n) and os.path.isfile(os.path.join(base, n, "SKILL.md"))}
         except OSError:
@@ -216,6 +224,7 @@ class SkillStore:
         return {k: clean_rules(v) for k, v in raw.items() if NAME_RE.fullmatch(k) and isinstance(v, dict)}
 
     def _raw_state(self) -> dict[str, Any]:
+        """The editor state file (on/off, rules, deleted standard skills)."""
         try:
             with open(self.state_file, encoding="utf-8") as fh:
                 st = json.load(fh)
@@ -238,9 +247,11 @@ class SkillStore:
         return st
 
     def _save_state(self, st: dict[str, Any]) -> None:
+        """Saves the editor state."""
         self._write(self.state_file, json.dumps(st, ensure_ascii=False, indent=1, sort_keys=True))
 
     def _edit_state(self) -> dict[str, Any]:
+        """The editor state, for a change."""
         return self._raw_state()      # only your own rules are written back, never the defaults
 
     def _source(self, name: str) -> str:
@@ -275,6 +286,7 @@ class SkillStore:
 
     # ---- listing ---------------------------------------------------------------
     def list(self) -> list[dict[str, Any]]:
+        """Every skill with origin (standard / edited / yours), on/off, rules and size."""
         std, user = self._names(self.std), self._names(self.user)
         st = self.state()
         out = []
@@ -294,6 +306,7 @@ class SkillStore:
         return out
 
     def get(self, name: str) -> dict[str, Any]:
+        """One skill for the editor: description, body, rules, origin."""
         self._check_name(name)
         src = self._source(name)
         if not os.path.isfile(src):
@@ -308,14 +321,17 @@ class SkillStore:
                            else "standard" if std_text else "user")}
 
     def template(self, name: str = "new_skill") -> str:
+        """The body of a new skill (HolmesGPT skill structure)."""
         return NEW_SKILL_BODY.format(title=name.replace("_", " ").capitalize())
 
     # ---- changes ---------------------------------------------------------------
     def _check_name(self, name: str) -> None:
+        """A skill name is lower case letters, digits and _ (no paths)."""
         if not NAME_RE.fullmatch(name or ""):
             raise SkillError("name: small letters, digits and _ only, 2–41 characters, starting with a letter (e.g. oracle_db)")
 
     def _version(self, name: str, action: str, who: str, description: str, body: str, rules: dict[str, Any]) -> None:
+        """Keeps a version of a skill before a change (the last KEEP_VERSIONS)."""
         stamp = time.strftime("%Y%m%dT%H%M%SZ", time.gmtime())
         vdir = os.path.join(self.versions, name)
         path = os.path.join(vdir, f"{stamp}-{action}.json")
@@ -333,6 +349,7 @@ class SkillStore:
                 pass
 
     def save(self, name: str, description: str, body: str, rules: Any, who: str, new: bool = False) -> str:
+        """Saves an edited or a new skill (checked: name, size, structure)."""
         self._check_name(name)
         description = " ".join(str(description or "").split())
         body = str(body or "").replace("\r\n", "\n")
@@ -362,6 +379,7 @@ class SkillStore:
         return f"skill {name} saved — the AI uses it from the next question"
 
     def set_enabled(self, name: str, enabled: bool, who: str) -> str:
+        """Turns a skill on or off."""
         self._check_name(name)
         if not os.path.isfile(self._source(name)):
             raise SkillError(f"skill {name} does not exist")
@@ -394,6 +412,7 @@ class SkillStore:
                 if is_std else f"skill {name} deleted (it can be brought back from Versions)")
 
     def version_list(self, name: str) -> list[dict[str, Any]]:
+        """Saved versions of a skill, newest first."""
         self._check_name(name)
         vdir = os.path.join(self.versions, name)
         out = []
@@ -414,6 +433,7 @@ class SkillStore:
         return out
 
     def version_get(self, name: str, vid: str) -> dict[str, Any]:
+        """One saved version of a skill."""
         self._check_name(name)
         if not re.fullmatch(r"[0-9TZ]{16}-[a-z]+(-\d+)?", vid or ""):
             raise SkillError("unknown version")
@@ -424,6 +444,7 @@ class SkillStore:
             raise SkillError("unknown version") from exc
 
     def restore(self, name: str, vid: str, who: str) -> str:
+        """Brings a saved version back (the current one is kept as a version too)."""
         v = self.version_get(name, vid)
         exists = os.path.isfile(self._source(name))
         self.save(name, v.get("description", ""), v.get("body", ""), v.get("rules", {}), who, new=not exists)

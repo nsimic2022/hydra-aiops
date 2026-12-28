@@ -1,6 +1,5 @@
-"""Hydra portal — incident_actions: Manual actions on an incident: re-analyze, stop, dismiss, details for the chat (inc / an).
-
-Part of the portal (server.py starts it); code moved here unchanged."""
+"""Hydra portal — incident_actions: Manual actions on an incident: Re-analyze (the same question as Keep's), Stop, Dismiss (Hydra only; Zabbix
+is not changed), and the details the chat commands inc / an show."""
 from __future__ import annotations
 
 import base64
@@ -94,6 +93,7 @@ def alert_prompt(d: dict[str, Any]) -> str:
 
 
 def incident_details(event: str) -> dict[str, Any] | None:
+    """The last known state of one Zabbix event from hydra.alert_events (name, host, IP, trigger, level, times)."""
     if not (event.isascii() and event.isdigit()):
         return None
     k = "(received_at, event_time)"
@@ -126,6 +126,7 @@ def _archive_report(d: dict[str, Any], res: dict[str, Any], who: str) -> None:
 
 
 def reanalyze(event: str, who: str, skill: str = "") -> dict[str, Any]:
+    """Re-analyze: the same question as Keep's, put into the AI queue; the answer is archived like Keep's."""
     with _ASK_LOCK:
         if any(i.get("event") == event for i in _ASK_INFO.values()):
             return {"ok": False, "msg": f"event {event} is already being analyzed or waiting"}
@@ -157,6 +158,7 @@ def reanalyze(event: str, who: str, skill: str = "") -> dict[str, Any]:
 
 
 def stop_event(event: str, who: str) -> dict[str, Any]:
+    """Stops the running or waiting analysis of one event."""
     with _ASK_LOCK:
         ctls = [i["ctl"] for i in _ASK_INFO.values() if i.get("event") == event]
     if not ctls:
@@ -171,6 +173,7 @@ DISMISS_REASONS = ("dismissed", "not important", "known issue", "test", "duplica
 
 
 def dismiss(event: str, who: str, reason: str, comment: str) -> tuple[int, dict[str, Any]]:
+    """Hides an incident in Hydra (who, why, when in hydra.incident_dismissals); Zabbix is not changed."""
     d = incident_details(event)
     if d is None:
         return 404, {"error": f"event {event} is not in Hydra"}
@@ -241,6 +244,7 @@ def incident_info(event: str) -> dict[str, Any] | None:
 
 
 def ask_queue_state() -> dict[str, Any]:
+    """AI queue in short: slots, running, waiting, the oldest running (for /api/status)."""
     now = time.time()
     with _ASK_LOCK:
         active = list(_ASK_ACTIVE.values())

@@ -1,6 +1,5 @@
-"""Hydra portal — incidents: Open incidents from ClickHouse (last state per Zabbix event), silent log sources, search and saved reports.
-
-Part of the portal (server.py starts it); code moved here unchanged."""
+"""Hydra portal — incidents: Open incidents: the last state of each Zabbix event in hydra.alert_events (7 days), with the saved AI
+analysis, counts per Zabbix level, silent log sources (Log Source Alert), the 90-day search and saved reports."""
 from __future__ import annotations
 
 import json
@@ -129,12 +128,14 @@ _DISMISSED = """
 
 
 def _incident_sql(template: str) -> str:
+    """The incidents query, with or without the ACK columns and the Dismiss filter (older schemas)."""
     active = _ACTIVE_SQL.format(ack_cols=_ACK_COLS if _HAS_ACK[0] else _ACK_COLS_OLD,
                                 dismissed=_DISMISSED if _HAS_DISMISS[0] else "")
     return template.format(active=active, sev=_SEV_EXPR.replace("zs", "e.zs").replace("ks", "e.ks"))
 
 
 def _ch_rows(base: str, auth: str, template: str) -> list[dict[str, Any]] | None:
+    """Runs an incidents query as hydra_ro; on an older schema it retries without the missing columns. None = failed."""
     query = urllib.parse.urlencode({"query": _incident_sql(template)})
     ok, _code, _ms, body = http_probe(f"{base}/?{query}", headers={"Authorization": f"Basic {auth}"},
                                       max_bytes=CH_MAX_BYTES)
@@ -156,6 +157,7 @@ def _ch_rows(base: str, auth: str, template: str) -> list[dict[str, Any]] | None
 # and now it has been silent longer than the threshold. Data: hydra.log_sources (Vector, BEFORE the noise filter).
 # SILENT_LOG_MINUTES=0 turns the check off. The table does not exist → skipped quietly.
 def _silent_minutes() -> int:
+    """After how many minutes a regular log source counts as silent (SILENT_LOG_MINUTES, 0 = off)."""
     try:
         return max(0, int(ENV("SILENT_LOG_MINUTES", "60") or 60))
     except ValueError:
@@ -179,6 +181,7 @@ FORMAT JSON
 
 
 def fetch_silent_sources(base: str, auth: str) -> list[dict[str, Any]]:
+    """Devices that used to send logs and went silent → Log Source Alert cards in INCIDENTS."""
     thr = _silent_minutes()
     if thr == 0:
         return []
@@ -222,6 +225,7 @@ INCIDENTS_READ: dict[str, bool] = {"ok": True}
 
 
 def fetch_incidents(base: str, auth: str) -> tuple[list[dict[str, Any]], dict[str, int]]:
+    """The open incidents (last state of each Zabbix event, 7 days) with their analysis, counts per level, silent sources."""
     rows = _ch_rows(base, auth, _INCIDENTS_SQL)
     INCIDENTS_READ["ok"] = rows is not None
     rows = rows or []
@@ -303,6 +307,7 @@ def incidents_search(q: dict[str, str]) -> tuple[int, dict[str, Any]]:
 
 
 def incident_report(event: str) -> tuple[int, dict[str, Any]]:
+    """The saved AI analysis of one event (archive search in INCIDENTS)."""
     if not event.isdigit():
         return 400, {"error": "event id is a number"}
     rows = _ch_query("""SELECT argMax(ai_analysis, created_at) AS analysis, toUnixTimestamp(max(created_at)) AS at

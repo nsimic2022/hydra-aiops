@@ -18,10 +18,12 @@ _STATE: dict[str, Any] = {"ok": None, "msg": "", "at": 0.0, "warned": 0.0}
 
 
 def _env(name: str, default: str = "") -> str:
+    """A setting from the environment, stripped."""
     return (os.environ.get(name, "") or default).strip()
 
 
 def enabled() -> bool:
+    """Semantic memory on? (AI_MEMORY and AI_MEMORY_SEMANTIC on, and an embedding address known)."""
     if _env("AI_MEMORY", "on").lower() in ("off", "0", "false", "no"):
         return False
     return _env("AI_MEMORY_SEMANTIC", "on").lower() not in ("off", "0", "false", "no") and bool(url())
@@ -39,10 +41,12 @@ def url() -> str:
 
 
 def model() -> str:
+    """The embedding model (EMBED_MODEL, default nomic-embed-text)."""
     return _env("EMBED_MODEL", "nomic-embed-text")
 
 
 def min_similarity() -> float:
+    """Lowest similarity for a case to count as similar (AI_MEMORY_MIN_SIMILARITY, default 0.72)."""
     try:
         return min(0.99, max(0.3, float(_env("AI_MEMORY_MIN_SIMILARITY", "0.72"))))
     except ValueError:
@@ -50,6 +54,7 @@ def min_similarity() -> float:
 
 
 def _prefix(kind: str) -> str:
+    """The task prefix nomic-embed-text expects (search_document / search_query); none for other models."""
     # nomic-embed-text expects a task prefix; other models do not need one
     if "nomic" in model().lower():
         return "search_document: " if kind == "doc" else "search_query: "
@@ -103,5 +108,6 @@ def embed(texts: list[str], timeout: float = 20.0) -> list[list[float]] | None:
 
 
 def status() -> dict[str, Any]:
+    """State of the embedding client for the portal (on, address, model, last result)."""
     return {"enabled": enabled(), "url": url(), "model": model(), "ok": _STATE["ok"], "msg": _STATE["msg"],
             "checked_at": int(_STATE["at"])}

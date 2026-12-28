@@ -1,4 +1,5 @@
 <script>
+  // One chat message: who and when, the text (Markdown), the investigation steps, stars under an AI analysis.
   import Markdown from "./Markdown.svelte";
   import Steps from "./Steps.svelte";
   import Stars from "./Stars.svelte";

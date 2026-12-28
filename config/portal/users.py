@@ -1,6 +1,5 @@
-"""Hydra portal — users: Local accounts (Settings → Users) in Authelia's users.yml: list, add, reset, roles, own password.
-
-Part of the portal (server.py starts it); code moved here unchanged."""
+"""Hydra portal — users: Local accounts (Settings → Users) in Authelia's users.yml: list, add with a one-time password, reset,
+disable, delete, roles, your own password. Only the part below the marker is written; every value is quoted."""
 from __future__ import annotations
 
 import hmac
@@ -72,6 +71,7 @@ def sha512_crypt(password: str, salt: str | None = None, rounds: int = 5000) -> 
 
 
 def sha512_check(password: str, hashed: str) -> bool:
+    """Does the password match its SHA-512 crypt hash (as Authelia stores it)? Constant-time compare."""
     parts = hashed.split("$")
     if len(parts) < 4 or parts[1] != "6":
         return False
@@ -82,10 +82,12 @@ def sha512_check(password: str, hashed: str) -> bool:
 
 
 def _q(v: str) -> str:
+    """A YAML single-quoted value (' doubled), so a typed name can never become YAML structure."""
     return "'" + str(v).replace("'", "''") + "'"
 
 
 def _unq(v: str) -> str:
+    """Reads a quoted YAML value back."""
     v = v.strip()
     if len(v) >= 2 and v[0] == v[-1] == "'":
         return v[1:-1].replace("''", "'")
@@ -120,6 +122,7 @@ def _parse_users(text: str) -> dict[str, dict[str, Any]]:
 
 
 def _user_block(name: str, u: dict[str, Any]) -> str:
+    """One user as users.yml lines (every value quoted)."""
     lines = [f"  {name}:", f"    disabled: {'true' if u.get('disabled') else 'false'}",
              f"    displayname: {_q(u.get('displayname') or name)}", f"    password: {_q(u['password'])}",
              f"    email: {_q(u.get('email') or '')}", "    groups:"]
@@ -128,6 +131,7 @@ def _user_block(name: str, u: dict[str, Any]) -> str:
 
 
 def users_local() -> bool:
+    """Local accounts mode (no Active Directory connected)?"""
     return not ENV("LDAP_URL", "")
 
 
@@ -144,12 +148,14 @@ def _read_users() -> tuple[str, dict[str, dict[str, Any]], dict[str, dict[str, A
 
 
 def _write_users(head: str, portal: dict[str, dict[str, Any]]) -> None:
+    """Writes users.yml in place (Authelia watches that file): the part above the marker unchanged, then the portal users."""
     body = "".join(_user_block(n, u) for n, u in sorted(portal.items()))
     with open(USERS_FILE, "w", encoding="utf-8") as fh:   # in place: the same file Authelia watches
         fh.write(head + body)
 
 
 def _role_groups(role: str) -> list[str]:
+    """The groups of a role: super admin = all three, admin = admins + users, user = users."""
     users = ENV("LDAP_USERS_GROUP", "") or "Hydra-Users"
     admins = ENV("LDAP_ADMINS_GROUP", "") or "Hydra-Admins"
     supers = ENV("HYDRA_SUPERADMINS_GROUP", "") or "Hydra-SuperAdmins"
@@ -157,6 +163,7 @@ def _role_groups(role: str) -> list[str]:
 
 
 def _role_of(groups: list[str]) -> str:
+    """The role of a user from its groups."""
     g = [x.lower() for x in groups]
     if (ENV("HYDRA_SUPERADMINS_GROUP", "") or "Hydra-SuperAdmins").lower() in g:
         return "superadmin"
@@ -166,6 +173,7 @@ def _role_of(groups: list[str]) -> str:
 
 
 def users_list(me: str = "") -> dict[str, Any]:
+    """Settings → Users: built-in and portal accounts with role and state; in AD mode the groups only."""
     info: dict[str, Any] = {"mode": "local" if users_local() else "ad",
                             "groups": {"superadmin": ENV("HYDRA_SUPERADMINS_GROUP", "") or "Hydra-SuperAdmins",
                                        "admin": ENV("LDAP_ADMINS_GROUP", "") or "Hydra-Admins",
@@ -185,6 +193,7 @@ def users_list(me: str = "") -> dict[str, Any]:
 
 
 def users_action(body: dict[str, Any], who: str) -> tuple[int, dict[str, Any]]:
+    """Settings → Users actions: add (one-time password), reset, disable / enable, delete, role (checked input)."""
     if not users_local():
         return 409, {"error": "Active Directory is connected — users are managed in AD (groups shown here)"}
     action = str(body.get("action") or "")
@@ -244,6 +253,7 @@ ADMIN_PW_MARKER = "# ADMIN PASSWORD SET IN THE PORTAL"   # install.sh keeps the 
 
 
 def change_own_password(who: str, old: str, new: str) -> tuple[int, dict[str, Any]]:
+    """Changes the signed-in user's own password (old password checked; local accounts)."""
     if not users_local():
         return 409, {"error": "passwords are changed in Active Directory"}
     if len(new) < 10:

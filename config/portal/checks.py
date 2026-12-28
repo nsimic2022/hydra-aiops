@@ -1,6 +1,5 @@
-"""Hydra portal — checks: Component checks and the status round every REFRESH_SECONDS (what /api/status answers).
-
-Part of the portal (server.py starts it); code moved here unchanged."""
+"""Hydra portal — checks: Component checks and the status round every REFRESH_SECONDS: what /api/status answers (map, tiles, WEB
+cards, incidents). Checks change nothing; checks of other servers run at most once a minute."""
 from __future__ import annotations
 
 import base64
@@ -53,6 +52,7 @@ from zabbix_sync import (
 # Checks of the individual components (state: ok | warn | down | disabled)
 # -----------------------------------------------------------------------------
 def probe_zabbix() -> dict[str, Any]:
+    """Zabbix API reachable? (apiinfo.version, no token needed)."""
     url = ENV("ZABBIX_API_URL", "")
     if not url:
         return result("disabled", "not configured")
@@ -70,6 +70,7 @@ def probe_zabbix() -> dict[str, Any]:
 
 
 def probe_http_service(url: str, ok_codes: tuple[int, ...] = (200,), label: str = "") -> dict[str, Any]:
+    """A service answers on its HTTP address with one of the expected codes."""
     ok, code, ms, _ = http_probe(url, ok_codes=ok_codes)
     if ok:
         return result("ok", label or f"HTTP {code}", ms)
@@ -77,6 +78,7 @@ def probe_http_service(url: str, ok_codes: tuple[int, ...] = (200,), label: str 
 
 
 def probe_vllm() -> dict[str, Any]:
+    """The AI server answers /v1/models and has the configured model loaded."""
     base = ENV("AI_LLM_BASE_URL", "").rstrip("/")
     model = ENV("AI_LLM_MODEL", "")
     if not base:
@@ -100,6 +102,7 @@ def probe_vllm() -> dict[str, Any]:
 
 
 def probe_netbox() -> dict[str, Any]:
+    """NetBox answers: the external one by its API, the local container by its login page."""
     if NETBOX_MODE == "external":
         url = ENV("NETBOX_URL", "").rstrip("/") + "/api/status/"
         ok, code, ms, _ = http_probe(url, ok_codes=(200, 401, 403), verify=_env_bool("NETBOX_VERIFY_SSL"))
@@ -108,6 +111,7 @@ def probe_netbox() -> dict[str, Any]:
 
 
 def probe_tcp_service(host: str, port: int, label: str) -> dict[str, Any]:
+    """A service accepts TCP connections (for services without an HTTP health page)."""
     ok, ms = tcp_probe(host, port)
     return result("ok", label, ms) if ok else result("down", f"{host}:{port} unreachable", ms)
 
@@ -117,6 +121,7 @@ SIEM_ENABLED = ENV("SIEM_ENABLED", "false").lower() == "true" and bool(ENV("SIEM
 
 
 def probe_siem() -> dict[str, Any]:
+    """The optional SIEM endpoint accepts connections (Vector keeps the logs in its buffer when not)."""
     endpoint = ENV("SIEM_ENDPOINT", "")
     host, _, port = endpoint.rpartition(":")
     if not host or not port.isdigit():
@@ -127,6 +132,7 @@ def probe_siem() -> dict[str, Any]:
 
 
 def probe_ldap() -> dict[str, Any]:
+    """Active Directory reachable on its LDAP / LDAPS port."""
     url = urllib.parse.urlparse(ENV("LDAP_URL", ""))
     if not url.hostname:
         return result("disabled", "not configured")
@@ -163,6 +169,7 @@ FORMAT JSON
 
 
 def probe_clickhouse() -> tuple[dict[str, Any], dict[str, Any], tuple[list[dict[str, Any]], dict[str, int]]]:
+    """ClickHouse answers and hydra_ro can read: the live numbers and the open incidents in one round."""
     host = ENV("CLICKHOUSE_HOST", "")
     port = ENV("CLICKHOUSE_HTTP_PORT", "8123")
     if not host:
@@ -189,6 +196,7 @@ def probe_clickhouse() -> tuple[dict[str, Any], dict[str, Any], tuple[list[dict[
 # List of components — ui/src/pipeline/nodes.js uses the same identifiers
 # -----------------------------------------------------------------------------
 def tool_urls() -> dict[str, str]:
+    """Web addresses of the tools for the WEB cards and the map (only those installed)."""
     netbox_web = ENV("NETBOX_WEB_URL", "") or f"https://netbox.{DOMAIN}"
     urls = {
         "zabbix": ENV("ZABBIX_WEB_URL", ""),
@@ -210,6 +218,7 @@ _EXT_CACHE: dict[str, tuple[float, dict[str, Any]]] = {}
 
 
 def _every_minute(name: str, fn):
+    """Wraps a check of ANOTHER server so it runs at most once a minute while it is ok."""
     def run() -> dict[str, Any]:
         hit = _EXT_CACHE.get(name)
         if hit and time.monotonic() - hit[0] < EXTERNAL_PROBE_SECONDS and hit[1].get("state") == "ok":
@@ -221,6 +230,7 @@ def _every_minute(name: str, fn):
 
 
 def incidents_error(ch: dict[str, Any]) -> str:
+    """Why Hydra cannot see the incidents now ('' when it can) — shown at the top of INCIDENTS."""
     if ch.get("state") == "disabled":
         return "ClickHouse is not configured (CLICKHOUSE_HOST), so Hydra cannot read the alerts."
     if ch.get("state") != "ok":
@@ -231,6 +241,7 @@ def incidents_error(ch: dict[str, Any]) -> str:
 
 
 def collect() -> dict[str, Any]:
+    """One status round: every component check in parallel, numbers, incidents, AI queue, sync and Drain3 state."""
     started = time.monotonic()
     probes: dict[str, Any] = {
         "zabbix": probe_zabbix,
@@ -327,6 +338,7 @@ def collect() -> dict[str, Any]:
 
 
 def refresher() -> None:
+    """Background loop: a status round every REFRESH_SECONDS, then stop analyses of alerts closed in Zabbix."""
     while True:
         try:
             snap = collect()

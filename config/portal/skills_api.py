@@ -1,6 +1,5 @@
-"""Hydra portal — skills_api: Skill editor (Settings → Skills) and the rule-based skill choice for an alert.
-
-Part of the portal (server.py starts it); code moved here unchanged."""
+"""Hydra portal — skills_api: Rule-based skill choice: facts about an alert (Zabbix host groups, templates, tags, alert name, inventory)
+matched with the skill rules; the editor's files are turned into the active folder HolmesGPT reads."""
 from __future__ import annotations
 
 import os
@@ -31,6 +30,7 @@ _FACTS_LOCK = threading.Lock()
 
 
 def _zbx_host_facts(hostid: str) -> dict[str, list[str]]:
+    """Host groups, templates and tags of a Zabbix host (read-only API, cached 5 min) for the skill rules."""
     with _FACTS_LOCK:
         hit = _FACTS_CACHE.get(hostid)
         if hit and time.time() - hit[0] < 300:

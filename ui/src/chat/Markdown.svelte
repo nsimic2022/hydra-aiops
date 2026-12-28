@@ -1,4 +1,5 @@
 <script>
+  // Draws an AI answer from lib/markdown.js blocks (headings, lists, tables, code) as text nodes — no HTML.
   import { parse } from "../lib/markdown.js";
   import Inline from "./Inline.svelte";
   import CopyButton from "../CopyButton.svelte";

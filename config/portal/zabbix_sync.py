@@ -1,6 +1,5 @@
-"""Hydra portal — zabbix_sync: Zabbix stays the source of truth: read-only sync of problems into Keep, closing analyses of closed problems.
-
-Part of the portal (server.py starts it); code moved here unchanged."""
+"""Hydra portal — zabbix_sync: Zabbix stays the source of truth: a read-only sync (*.get with the hydra-read token) sends Keep what the
+webhook missed (new, resolved, ACK / suppress changes), at start, on a timer, by a button or hydra zabbix sync."""
 from __future__ import annotations
 
 import json
@@ -49,6 +48,7 @@ _SYNC_STATE: dict[str, Any] = {"at": 0, "ok": None, "msg": "not run yet", "added
 
 
 def _sync_minutes() -> int:
+    """How often the portal syncs with Zabbix (ZABBIX_SYNC_MINUTES, 0 = only by hand)."""
     try:
         return max(0, int(ENV("ZABBIX_SYNC_MINUTES", "5") or 5))
     except ValueError:
@@ -64,6 +64,7 @@ def _sync_min_severity() -> int:
 
 
 def zbx_api(method: str, params: dict[str, Any]) -> Any:
+    """One read-only Zabbix API call (*.get) with the hydra-read token."""
     url = ENV("ZABBIX_API_URL", "")
     token = read_secret("zabbix_api_token")
     if not url or not token:
@@ -97,6 +98,7 @@ def hydra_alert_states(ids: list[str] | None = None) -> dict[str, dict[str, Any]
 
 
 def _keep_send(payload: dict[str, Any]) -> None:
+    """Sends one alert event to Keep, as the Zabbix webhook would have."""
     req = urllib.request.Request(KEEP_ZABBIX_URL, data=json.dumps(payload).encode(),
                                  headers={"Content-Type": "application/json", "X-API-KEY": read_secret("keep_zabbix_api_key")})
     with urllib.request.urlopen(req, timeout=20) as resp:
@@ -130,6 +132,7 @@ def _event_details(ids: list[str]) -> dict[str, dict[str, Any]]:
 
 
 def _sync_payload(eid: str, d: dict[str, Any], status: str, action: str, ack: bool, when: float) -> dict[str, Any]:
+    """The webhook message for a problem found by the sync (new, resolved, ACK or suppress changed)."""
     sev = SEV_NAMES[min(max(d["severity"], 0), 5)]
     return {"id": eid, "triggerId": d["objectid"], "name": d["name"], "service": d["host"], "hostName": d["hostname"],
             "hostIp": d["ip"], "severity": sev, "zabbixSeverity": sev, "status": status,
@@ -141,6 +144,7 @@ def _sync_payload(eid: str, d: dict[str, Any], status: str, action: str, ack: bo
 
 
 def zabbix_sync(trigger: str) -> dict[str, Any]:
+    """One sync with Zabbix (start, timer, button, hydra zabbix sync); never two at once, the button at most every 30 s."""
     if trigger.startswith("button") and time.time() - int(_SYNC_STATE.get("at") or 0) < 30:
         return dict(_SYNC_STATE, msg=f"{_SYNC_STATE.get('msg', '')} (synced less than 30 s ago)")
     if not _SYNC_LOCK.acquire(blocking=False):
@@ -160,6 +164,7 @@ def zabbix_sync(trigger: str) -> dict[str, Any]:
 
 
 def _zabbix_sync() -> dict[str, Any]:
+    """Compares Zabbix's open problems with Hydra's and sends Keep what the webhook missed."""
     if not ENV("ZABBIX_API_URL", "") or not read_secret("zabbix_api_token"):
         return {"ok": False, "msg": "Zabbix API URL or read-only token is not set"}
     known = hydra_alert_states()
@@ -219,6 +224,7 @@ def _zabbix_sync() -> dict[str, Any]:
 
 
 def sync_loop() -> None:
+    """Background loop: a sync at start, then every ZABBIX_SYNC_MINUTES."""
     time.sleep(60)                     # first sync one minute after start (Keep/ClickHouse are up)
     while True:
         if _sync_minutes() > 0:

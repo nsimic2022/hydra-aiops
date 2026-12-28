@@ -30,10 +30,12 @@ class InventoryError(ValueError):
 
 
 def _norm(s: str) -> str:
+    """Header name for matching: lower case, letters and digits only."""
     return re.sub(r"[^a-z0-9#]", "", str(s).lower())
 
 
 def _local(tag: str) -> str:
+    """XML tag without its namespace."""
     return tag.rsplit("}", 1)[-1]
 
 
@@ -41,6 +43,7 @@ def _local(tag: str) -> str:
 # .xlsx reader (zip + XML), only the sheets that are needed
 # -----------------------------------------------------------------------------
 def _xml_open(zf: zipfile.ZipFile, name: str):
+    """Opens an XML file inside the .xlsx; refuses DOCTYPE / ENTITY (no entity attacks)."""
     fh = zf.open(name)
     head = fh.peek(4096)[:4096] if hasattr(fh, "peek") else b""
     if b"<!DOCTYPE" in head or b"<!ENTITY" in head:
@@ -49,6 +52,7 @@ def _xml_open(zf: zipfile.ZipFile, name: str):
 
 
 def _cell_index(ref: str) -> int:
+    """Excel cell reference → column index (B7 → 1)."""
     n = 0
     for ch in ref:
         if ch.isalpha():
@@ -59,6 +63,7 @@ def _cell_index(ref: str) -> int:
 
 
 class Xlsx:
+    """A minimal .xlsx reader (zip + XML, standard library only): sheet names and rows, streamed, with size limits."""
     def __init__(self, data: bytes) -> None:
         try:
             self.zf = zipfile.ZipFile(io.BytesIO(data))
@@ -91,9 +96,11 @@ class Xlsx:
                     el.clear()
 
     def names(self) -> list[str]:
+        """Sheet names of the workbook."""
         return list(self.sheets)
 
     def rows(self, sheet: str) -> Iterator[list[str]]:
+        """Rows of one sheet as lists of text, read row by row (shared strings resolved)."""
         path = self.sheets[sheet]
         count = 0
         for _ev, el in ET.iterparse(_xml_open(self.zf, path)):
@@ -130,6 +137,7 @@ class Xlsx:
 
 
 def _csv_rows(data: bytes) -> list[list[str]]:
+    """Rows of a CSV file; the encoding (UTF-8, cp1250, Latin-1) and the separator are detected."""
     for enc in ("utf-8-sig", "cp1250", "latin-1"):
         try:
             text = data.decode(enc)
@@ -161,6 +169,7 @@ class Table:
         self.rows = it
 
     def col(self, *names: str) -> int:
+        """Index of the first column whose header is one of these names (-1 = none)."""
         for n in names:
             if n in self.head:
                 return self.head.index(n)
@@ -168,10 +177,12 @@ class Table:
 
 
 def _get(row: list[str], i: int) -> str:
+    """One cell of a row as stripped text ('' when the column is missing)."""
     return row[i].strip() if 0 <= i < len(row) else ""
 
 
 def _int(s: str) -> int:
+    """A number from a cell ('1,024 MB' → 1024); 0 when there is none."""
     try:
         return max(0, int(float(str(s).replace(",", "").replace(" ", "") or 0)))
     except ValueError:
@@ -179,14 +190,17 @@ def _int(s: str) -> int:
 
 
 def _split_list(s: str) -> list[str]:
+    """'a, b; c' → ['a', 'b', 'c']."""
     return [x for x in re.split(r"[,;\s]+", s or "") if x]
 
 
 def _ipv4s(s: str) -> list[str]:
+    """Only the IPv4 addresses of a list."""
     return [x for x in _split_list(s) if re.fullmatch(r"\d{1,3}(\.\d{1,3}){3}", x)]
 
 
 def _date(s: str) -> str:
+    """A date from a cell (Excel serial number or a common text format) as YYYY-MM-DD."""
     s = (s or "").strip()
     if not s:
         return ""
@@ -203,6 +217,7 @@ def _date(s: str) -> str:
 
 
 def _empty(kind: str) -> dict[str, Any]:
+    """An empty inventory record of one kind."""
     rec: dict[str, Any] = {f: "" for f in FIELDS}
     for f in INT_FIELDS:
         rec[f] = 0
@@ -218,6 +233,7 @@ def _empty(kind: str) -> dict[str, Any]:
 # vInfo (VMs, required), vNetwork (IPs/MACs), vSnapshot, vTools, vHost (ESXi), vDatastore.
 # -----------------------------------------------------------------------------
 def _parse_rvtools(x: Xlsx, sheets: dict[str, str], filename: str) -> tuple[str, list[dict[str, Any]], list[str]]:
+    """RVTools export → VMs, ESXi hosts and datastores with IPs, snapshots, VMware Tools, where they run."""
     warn: list[str] = []
 
     def table(name: str) -> Table | None:
@@ -344,6 +360,7 @@ DEVICE_COLS: dict[str, tuple[str, ...]] = {
 
 
 def _header_row(rows: list[list[str]]) -> int:
+    """Which of the first rows is the header (the one with a device-name column)."""
     for i, r in enumerate(rows[:10]):
         normed = {_norm(c) for c in r}
         if normed & set(DEVICE_COLS["name"]):
@@ -353,6 +370,7 @@ def _header_row(rows: list[list[str]]) -> int:
 
 
 def _parse_devices(rows: list[list[str]], filename: str) -> tuple[str, list[dict[str, Any]], list[str]]:
+    """Any device list (Excel or CSV with a header row) → device records."""
     t = Table(rows, _header_row(rows))
     cols = {k: t.col(*v) for k, v in DEVICE_COLS.items()}
     out = []
@@ -372,6 +390,7 @@ def _parse_devices(rows: list[list[str]], filename: str) -> tuple[str, list[dict
 
 
 def _stem(filename: str) -> str:
+    """File name without folder and extension (part of the import scope)."""
     base = re.split(r"[\\/]", filename or "list")[-1]
     return (re.sub(r"\.(xlsx|xlsm|csv|txt)$", "", base, flags=re.I) or "list").lower()[:120]
 
@@ -419,11 +438,13 @@ KIND_ORDER = {"vm": 0, "esxi": 1, "device": 2, "datastore": 3}
 
 
 def _short(name: str) -> str:
+    """Host name without the domain (an IP stays as it is), for matching."""
     n = name.lower().strip()
     return n if re.fullmatch(r"\d{1,3}(\.\d{1,3}){3}", n) else n.split(".")[0]
 
 
 class Index:
+    """The inventory in memory: find a host by name or IP, the card line and the AI context."""
     def __init__(self, records: list[dict[str, Any]], imports: list[dict[str, Any]]) -> None:
         self.records = records
         self.imports = imports
@@ -444,12 +465,14 @@ class Index:
                 self.datastores[r["name"].lower()] = r
 
     def counts(self) -> dict[str, int]:
+        """How many VMs, ESXi hosts, datastores and devices are loaded."""
         out = {"vm": 0, "esxi": 0, "datastore": 0, "device": 0}
         for r in self.records:
             out[r["kind"]] = out.get(r["kind"], 0) + 1
         return out
 
     def find(self, host: str = "", ip: str = "") -> dict[str, Any] | None:
+        """The record of a host, by name (with or without domain) or by IP."""
         for k in (host.lower().strip(), _short(host) if host else "", ip.strip()):
             hits = self.keys.get(k) if k else None
             if hits:
@@ -457,6 +480,7 @@ class Index:
         return None
 
     def _ds_text(self, name: str) -> str:
+        """A datastore with its free space, for the AI context."""
         d = self.datastores.get(name.lower())
         if not d or not d.get("capacity_mib"):
             return name
@@ -464,6 +488,7 @@ class Index:
         return f"{name} {used}% used ({d['free_mib'] // 1024} GiB free of {d['capacity_mib'] // 1024} GiB)"
 
     def card_line(self, host: str, ip: str = "") -> str:
+        """One short line for the incident card: what the host is and where it runs."""
         r = self.find(host, ip)
         if r is None:
             return ""

@@ -180,6 +180,7 @@ Active Directory, the Zabbix read-only account and webhook, the offline bundle, 
 | [ZABBIX_INTEGRATION.md](docs/ZABBIX_INTEGRATION.md) | Zabbix ↔ Keep ↔ Hydra: read-only account, media type, actions, sync |
 | [ZABBIX_ANOMALY_TRIGGERS.md](docs/ZABBIX_ANOMALY_TRIGGERS.md) | Unusual metrics in Zabbix: ready trigger recipes |
 | [ARCHITECTURE.md](docs/ARCHITECTURE.md) | Diagrams, flows, port tables, read-only guarantees |
+| [CODE_MAP.md](docs/CODE_MAP.md) | What every file, function and route of the code does and where it is used (generated from the code) |
 | [REFERENCE.md](docs/REFERENCE.md) | Servers, components, the `hydra` command, security measures, daily operation, repository layout |
 | [TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md) | Common problems with exact steps to fix them |
 | [TESTING.md](docs/TESTING.md) | `hydra selftest`: what is checked and how |

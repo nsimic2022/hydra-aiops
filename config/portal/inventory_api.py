@@ -1,6 +1,5 @@
-"""Hydra portal — inventory_api: Inventory pipeline stage: RVTools / device list imports in ClickHouse, the in-memory index, AI context.
-
-Part of the portal (server.py starts it); code moved here unchanged."""
+"""Hydra portal — inventory_api: Inventory pipeline stage: RVTools exports and device lists (Settings → Inventory) stored in ClickHouse,
+kept in memory as an index, added to the incident cards and to every AI question about an alert."""
 from __future__ import annotations
 
 import base64
@@ -104,6 +103,7 @@ def inventory_load() -> None:
 
 
 def inventory_loop() -> None:
+    """Background loop: reloads the inventory from ClickHouse every INVENTORY_RELOAD_S."""
     time.sleep(5)
     while True:
         try:
@@ -114,11 +114,13 @@ def inventory_loop() -> None:
 
 
 def inventory_index() -> Any:
+    """The inventory in memory (an index by host name and IP)."""
     with _INV_LOCK:
         return _INV["index"]
 
 
 def inventory_import(data: bytes, filename: str, who: str) -> tuple[int, dict[str, Any]]:
+    """Imports an uploaded RVTools export or device list into ClickHouse and reloads the index."""
     try:
         parsed = inv_mod.parse(data, filename)
     except inv_mod.InventoryError as exc:
@@ -142,6 +144,7 @@ def inventory_import(data: bytes, filename: str, who: str) -> tuple[int, dict[st
 
 
 def inventory_remove(scope: str, who: str) -> tuple[int, dict[str, Any]]:
+    """Removes one import from the current inventory (its history stays in ClickHouse)."""
     idx = inventory_index()
     if not any(i["scope"] == scope for i in idx.imports):
         return 404, {"error": f"no current import with scope {scope}"}
@@ -155,6 +158,7 @@ def inventory_remove(scope: str, who: str) -> tuple[int, dict[str, Any]]:
 
 
 def inventory_summary() -> dict[str, Any]:
+    """Settings → Inventory: counts, imports, history, limits."""
     with _INV_LOCK:
         idx, err, loaded, history = _INV["index"], _INV["error"], _INV["loaded"], _INV["history"]
     return {"error": err, "loaded_ts": int(loaded), "max_age_days": INVENTORY_MAX_AGE_DAYS, "imports": idx.imports,
@@ -163,6 +167,7 @@ def inventory_summary() -> dict[str, Any]:
 
 
 def probe_inventory() -> dict[str, Any]:
+    """The INVENTORY block on the map: what is loaded and how old the oldest import is."""
     with _INV_LOCK:
         idx, err = _INV["index"], _INV["error"]
     if not idx.imports:
@@ -177,6 +182,7 @@ def probe_inventory() -> dict[str, Any]:
 
 
 def inventory_context(host: str, ip: str) -> str:
+    """The 'Inventory' section added to an AI question: where the host runs, neighbours with open alerts."""
     idx = inventory_index()
     if not idx.records or not (host or ip):
         return ""
@@ -185,6 +191,7 @@ def inventory_context(host: str, ip: str) -> str:
 
 
 def with_inventory(incidents: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Adds the inventory line ('Runs on …') to each incident card."""
     idx = inventory_index()
     if not idx.records:
         return incidents

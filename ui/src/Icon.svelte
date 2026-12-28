@@ -1,4 +1,5 @@
 <script>
+  // One icon from lib/icons.js (static SVG paths, never data from the server).
   import { ICONS } from "./lib/icons.js";
   let { name } = $props();
 </script>

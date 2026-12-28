@@ -1,6 +1,5 @@
-"""Hydra portal — logs_api: LOGS tab: machines, records, lines and context (read-only, typed text only as query parameters).
-
-Part of the portal (server.py starts it); code moved here unchanged."""
+"""Hydra portal — logs_api: LOGS tab: one row per machine (what is suspicious, when, how many) and the details of one machine.
+Read-only (hydra_ro); typed text only as query parameters."""
 from __future__ import annotations
 
 import time
@@ -23,6 +22,7 @@ from unusual import (
 # LOGS tab and the incident search (read-only, hydra_ro; typed text only as query parameters)
 # -----------------------------------------------------------------------------
 def _qs(path: str) -> dict[str, str]:
+    """Query string of a request as a dict (first value of each name)."""
     return {k: v[0] for k, v in urllib.parse.parse_qs(urllib.parse.urlsplit(path).query).items() if v}
 
 

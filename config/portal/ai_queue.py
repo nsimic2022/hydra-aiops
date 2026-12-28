@@ -1,6 +1,5 @@
-"""Hydra portal — ai_queue: The AI queue: one place for every HolmesGPT question (chat, Keep alert, test), slots, stop, outcome per event.
-
-Part of the portal (server.py starts it); code moved here unchanged."""
+"""Hydra portal — ai_queue: The AI queue: every HolmesGPT question (chat, Keep alert, test, Re-analyze) waits here for one of
+HOLMES_MAX_PARALLEL slots; it can always be stopped; the outcome per Zabbix event is remembered."""
 from __future__ import annotations
 
 import re
@@ -82,6 +81,7 @@ _ASK_INFO: dict[int, dict[str, Any]] = {}
 
 
 def new_ctl() -> dict[str, Any]:
+    """Control of one AI question: its HTTP response, 'client gone' / 'done' events, stop reason, start time."""
     return {"resp": None, "gone": threading.Event(), "done": threading.Event(),
             "last": time.time(), "wlock": threading.Lock(), "stopped": "", "t_run": 0.0}
 
@@ -97,6 +97,7 @@ def stop_ctl(ctl: dict[str, Any], reason: str) -> None:
 
 
 def ask_register(kind: str, what: str, ctl: dict[str, Any], event: str = "") -> int:
+    """Puts a question into the AI queue (waiting) and returns its number."""
     with _ASK_LOCK:
         _ASK_SEQ[0] += 1
         me = _ASK_SEQ[0]
@@ -106,6 +107,7 @@ def ask_register(kind: str, what: str, ctl: dict[str, Any], event: str = "") -> 
 
 
 def ask_running(me: int, ctl: dict[str, Any]) -> None:
+    """The question got a HolmesGPT slot: waiting → running."""
     ctl["t_run"] = time.time()
     with _ASK_LOCK:
         _ASK_WAITING.pop(me, None)
@@ -113,6 +115,7 @@ def ask_running(me: int, ctl: dict[str, Any]) -> None:
 
 
 def ask_finished(me: int) -> None:
+    """The question left the queue; a stopped one is written to the portal log with who/why."""
     with _ASK_LOCK:
         _ASK_WAITING.pop(me, None)
         _ASK_ACTIVE.pop(me, None)
@@ -145,6 +148,7 @@ def socket_closed(sock: Any) -> bool:
 
 
 def _holmes_headers() -> dict[str, str]:
+    """Headers for HolmesGPT, with its API key (secrets/holmes_api_key)."""
     headers = {"Content-Type": "application/json"}
     key = read_secret("holmes_api_key")
     if key:
@@ -159,6 +163,7 @@ _VERDICT_RE = re.compile(r"(?im)^\W*verdict\W*[:\-]\s*\W*(non[- ]?conclusive|inc
 
 
 def ai_result(event: str, state: str, msg: str = "", log: list[str] | None = None) -> None:
+    """Remembers how the last analysis of a Zabbix event ended (state, reason, AI log); the last 500 are kept."""
     with _ASK_LOCK:
         _AI_RESULT[event] = {"state": state, "at": int(time.time()), "msg": msg[:700], "log": list(log or [])[-80:]}
         for k in sorted(_AI_RESULT, key=lambda k: _AI_RESULT[k]["at"])[:-500]:

@@ -1,7 +1,5 @@
 #!/usr/bin/env python3
-"""
-Hydra AIOps — portal and read-only status API
-=============================================
+"""Hydra AIOps portal: starts the background loops and the HTTP server (the code is in the files next to this one).
 
 * Serves the portal (static/index.html, app.css and the Svelte app ui/hydra-ui.js built from ui/): incidents, AI chat, system map.
 * /api/status returns the state of all components and a few live numbers.
@@ -53,6 +51,7 @@ from zabbix_sync import (
 
 
 def main() -> None:
+    """Starts the background loops (status, Zabbix sync, inventory, skills, unusual logs, vectors) and the HTTP server."""
     threading.Thread(target=refresher, name="refresher", daemon=True).start()
     threading.Thread(target=sync_loop, name="zabbix-sync", daemon=True).start()
     threading.Thread(target=inventory_loop, name="inventory", daemon=True).start()

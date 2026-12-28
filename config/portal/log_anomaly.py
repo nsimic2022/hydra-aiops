@@ -48,6 +48,7 @@ _DEFAULTS = {"on": True, "every_min": 10, "days": 7, "new_sev": 4, "surge_ratio"
 
 
 def _store_path() -> str:
+    """Where the Settings card saves its values (runtime/portal/log_anomaly.json)."""
     return os.path.join(os.environ.get("PORTAL_DATA_DIR", "/hydra/portal-data"), "log_anomaly.json")
 
 
@@ -76,6 +77,7 @@ def _clean(key: str, value: Any) -> Any:
 
 
 def env_defaults() -> dict[str, Any]:
+    """The values from .env (LOG_ANOMALY_*), checked and limited — the defaults of the Settings card."""
     out = dict(_DEFAULTS)
     for key, (env_name, _kind, _lo, _hi) in FIELDS.items():
         raw = os.environ.get(env_name, "")
@@ -89,6 +91,7 @@ def env_defaults() -> dict[str, Any]:
 
 
 def stored() -> dict[str, Any]:
+    """What the Settings card saved (values, who, when, history); {} when nothing."""
     try:
         with open(_store_path(), encoding="utf-8") as fh:
             data = json.load(fh)
@@ -110,6 +113,7 @@ def settings() -> dict[str, Any]:
 
 
 def _write(data: dict[str, Any]) -> None:
+    """Saves the Settings card values atomically (temp file, then rename)."""
     path = _store_path()
     os.makedirs(os.path.dirname(path), exist_ok=True)
     fd, tmp = tempfile.mkstemp(dir=os.path.dirname(path), prefix=".la-")
@@ -143,6 +147,7 @@ def save(values: dict[str, Any], user: str) -> tuple[bool, str]:
 
 
 def reset(user: str) -> tuple[bool, str]:
+    """Back to the defaults from .env (kept in the history)."""
     data = stored()
     hist = (data.get("history") or [])[-19:]
     hist.append({"at": int(time.time()), "by": user, "action": "reset", "changed": sorted((data.get("values") or {}).keys())})
@@ -203,12 +208,14 @@ WHERE minute > now() - INTERVAL 1 DAY AND has(splitByChar(',', {hosts:String}), 
 
 
 def _kind_of(r: dict[str, Any]) -> str:
+    """new (never before), surge (far more than usual) or stop (a regular record went missing)."""
     if int(r["recent"]) == 0:
         return "stop"
     return "new" if int(r["base"]) == 0 else "surge"
 
 
 def _drain(sim_th: float | None = None) -> Drain:
+    """A Drain3 template miner with the current similarity setting."""
     return Drain(depth=4, sim_th=float(sim_th if sim_th is not None else settings()["sim_th"]), max_children=100)
 
 
@@ -297,6 +304,7 @@ def detect(query: Query, now: float | None = None) -> dict[str, Any]:
 
 
 def short(text: str, n: int) -> str:
+    """Text cut to n characters with '…'."""
     return text if len(text) <= n else text[: n - 1] + "…"
 
 
@@ -346,10 +354,12 @@ GROUP BY host ORDER BY host LIMIT 5000 FORMAT JSON
 
 
 def preview_hosts(query: Query) -> list[dict[str, Any]]:
+    """Devices with logs in the last day (for the dry run list)."""
     return [{"host": r["host"], "lines": int(r.get("lines") or 0)} for r in (query(_HOSTS_SQL, None) or [])]
 
 
 def preview(query: Query, host: str, sim_th: float) -> dict[str, Any]:
+    """Dry run on one device: its last 24 h of records grouped by Drain3 with a chosen similarity."""
     rows = query(_PREVIEW_SQL, {"host": host})
     if rows is None:
         return {"ok": False, "msg": "ClickHouse is not available"}

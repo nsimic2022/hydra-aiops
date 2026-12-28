@@ -1,4 +1,5 @@
 <script>
+  // A COPY button: puts a text (a query, a result, an answer) on the clipboard and says it did.
   import { copyText } from "./lib/api.js";
   let { text, label = "COPY" } = $props();
   let shown = $state("");

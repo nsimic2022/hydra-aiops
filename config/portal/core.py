@@ -1,6 +1,6 @@
-"""Hydra portal — core: Settings from the environment, secrets, TLS, HTTP/TCP probes, ClickHouse helpers, roles, the status round.
-
-Part of the portal (server.py starts it); code moved here unchanged."""
+"""Hydra portal — core: Shared base of the portal: settings from the environment, Docker secrets, TLS with the internal CAs,
+HTTP/TCP probes, ClickHouse queries (always with {name:Type} parameters), user roles from Authelia's headers,
+and the status round (read it through snapshot(), never keep a copy)."""
 from __future__ import annotations
 
 import base64
@@ -37,6 +37,7 @@ CLICKHOUSE_MODE = ENV("CLICKHOUSE_MODE", "external")
 
 
 def _env_bool(name: str, default: bool = True) -> bool:
+    """A true/false setting from the environment; anything but 'false' counts as true."""
     return ENV(name, "true" if default else "false").lower() != "false"
 
 
@@ -53,6 +54,7 @@ def read_secret(name: str) -> str:
 # TLS: system CAs + internal CAs from certs/trusted/ (AD, Zabbix, external NetBox)
 # -----------------------------------------------------------------------------
 def build_ssl_context(verify: bool) -> ssl.SSLContext:
+    """TLS context: the system CAs plus the internal CAs from certs/trusted/; verify=False only when a setting asks for it."""
     if not verify:
         ctx = ssl.create_default_context()
         ctx.check_hostname = False
@@ -99,6 +101,7 @@ def http_probe(url: str, *, ok_codes: tuple[int, ...] = (200,), method: str = "G
 
 
 def tcp_probe(host: str, port: int) -> tuple[bool, float]:
+    """Can a TCP connection to host:port be opened? (reachable, milliseconds)."""
     start = time.monotonic()
     try:
         with socket.create_connection((host, port), timeout=PROBE_TIMEOUT):
@@ -108,6 +111,7 @@ def tcp_probe(host: str, port: int) -> tuple[bool, float]:
 
 
 def result(state: str, detail: str, latency: float | None = None) -> dict[str, Any]:
+    """The state of one component as /api/status reports it: ok | warn | down | disabled, a short detail, the latency."""
     out: dict[str, Any] = {"state": state, "detail": detail}
     if latency is not None:
         out["latency_ms"] = round(latency)
@@ -118,6 +122,7 @@ CH_MAX_BYTES = 16 * 1024 * 1024   # whole answer must be read, a cut-off JSON ca
 
 
 def ch_scheme() -> str:
+    """http or https to ClickHouse (CLICKHOUSE_SECURE)."""
     return "https" if _env_bool("CLICKHOUSE_SECURE", False) else "http"
 
 
@@ -136,6 +141,7 @@ def snapshot() -> dict[str, Any]:
 
 
 def _short(value: Any, limit: int) -> str:
+    """Any value as text, cut to `limit` characters (for logs and the AI step details)."""
     if value is None:
         return ""
     text = value if isinstance(value, str) else json.dumps(value, ensure_ascii=False, default=str)

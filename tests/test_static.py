@@ -235,6 +235,24 @@ class PortalFiles(unittest.TestCase):
                    for p in table if (m, p) not in walked]
         self.assertEqual(missing, [], "add the route to the walk in test_golden.py and record again")
 
+    def test_code_map_is_up_to_date(self):
+        """docs/CODE_MAP.md is generated from the code (tests/code_map.py) and must match it."""
+        r = subprocess.run([sys.executable, str(ROOT / "tests" / "code_map.py"), "--check"], capture_output=True, text=True)
+        self.assertEqual(r.returncode, 0, r.stderr + "run: python3 tests/code_map.py")
+        self.assertNotIn("(no description)", read("docs/CODE_MAP.md"), "a function or file has no description")
+
+    def test_every_portal_function_says_what_it_does(self):
+        """Every function, class and method of the portal (not the small nested helpers) has a docstring."""
+        import ast
+        bad = []
+        for p in sorted(PORTAL.glob("*.py")):
+            tree = ast.parse(p.read_text(encoding="utf-8"))
+            for n in tree.body:
+                nodes = [n] + ([m for m in n.body if isinstance(m, ast.FunctionDef)] if isinstance(n, ast.ClassDef) else [])
+                bad += [f"{p.name}:{x.name}" for x in nodes if isinstance(x, (ast.FunctionDef, ast.ClassDef))
+                        and not x.name.startswith("__") and not ast.get_docstring(x)]
+        self.assertEqual(bad, [])
+
     def test_tests_do_not_patch_the_server_facade(self):
         """server.py only re-exports the portal modules: patching server.X does not change what a function in
         memory.py or holmes.py uses, so such a test would silently check nothing. Patch the module itself."""

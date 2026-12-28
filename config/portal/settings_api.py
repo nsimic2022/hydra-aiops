@@ -1,6 +1,5 @@
-"""Hydra portal — settings_api: Settings (view only), backups, the ready Zabbix media type, the skill editor card.
-
-Part of the portal (server.py starts it); code moved here unchanged."""
+"""Hydra portal — settings_api: Settings that are only viewed here (values from .env, no passwords), the backup card, the ready Zabbix
+media type 'Hydra Keep', and the skill editor card (Settings → Skills)."""
 from __future__ import annotations
 
 import json
@@ -100,10 +99,12 @@ ZBX_PARAMS = [
 
 
 def keep_webhook_url() -> str:
+    """The address Zabbix sends alerts to (Keep's webhook through Traefik)."""
     return f"https://keep-api.{DOMAIN}/alerts/event/zabbix"
 
 
 def zabbix_mediatype_yaml() -> str:
+    """The ready Zabbix media type 'Hydra Keep' for this Hydra (URL and API key filled in, the webhook script)."""
     def q(v: str) -> str:
         return "'" + v.replace("'", "''") + "'"
     with open(ZBX_SCRIPT_PATH, encoding="utf-8") as handle:
@@ -158,6 +159,7 @@ def backup_status() -> dict[str, Any]:
 
 
 def settings_view(admin: bool = False) -> dict[str, Any]:
+    """Settings page: the values from .env by group (no passwords), webhook state, skills, backups."""
     groups = []
     for g in SETTINGS_GROUPS:
         items = [{"key": k, "label": label, "value": ENV(k, "")} for k, label in g["keys"]]
@@ -176,6 +178,7 @@ def settings_view(admin: bool = False) -> dict[str, Any]:
 
 
 def skills_admin_view() -> dict[str, Any]:
+    """Settings → Skills: every skill with its state and rules, and incidents to test on."""
     incidents = [{"id": str(i.get("event_id") or i.get("id") or ""), "name": i.get("name", ""), "host": i.get("host", "")}
                  for i in (snapshot().get("incidents") or [])][:40]
     return {"writable": SKILLS.writable(), "skills": SKILLS.list(), "rule_fields": skills_store.RULE_FIELDS,
@@ -183,6 +186,7 @@ def skills_admin_view() -> dict[str, Any]:
 
 
 def skills_admin_post(body: dict[str, Any], who: str) -> tuple[int, dict[str, Any]]:
+    """Settings → Skills actions: save, new, on/off, delete, versions, restore, test rules or run the AI with a skill."""
     action = str(body.get("action") or "")
     name = str(body.get("name") or "").strip()
     if action not in ("test",) and not SKILLS.writable():
