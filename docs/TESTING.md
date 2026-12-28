@@ -98,6 +98,9 @@ tests/run.sh
 cd tests && python3 -m unittest -v test_security
 cd tests && python3 -m unittest test_static.Links
 
+# speed of the ClickHouse queries on 20 M log lines (not in selftest; a few minutes)
+HYDRA_TEST_CLICKHOUSE=/path/to/clickhouse python3 tests/bench_queries.py
+
 # UI tests and bundle
 cd ui && npm ci && npm test && npm run build
 ```

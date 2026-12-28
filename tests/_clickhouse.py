@@ -49,6 +49,7 @@ class ClickHouseFixture:
         with open(f"{t}/config.xml", "w") as fh:
             fh.write(f"""<clickhouse><logger><level>warning</level><log>{t}/log.txt</log><errorlog>{t}/err.txt</errorlog></logger>
 <http_port>{cls.http_port}</http_port><tcp_port>{cls.tcp_port}</tcp_port><listen_host>127.0.0.1</listen_host>
+<query_log><database>system</database><table>query_log</table><flush_interval_milliseconds>500</flush_interval_milliseconds></query_log>
 <path>{t}/data/</path><tmp_path>{t}/tmp/</tmp_path><mark_cache_size>53687091</mark_cache_size>
 <user_directories><users_xml><path>{t}/users.xml</path></users_xml><local_directory><path>{t}/access/</path></local_directory></user_directories>
 </clickhouse>""")
