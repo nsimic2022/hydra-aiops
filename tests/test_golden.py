@@ -344,13 +344,17 @@ class Golden(ClickHouseFixture, unittest.TestCase):
             ("GET", "/api/logs/hosts", None, "user", None),
             ("POST", "/api/inventory/remove", {"scope": "devices:golden"}, "super", None),
             ("GET", "/api/inventory", None, "super", None),
+            ("GET", "/settings.html", None, "super", None),
+            ("GET", "/api/settings/skill/version?name=disk_space&id=1", None, "super", None),
+            ("GET", f"/api/logs/context?host=itest-sw&ts={int(time.time() * 1000) - 120000}", None, "user", None),
+            ("POST", "/api/me/password", {"old": "wrong", "new": "a-new-password-123"}, "user", None),
         ]
         out = []
         for method, path, body, role, extra in steps:
             st, res = self.call(method, path, body, role, extra)
             if path == "/internal/ask" or path == "/api/ai/reanalyze":
                 time.sleep(1.5)
-            out.append({"step": f"{method} {path} [{role}]", "status": st, "answer": norm(res)})
+            out.append({"step": norm(f"{method} {path} [{role}]"), "status": st, "answer": norm(res)})
         time.sleep(2)
         return {"steps": out, "holmes_questions": self.up.holmes_asks(), "upstream": self.up.summary()}
 

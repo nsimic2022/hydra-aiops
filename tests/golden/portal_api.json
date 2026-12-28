@@ -2778,6 +2778,91 @@
    },
    "status": 200,
    "step": "GET /api/inventory [super]"
+  },
+  {
+   "answer": {
+    "bytes_sha1": "da39a3ee5e6b",
+    "content_type": "",
+    "location": "/#settings"
+   },
+   "status": 302,
+   "step": "GET /settings.html [super]"
+  },
+  {
+   "answer": {
+    "error": "unknown version"
+   },
+   "status": 404,
+   "step": "GET /api/settings/skill/version?name=disk_space&id=1 [super]"
+  },
+  {
+   "answer": {
+    "logs": [
+     {
+      "app": "kernel",
+      "host": "itest-sw",
+      "message": "EXT4-fs error (device sda2): bad block 5",
+      "severity": 3,
+      "severity_name": "err",
+      "source_ip": "10.0.0.7",
+      "ts": "<v>"
+     },
+     {
+      "app": "kernel",
+      "host": "itest-sw",
+      "message": "EXT4-fs error (device sda2): bad block 35",
+      "severity": 3,
+      "severity_name": "err",
+      "source_ip": "10.0.0.7",
+      "ts": "<v>"
+     },
+     {
+      "app": "kernel",
+      "host": "itest-sw",
+      "message": "link up port 3",
+      "severity": 6,
+      "severity_name": "info",
+      "source_ip": "10.0.0.7",
+      "ts": "<v>"
+     },
+     {
+      "app": "kernel",
+      "host": "itest-sw",
+      "message": "link up port 33",
+      "severity": 6,
+      "severity_name": "info",
+      "source_ip": "10.0.0.7",
+      "ts": "<v>"
+     },
+     {
+      "app": "kernel",
+      "host": "itest-sw",
+      "message": "link up port 1",
+      "severity": 6,
+      "severity_name": "info",
+      "source_ip": "10.0.0.7",
+      "ts": "<v>"
+     },
+     {
+      "app": "kernel",
+      "host": "itest-sw",
+      "message": "link up port 31",
+      "severity": 6,
+      "severity_name": "info",
+      "source_ip": "10.0.0.7",
+      "ts": "<v>"
+     }
+    ]
+   },
+   "status": 200,
+   "step": "GET /api/logs/context?host=itest-sw&ts=<ts> [user]"
+  },
+  {
+   "answer": {
+    "error": "the current password is not correct"
+   },
+   "status": 403,
+   "step": "POST /api/me/password [user]"
   }
  ],
  "upstream": [

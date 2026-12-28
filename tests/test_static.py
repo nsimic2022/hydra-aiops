@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import py_compile
 import re
+import sys
 import shutil
 import subprocess
 import tempfile
@@ -222,6 +223,17 @@ class PortalFiles(unittest.TestCase):
         for url, (name, _ctype) in self.server.STATIC_FILES.items():
             with self.subTest(url=url):
                 self.assertTrue((PORTAL / "static" / name).is_file(), name)
+
+    def test_golden_walk_visits_every_route(self):
+        """tests/golden/portal_api.json must have an answer for every route in the portal's route tables."""
+        import json
+        sys.path.insert(0, str(PORTAL))
+        import http_app
+        walked = {tuple(s["step"].split()[:2]) for s in json.loads(read("tests/golden/portal_api.json"))["steps"]}
+        walked = {(m, p.split("?")[0]) for m, p in walked}
+        missing = [f"{m} {p}" for m, table in (("GET", http_app.Handler.GET_ROUTES), ("POST", http_app.Handler.POST_ROUTES))
+                   for p in table if (m, p) not in walked]
+        self.assertEqual(missing, [], "add the route to the walk in test_golden.py and record again")
 
     def test_tests_do_not_patch_the_server_facade(self):
         """server.py only re-exports the portal modules: patching server.X does not change what a function in
