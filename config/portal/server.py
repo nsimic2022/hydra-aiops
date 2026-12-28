@@ -735,12 +735,18 @@ def collect() -> dict[str, Any]:
 # -----------------------------------------------------------------------------
 # Background refresh
 # -----------------------------------------------------------------------------
-_SNAPSHOT: dict[str, Any] = {"overall": "unknown", "services": {}, "metrics": {}, "generated_at": 0}
+# The last status round. Replaced as a whole every REFRESH_SECONDS: always read it through snapshot(),
+# never keep a reference (a copy taken once would show the incidents of that moment forever).
+_STATE: dict[str, dict[str, Any]] = {"snap": {"overall": "unknown", "services": {}, "metrics": {}, "generated_at": 0}}
 _LOCK = threading.Lock()
 
 
+def snapshot() -> dict[str, Any]:
+    """The latest status round (components, numbers, open incidents)."""
+    return _STATE["snap"]
+
+
 def refresher() -> None:
-    global _SNAPSHOT
     while True:
         try:
             snap = collect()
@@ -748,7 +754,7 @@ def refresher() -> None:
             snap = {"overall": "unknown", "error": type(exc).__name__, "services": {}, "metrics": {},
                     "generated_at": int(time.time())}
         with _LOCK:
-            _SNAPSHOT = snap
+            _STATE["snap"] = snap
         try:
             stop_closed_alerts()
         except Exception as exc:  # noqa: BLE001
@@ -1142,8 +1148,8 @@ def incident_info(event: str) -> dict[str, Any] | None:
     d["timeline"] = _ch_query(f"""SELECT formatDateTime(event_time, '%d.%m. %H:%i') AS t, status, {upd}
         FROM hydra.alert_events WHERE zabbix_event_id = {{event:String}} ORDER BY received_at LIMIT 12 FORMAT JSON""",
         {"event": event}) or []
-    rep_ = _ch_query(f"""SELECT formatDateTime(created_at, '%d.%m. %H:%i') AS t, ai_model, substring(ai_analysis, 1, 1500) AS text,
-        notified_to FROM hydra.ai_reports WHERE zabbix_event_id = {{event:String}} ORDER BY created_at DESC LIMIT 1 FORMAT JSON""",
+    rep_ = _ch_query("""SELECT formatDateTime(created_at, '%d.%m. %H:%i') AS t, ai_model, substring(ai_analysis, 1, 1500) AS text,
+        notified_to FROM hydra.ai_reports WHERE zabbix_event_id = {event:String} ORDER BY created_at DESC LIMIT 1 FORMAT JSON""",
         {"event": event})
     d["report"] = rep_[0] if rep_ else None
     if d["report"]:
@@ -1153,8 +1159,8 @@ def incident_info(event: str) -> dict[str, Any] | None:
             WHERE zabbix_trigger_id = {trig:String} AND event_time > now() - INTERVAL 30 DAY FORMAT JSON""",
             {"trig": str(d["trigger"])})
         d["occurrences_30d"] = int(occ[0]["n"]) if occ else 0
-    dis = _ch_query(f"""SELECT formatDateTime(dismissed_at, '%d.%m. %H:%i') AS t, dismissed_by, reason, comment
-        FROM hydra.incident_dismissals WHERE zabbix_event_id = {{event:String}} ORDER BY dismissed_at DESC LIMIT 1 FORMAT JSON""",
+    dis = _ch_query("""SELECT formatDateTime(dismissed_at, '%d.%m. %H:%i') AS t, dismissed_by, reason, comment
+        FROM hydra.incident_dismissals WHERE zabbix_event_id = {event:String} ORDER BY dismissed_at DESC LIMIT 1 FORMAT JSON""",
         {"event": event})
     d["dismissed"] = dis[0] if dis else None
     st = with_ai_state([{"id": event, "host": d["host"], "severity": d["severity"],
@@ -2489,7 +2495,7 @@ def inventory_context(host: str, ip: str) -> str:
     idx = inventory_index()
     if not idx.records or not (host or ip):
         return ""
-    open_hosts = {str(i.get("host") or "") for i in _SNAPSHOT.get("incidents") or []}
+    open_hosts = {str(i.get("host") or "") for i in snapshot().get("incidents") or []}
     return idx.context(host, ip, open_hosts, INVENTORY_MAX_AGE_DAYS)
 
 
@@ -2818,7 +2824,7 @@ def skills_loop() -> None:
 
 def skills_admin_view() -> dict[str, Any]:
     incidents = [{"id": str(i.get("event_id") or i.get("id") or ""), "name": i.get("name", ""), "host": i.get("host", "")}
-                 for i in (_SNAPSHOT.get("incidents") or [])][:40]
+                 for i in (snapshot().get("incidents") or [])][:40]
     return {"writable": SKILLS.writable(), "skills": SKILLS.list(), "rule_fields": skills_store.RULE_FIELDS,
             "incidents": [i for i in incidents if i["id"]], "template": SKILLS.template()}
 
@@ -3080,7 +3086,7 @@ def incidents_search(q: dict[str, str]) -> tuple[int, dict[str, Any]]:
         rep_rows = _ch_query(f"""SELECT zabbix_event_id AS id, toUnixTimestamp(max(created_at)) AS at FROM hydra.ai_reports
             WHERE zabbix_event_id IN ({','.join(repr(i) for i in ids)}) GROUP BY zabbix_event_id FORMAT JSON""") or []
         reports = {r["id"]: int(r["at"]) for r in rep_rows}
-    open_ids = {str(i.get("id")) for i in _SNAPSHOT.get("incidents") or []}
+    open_ids = {str(i.get("id")) for i in snapshot().get("incidents") or []}
     sev_map = {"critical": "disaster", "high": "high", "warning": "warning", "info": "information", "low": "information"}
     out = []
     for r in rows:
@@ -3225,7 +3231,7 @@ class Handler(BaseHTTPRequestHandler):
             # Earlier rated cases of the same kind of alert (the incident card shows them; no AI)
             event = (urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query).get("id") or [""])[0].strip()
             with _LOCK:
-                known = next((i for i in _SNAPSHOT.get("incidents") or [] if i.get("id") == event), None)
+                known = next((i for i in snapshot().get("incidents") or [] if i.get("id") == event), None)
             if known is None or not event.isdigit():
                 self._json(404, {"error": "unknown incident"})
                 return
@@ -3272,7 +3278,7 @@ class Handler(BaseHTTPRequestHandler):
             return
         if path == "/api/status":
             with _LOCK:
-                snap = dict(_SNAPSHOT)
+                snap = dict(snapshot())
             snap["age_s"] = max(0, int(time.time()) - int(snap.get("generated_at", 0)))
             snap["holmes_queue"] = ask_queue_state()
             snap["incidents"] = with_inventory(with_ai_state(snap.get("incidents") or []))
@@ -3578,7 +3584,7 @@ class Handler(BaseHTTPRequestHandler):
             return
         # Host and alert name come from the portal's own incident list, not from the browser
         with _LOCK:
-            known = next((i for i in _SNAPSHOT.get("incidents") or [] if i.get("id") == event_id), None)
+            known = next((i for i in snapshot().get("incidents") or [] if i.get("id") == event_id), None)
         if known is None:
             self._json(404, {"error": "unknown incident (it may have been resolved) — reload the page"})
             return
