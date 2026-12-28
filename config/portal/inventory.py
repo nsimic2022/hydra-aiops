@@ -23,7 +23,6 @@ FIELDS = ("kind", "name", "dns", "ips", "macs", "os", "power", "esxi_host", "clu
           "memory_mib", "capacity_mib", "free_mib", "tools", "snapshots", "oldest_snapshot", "notes", "vcenter")
 INT_FIELDS = ("cpu", "memory_mib", "capacity_mib", "free_mib", "snapshots")
 LIST_FIELDS = ("ips", "macs", "datastores")
-RVTOOLS_SHEETS = ("vInfo", "vNetwork", "vHost", "vDatastore", "vSnapshot", "vTools")
 
 
 class InventoryError(ValueError):
@@ -167,9 +166,6 @@ class Table:
                 return self.head.index(n)
         return -1
 
-    def has(self, *names: str) -> bool:
-        return self.col(*names) >= 0
-
 
 def _get(row: list[str], i: int) -> str:
     return row[i].strip() if 0 <= i < len(row) else ""
@@ -217,7 +213,9 @@ def _empty(kind: str) -> dict[str, Any]:
 
 
 # -----------------------------------------------------------------------------
-# RVTools
+# RVTools — the Excel export of the equipment Zabbix monitors; with CSV lists it is Hydra's own
+# inventory of all equipment (like NetBox, when NetBox is not reachable). Sheets read:
+# vInfo (VMs, required), vNetwork (IPs/MACs), vSnapshot, vTools, vHost (ESXi), vDatastore.
 # -----------------------------------------------------------------------------
 def _parse_rvtools(x: Xlsx, sheets: dict[str, str], filename: str) -> tuple[str, list[dict[str, Any]], list[str]]:
     warn: list[str] = []

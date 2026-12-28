@@ -1,5 +1,5 @@
 // Incidents: Zabbix levels, device type and cause from the alert text, AI state texts, the skill that fits.
-import { fmtTime, durEn, kTok } from "./format.js";
+import { fmtTime, kTok } from "./format.js";
 
 // Zabbix 7 levels and colors (Problems by severity)
 export const SEV_ORDER = ["disaster", "high", "average", "warning", "information", "not classified"];
@@ -199,7 +199,6 @@ export const zabbixEventUrl = (base, x) =>
     ? `${base.replace(/\/+$/, "")}/tr_events.php?triggerid=${encodeURIComponent(x.trigger_id)}&eventid=${encodeURIComponent(x.id)}`
     : "";
 
-export const agoShort = (ts) => `${durEn(ts)} ago`;
 
 // Older Hydra notes in saved reports: "_whole line_" and "(ALERT_DEDUP_MINUTES)" → plain words
 export function cleanAi(text) {

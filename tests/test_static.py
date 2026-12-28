@@ -214,6 +214,18 @@ class PortalFiles(unittest.TestCase):
             with self.subTest(url=url):
                 self.assertTrue((PORTAL / "static" / name).is_file(), name)
 
+    def test_every_css_class_is_used(self):
+        """No leftovers in app.css: every class it styles appears in the UI source (also as the start of a name the
+        code builds, e.g. md-h{level}, st-{state}). A class used only in a style sheet is dead code."""
+        css = re.sub(r"/\*.*?\*/", "", read("config/portal/static/app.css"), flags=re.S)
+        classes = set(re.findall(r"\.([a-zA-Z][\w-]*)", re.sub(r"url\([^)]*\)", "", css)))
+        src = "\n".join(p.read_text(encoding="utf-8") for p in (ROOT / "ui" / "src").rglob("*") if p.is_file())
+        src += read("config/portal/static/index.html") + read("config/portal/static/theme.js")
+        words = set(re.findall(r"[\w-]+", src))
+        built = set(re.findall(r"([a-z][\w-]*-)\{", src)) | set(re.findall(r"([a-z][\w-]*-)\$\{", src)) | {"md-h"}
+        unused = sorted(c for c in classes if c not in words and not any(c.startswith(b) for b in built))
+        self.assertEqual(unused, [], "styles for classes no page element can have")
+
     def test_index_loads_only_allowed_files_and_no_inline_code(self):
         html = read("config/portal/static/index.html")
         for ref in re.findall(r'(?:src|href)="(/[^"]*)"', html):
