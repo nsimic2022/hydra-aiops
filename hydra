@@ -258,13 +258,14 @@ cmd_ai_cloud() {
     read -r -p "Model number or name${pick:+ [${pick}]}: " ans || true
     if [[ "${ans}" =~ ^[0-9]+$ ]]; then pick="$(sed -n "${ans}p" <<< "${models}")"; elif [[ -n "${ans}" ]]; then pick="${ans}"; fi
     [[ -n "${pick}" ]] || { say "Cancelled — nothing changed."; return 1; }
-    say "Testing ${pick} with one short question …"
-    raw="$(curl -sS --max-time 60 -w '\n%{http_code}' -H 'Content-Type: application/json' -K - "${url}/chat/completions" \
+    say "Testing ${pick} with one short question (at most 30 s) …"
+    raw="$(curl -sS --max-time 30 -w '\n%{http_code}' -H 'Content-Type: application/json' -K - "${url}/chat/completions" \
            -d "{\"model\": \"${pick}\", \"max_tokens\": 20, \"messages\": [{\"role\": \"user\", \"content\": \"Answer with the word OK.\"}]}" \
            <<< "header = \"Authorization: Bearer $(tr -d '[:space:]' < "${HYDRA_DIR}/secrets/ai_cloud_key")\"" 2>&1)" || true
     code="$(tail -n 1 <<< "${raw}")"; raw="$(sed '$d' <<< "${raw}")"
     if [[ "${code}" == "200" ]]; then ok "${pick} answers."; break; fi
     warn "${pick} did not answer (HTTP ${code:-—}): $(_cloud_reason <<< "${raw}")"
+    [[ "${code}" == "000" ]] && say "  000 = no answer within 30 s (slow model or network): $(head -c 200 <<< "${raw}")"
     [[ "${code}" == "429" ]] && say "  429 = the free limit of this model is used up for now; pick another model or try later."
     say "  Pick another number (Enter = cancel, nothing changed)."
     pick=""
