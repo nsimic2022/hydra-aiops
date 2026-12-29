@@ -11,6 +11,9 @@
 - Keep hands alerts to the portal's AI queue and gets "accepted" at once; the portal emails the report and
   archives it when the analysis ends. In the load test, Keep's 4 workflow places were held by AI questions and
   alerts waited ~47 minutes; now they never wait for the AI.
+- `hydra ai cloud` sends the chosen model one short question before saving it, shows the cloud's reason when
+  it refuses (e.g. "gemini-2.5-flash is no longer available to new users") and asks for another; the default is
+  now the newest plain "flash" model.
 - Load test: the "silent host" case stays silent 75 minutes (longer than `SILENT_LOG_MINUTES`); LOADTEST.md says
   that Drain3 "new" and "surge" need about a day of logs per test host.
 

@@ -205,6 +205,16 @@ cmd_ai() {
   fi
 }
 
+# The cloud's own reason from an error answer (never the key): e.g. "API key not valid", "no longer available"
+_cloud_reason() {
+  python3 -c 'import json,sys
+try:
+    d = json.load(sys.stdin); d = d[0] if isinstance(d, list) else d; e = d.get("error", {})
+    print(" ".join(str(e.get("message") or e.get("status") or "?").split())[:300])
+except Exception:
+    print("no JSON answer")' 2>/dev/null
+}
+
 # hydra ai cloud — TEST PHASE ONLY: HolmesGPT's model calls go through the portal's relay to an
 # OpenAI-compatible cloud LLM (default Google Gemini), with a request brake for free plans.
 cmd_ai_cloud() {
@@ -235,20 +245,30 @@ cmd_ai_cloud() {
   if [[ -z "${models}" ]]; then
     warn "The cloud did not answer with models (HTTP ${code:-—}). Nothing changed."
     # the cloud's own reason (never the key): Google says e.g. "API key not valid" or "not available in your country"
-    say "  Reason: $(python3 -c 'import json,sys
-try:
-    d = json.load(sys.stdin); d = d[0] if isinstance(d, list) else d; e = d.get("error", {})
-    print((e.get("message") or e.get("status") or "?")[:300])
-except Exception:
-    print(sys.stdin.read()[:300] if False else "no JSON answer")' <<< "${raw}" 2>/dev/null)"
+    say "  Reason: $(_cloud_reason <<< "${raw}")"
     [[ "${code}" == "000" ]] && say "  No connection: $(head -c 300 <<< "${raw}") — DNS, firewall or proxy."
     return 1
   fi
   n=0; while IFS= read -r m; do n=$((n + 1)); printf '  %2d  %s\n' "${n}" "${m}"; done <<< "${models}"
-  pick="$(grep -m1 -iE 'flash' <<< "${models}" | grep -viE 'lite|preview' || true)"; pick="${pick:-$(head -n1 <<< "${models}")}"
-  read -r -p "Model number or name [${pick}]: " ans || true
-  if [[ "${ans}" =~ ^[0-9]+$ ]]; then pick="$(sed -n "${ans}p" <<< "${models}")"; elif [[ -n "${ans}" ]]; then pick="${ans}"; fi
-  [[ -n "${pick}" ]] || die "No model chosen."
+  # default: the newest plain "flash" model (providers retire old ones; gemini-2.5-flash is closed to new keys)
+  pick="$(grep -iE 'flash' <<< "${models}" | grep -viE 'lite|preview|exp|thinking' | sort -V | tail -n 1 || true)"
+  pick="${pick:-$(head -n1 <<< "${models}")}"
+  # The list says what exists, not what this key may use: one short real question before the model is saved
+  while :; do
+    read -r -p "Model number or name${pick:+ [${pick}]}: " ans || true
+    if [[ "${ans}" =~ ^[0-9]+$ ]]; then pick="$(sed -n "${ans}p" <<< "${models}")"; elif [[ -n "${ans}" ]]; then pick="${ans}"; fi
+    [[ -n "${pick}" ]] || { say "Cancelled — nothing changed."; return 1; }
+    say "Testing ${pick} with one short question …"
+    raw="$(curl -sS --max-time 60 -w '\n%{http_code}' -H 'Content-Type: application/json' -K - "${url}/chat/completions" \
+           -d "{\"model\": \"${pick}\", \"max_tokens\": 20, \"messages\": [{\"role\": \"user\", \"content\": \"Answer with the word OK.\"}]}" \
+           <<< "header = \"Authorization: Bearer $(tr -d '[:space:]' < "${HYDRA_DIR}/secrets/ai_cloud_key")\"" 2>&1)" || true
+    code="$(tail -n 1 <<< "${raw}")"; raw="$(sed '$d' <<< "${raw}")"
+    if [[ "${code}" == "200" ]]; then ok "${pick} answers."; break; fi
+    warn "${pick} did not answer (HTTP ${code:-—}): $(_cloud_reason <<< "${raw}")"
+    [[ "${code}" == "429" ]] && say "  429 = the free limit of this model is used up for now; pick another model or try later."
+    say "  Pick another number (Enter = cancel, nothing changed)."
+    pick=""
+  done
   env_set AI_CLOUD on; env_set AI_CLOUD_URL "${url}"; env_set AI_CLOUD_MODEL "${pick}"
   [[ -n "$(env_val AI_CLOUD_RPM)" ]] || env_set AI_CLOUD_RPM 10
   [[ -n "$(env_val AI_CLOUD_RPD)" ]] || env_set AI_CLOUD_RPD 1000
