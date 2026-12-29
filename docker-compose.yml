@@ -347,6 +347,8 @@ services:
       - vector_ingest_password
       # Test phase only (AI_CLOUD=on): key of the cloud LLM — only the portal's relay uses it
       - ai_cloud_key
+      # The portal emails the AI reports itself (Keep hands alerts over asynchronously)
+      - smtp_password
     volumes:
       # Backup status for Settings (written by backup.sh; no secrets)
       - ./runtime/backup:/hydra/backup:ro

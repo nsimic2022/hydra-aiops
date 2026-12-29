@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+**Alerts in seconds, AI without blocking Keep**
+- Zabbix alerts reach INCIDENTS in 1–2 seconds: the media type also posts each message straight to the portal
+  (`/webhook/zabbix`), which writes it to `hydra.alert_events`. Keep failing or busy no longer delays INCIDENTS.
+  Re-import the media type once (Settings → Zabbix → Hydra alerts).
+- The Zabbix sync runs every minute (was 5) and writes what the webhooks missed straight into INCIDENTS; only new
+  problems still go to Keep.
+- Keep hands alerts to the portal's AI queue and gets "accepted" at once; the portal emails the report and
+  archives it when the analysis ends. In the load test, Keep's 4 workflow places were held by AI questions and
+  alerts waited ~47 minutes; now they never wait for the AI.
+- Load test: the "silent host" case stays silent 75 minutes (longer than `SILENT_LOG_MINUTES`); LOADTEST.md says
+  that Drain3 "new" and "surge" need about a day of logs per test host.
+
 **Testing**
 - `hydra loadtest`: a load test against a **test** Zabbix ([docs/LOADTEST.md](docs/LOADTEST.md)):
   - over 1000 test hosts and 82 alarm kinds at every level;

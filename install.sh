@@ -1504,7 +1504,7 @@ write_env_file() {
   keep_ai_max_steps="$(env_get AI_MAX_STEPS "${ai_steps}")"
   keep_alert_dedup_minutes="$(env_get ALERT_DEDUP_MINUTES 15)"
   keep_ai_max_run="$(env_get AI_MAX_RUN_MINUTES 30)"
-  keep_zbx_sync_min="$(env_get ZABBIX_SYNC_MINUTES 5)"
+  keep_zbx_sync_min="$(env_get ZABBIX_SYNC_MINUTES 1)"
   keep_zbx_sync_sev="$(env_get ZABBIX_SYNC_SEVERITY warning)"
   local keep_log_min_sev
   keep_log_min_sev="$(env_get LOG_MIN_SEVERITY info)"
@@ -2363,7 +2363,13 @@ option_update() {
   local steps=30; [[ "${AI_MODE:-}" == "local" && "${AI_ENGINE:-}" == "ollama" && "${OLLAMA_GPU:-true}" != "true" ]] && steps=15
   _env_add_missing AI_MAX_STEPS "${steps}" "Max HolmesGPT investigation steps (CPU 15, GPU/AI server 30)"
   _env_add_missing AI_MAX_RUN_MINUTES "30" "One AI investigation is stopped after this many minutes (frees the model)"
-  _env_add_missing ZABBIX_SYNC_MINUTES "5" "Sync with Zabbix (read-only): every N minutes, 0 = only the SYNC button / hydra zabbix sync"
+  _env_add_missing ZABBIX_SYNC_MINUTES "1" "Sync with Zabbix (read-only): every N minutes, 0 = only the SYNC button / hydra zabbix sync"
+  # 2.0 → the sync is the safety net of the direct webhook: the old default 5 becomes 1 (other values stay)
+  if grep -qE '^ZABBIX_SYNC_MINUTES=5$' "${ENV_FILE}"; then
+    sed -i 's/^ZABBIX_SYNC_MINUTES=5$/ZABBIX_SYNC_MINUTES=1/' "${ENV_FILE}"
+    ok ".env: ZABBIX_SYNC_MINUTES 5 → 1 (safety net of the direct Zabbix webhook)"
+    UPD_ENV_ADDED=1
+  fi
   _env_add_missing ZABBIX_SYNC_SEVERITY "warning" "Lowest Zabbix level that is synced — the same as the condition of the Zabbix action (change: hydra zabbix level <level>)"
   _env_add_missing LOG_MIN_SEVERITY "info" "Lowest syslog level kept in hydra.logs: emerg alert crit err warning notice info debug"
   _env_add_missing AI_MEMORY_SEMANTIC "on" "Memory also finds similar cases by meaning (small embedding model in the local Ollama; off = by alert name only)"

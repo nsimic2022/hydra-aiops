@@ -7,13 +7,23 @@
 Zabbix is not part of Hydra. It is the monitoring system Hydra listens to, and Zabbix stays the source of
 truth. The integration has four parts:
 
-1. **Webhook (Zabbix → Hydra).** The media type "Hydra Keep" sends every problem and update to Keep.
+1. **Webhook (Zabbix → Hydra).** The media type "Hydra Keep" sends every problem and update twice: straight to
+   the portal (INCIDENTS) and to Keep (the AI analysis).
 2. **Read-only API (Hydra → Zabbix).** HolmesGPT and the portal read problems, events, history, hosts and
    templates with the token of a user who may only call `*.get` methods.
-3. **Sync.** The portal regularly compares Hydra's open incidents with Zabbix's open problems. It sends Keep
-   what the webhook missed: new problems, resolutions, ACK and suppress changes.
+3. **Sync.** Every minute the portal compares Hydra's open incidents with Zabbix's open problems. What the
+   webhooks missed (new problems, resolutions, ACK and suppress changes) it writes straight into INCIDENTS; new
+   problems also go to Keep, for the AI analysis.
 4. **Skill facts.** The host groups, templates and tags of the alert's host decide which skills the AI gets
    ([skills.md](skills.md)).
+
+**How fast an alert reaches Hydra.** The media type "Hydra Keep" posts every Zabbix message twice: first to the
+portal (`hydraUrl`, `/webhook/zabbix`), which writes it straight into `hydra.alert_events` — INCIDENTS shows it in
+1–2 seconds; then to Keep, which starts the AI analysis. Hydra failing does not stop Keep's copy, and the other way round.
+The sync runs every minute as a safety net: whatever both webhooks missed is in INCIDENTS within a minute.
+After an update, **re-import the media type** (Settings → Zabbix → Hydra alerts) so it gets `hydraUrl`; without it
+the media type works as before (Keep only).
+
 
 The step-by-step setup is in [ZABBIX_INTEGRATION.md](../ZABBIX_INTEGRATION.md). Triggers for unusual metrics
 are in [ZABBIX_ANOMALY_TRIGGERS.md](../ZABBIX_ANOMALY_TRIGGERS.md).
@@ -23,7 +33,8 @@ are in [ZABBIX_ANOMALY_TRIGGERS.md](../ZABBIX_ANOMALY_TRIGGERS.md).
 | | |
 |---|---|
 | Media type script | `config/zabbix/keep-webhook-mediatype.js`. The portal offers it ready to import with the right URL and key (Settings → Zabbix → Hydra alerts) |
-| Sync | `config/portal/zabbix_sync.py` (loop `zabbix-sync`), `hydra zabbix sync`, the SYNC button |
+| Direct webhook | `config/portal/zabbix_events.py`, portal route `POST /webhook/zabbix`, Traefik router `hydra-zabbix-webhook` |
+| Sync | `config/portal/zabbix_sync.py` (loop `zabbix-sync`, every minute), `hydra zabbix sync`, the SYNC button |
 | Read-only token | `secrets/zabbix_api_token` (user `hydra-read`, role with API methods allow list `*.get`) |
 | Commands | `hydra test zabbix` (URL, token, hosts, read-only), `hydra zabbix level <level>`, `hydra zabbix sync` |
 

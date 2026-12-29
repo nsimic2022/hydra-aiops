@@ -18,6 +18,8 @@ import skills_store           # skills_store.py: skill editor (Settings → Skil
 import semantic               # semantic.py: embedding model client (semantic memory of earlier cases)
 from loadtest_gate import give_back as lt_give_back, is_loadtest, skipped_answer, take as lt_take
 import llm_relay              # llm_relay.py: cloud AI relay with a request brake (test phase only)
+from zabbix_events import MAX_BODY as WEBHOOK_MAX_BODY, webhook_event
+from alert_notify import finish, report_info
 
 from ai_queue import (
     AI_MAX_RUN_S,
@@ -399,6 +401,7 @@ class Handler(BaseHTTPRequestHandler):
         "/internal/ai/stop": "_post_internal_ai_stop",
         "/internal/zabbix/sync": "_post_internal_zabbix_sync",
         "/internal/llm/v1/chat/completions": "_internal_llm",
+        "/webhook/zabbix": "_post_webhook_zabbix",
         "/api/users": "_post_api_users",
         "/api/me/password": "_post_api_users",
         "/api/inventory/upload": "_post_api_inventory_upload",
@@ -440,6 +443,19 @@ class Handler(BaseHTTPRequestHandler):
         """A sync with Zabbix now (hydra zabbix sync; needs the API key)."""
         if self._api_key_ok():
             self._json(200, zabbix_sync("cli"))
+
+    def _post_webhook_zabbix(self, path: str) -> None:
+        """Zabbix's direct webhook: a problem, recovery or update straight into INCIDENTS (Keep webhook key)."""
+        key = read_secret("keep_zabbix_api_key")
+        given = self.headers.get("X-API-KEY") or ""
+        if not key or not hmac.compare_digest(given.encode(), key.encode()):
+            self._json(401, {"error": "API key required"})
+            return
+        body = self._read_json(WEBHOOK_MAX_BODY)
+        if body is None:
+            return
+        code, res = webhook_event(body)
+        self._json(code, res)
 
     def _post_api_users(self, path: str) -> None:
         """Settings → Users actions (super admins) and changing your own password."""
@@ -522,13 +538,22 @@ class Handler(BaseHTTPRequestHandler):
         inv_ip = str(body.pop("hydra_ip", "") or "").strip()[:64]
         loadtest = kind == "alert" and is_loadtest(str(body.pop("hydra_env", "") or ""))
         body.pop("stream", None)
+        # Keep's workflow asks asynchronously (hydra_async): "accepted" at once, so no Keep workflow place
+        # waits for the AI; the report and the email are done here when the analysis ends (alert_notify.py)
+        run_async = str(body.pop("hydra_async", "") or "") == "yes" and kind == "alert"
+        info = report_info(body)
         if not str(body.get("ask") or "").strip():
             self._json(400, {"error": "ask is required"})
             return
         lt_name = str(body.get("hydra_alert") or "")
         if loadtest and not lt_take(lt_name):
             # Load test: this alarm kind was already analysed — answer at once, the model stays free
-            self._json(200, skipped_answer(lt_name))
+            if run_async:
+                self._json(202, {"accepted": True, "analysis": "load test: skipped"})
+                threading.Thread(target=finish, args=(info, 200, skipped_answer(lt_name), True),
+                                 name="alert-report", daemon=True).start()
+            else:
+                self._json(200, skipped_answer(lt_name))
             return
         if kind == "alert":
             # Pipeline stage "Inventory": where the host lives, neighbours with open alerts
@@ -551,13 +576,31 @@ class Handler(BaseHTTPRequestHandler):
             body["behavior_controls"] = alert_behavior()
         ctl = new_ctl()
         sock = self.connection
+
+        def run() -> tuple[int, dict[str, Any]]:
+            code, result = ask_for_alert(body, dedup, ctl, kind, event if event.isdigit() else "")
+            ctl["done"].set()
+            if loadtest:
+                if code != 200:
+                    lt_give_back(lt_name)
+                result = dict(result, mail="yes")
+            return code, result
+
+        if run_async:
+            # Nobody waits on the socket: only AI_MAX_RUN_MINUTES and "closed in Zabbix" stop it
+            threading.Thread(target=watchdog, args=(ctl,), name="alert-guard", daemon=True).start()
+            self._json(202, {"accepted": True, "analysis": "queued in the Hydra AI queue"})
+            def run_and_report() -> None:
+                try:
+                    code, result = run()
+                except Exception as exc:  # noqa: BLE001 — the FAILED email must still go out
+                    ctl["done"].set()
+                    code, result = 500, {"error": f"{type(exc).__name__}: {exc}"}
+                finish(info, code, result, loadtest)
+            threading.Thread(target=run_and_report, name="alert-ai", daemon=True).start()
+            return
         threading.Thread(target=watchdog, args=(ctl, lambda: socket_closed(sock)), name="alert-guard", daemon=True).start()
-        code, result = ask_for_alert(body, dedup, ctl, kind, event if event.isdigit() else "")
-        ctl["done"].set()
-        if loadtest:
-            if code != 200:
-                lt_give_back(lt_name)
-            result = dict(result, mail="yes")
+        code, result = run()
         try:
             self._json(code, result)
         except OSError:

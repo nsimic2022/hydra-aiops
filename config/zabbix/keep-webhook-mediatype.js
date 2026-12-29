@@ -2,7 +2,10 @@
  * =============================================================================
  *  Zabbix 7.0 — Webhook media type "Hydra Keep" (Hydra AIOps)
  * =============================================================================
- *  Sends Zabbix problems and recoveries to Keep (https://keep-api.<domain>/alerts/event/zabbix).
+ *  Sends Zabbix problems and recoveries to Keep (https://keep-api.<domain>/alerts/event/zabbix)
+ *  and the same message straight to Hydra (https://portal.<domain>/webhook/zabbix), so the
+ *  problem is in INCIDENTS within seconds even while Keep is busy (parameter hydraUrl;
+ *  empty = Keep only, as before).
  *  Based on the official Keep Zabbix script (MIT license), with changes:
  *    - the API key is NEVER written to the Zabbix log (not even at debug level)
  *    - clear error messages
@@ -34,6 +37,7 @@
  *    update_action  {EVENT.UPDATE.ACTION}
  *    event_ack      {EVENT.ACK.STATUS}
  *    ackUser        {USER.FULLNAME}      (who acknowledged / closed / suppressed; updates only)
+ *    hydraUrl       https://portal.<HYDRA_DOMAIN>/webhook/zabbix   (optional; the same key)
  *    HTTPProxy      (leave empty)
  * =============================================================================
  */
@@ -82,9 +86,32 @@ try {
     " " + p2(d.getUTCHours()) + ":" + p2(d.getUTCMinutes()) + ":" + p2(d.getUTCSeconds());
 
   // Technical parameters are not sent to Keep
+  var hydraUrl = (typeof params.hydraUrl === "string") ? params.hydraUrl.trim() : "";
+  var proxy = (typeof params.HTTPProxy === "string") ? params.HTTPProxy.trim() : "";
   delete params.keepApiUrl;
   delete params.keepApiKey;
   delete params.HTTPProxy;
+  delete params.hydraUrl;
+
+  // 1) Straight into Hydra's INCIDENTS (fast path). A failure here is only logged: Keep below still
+  //    gets the message, and Hydra's sync finds anything that was missed within a minute.
+  if (hydraUrl !== "" && hydraUrl.charAt(0) !== "{") {
+    try {
+      var hreq = new HttpRequest();
+      if (proxy !== "") {
+        hreq.setProxy(proxy);
+      }
+      hreq.addHeader("Content-Type: application/json");
+      hreq.addHeader("X-API-KEY: " + keepApiKey);
+      hreq.post(hydraUrl, JSON.stringify(params));
+      Zabbix.log(4, "[Hydra Keep Webhook] Hydra: HTTP " + hreq.getStatus());
+      if (hreq.getStatus() !== 200) {
+        Zabbix.log(3, "[Hydra Keep Webhook] Hydra did not take event " + params.id + ": HTTP " + hreq.getStatus());
+      }
+    } catch (herr) {
+      Zabbix.log(3, "[Hydra Keep Webhook] Hydra not reachable for event " + params.id + ": " + herr);
+    }
+  }
 
   req.addHeader("Accept: application/json");
   req.addHeader("Content-Type: application/json");

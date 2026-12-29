@@ -1612,7 +1612,7 @@
   },
   {
    "answer": {
-    "bytes_sha1": "691ad16480f8",
+    "bytes_sha1": "8bf720c7df41",
     "content_type": "application/x-yaml",
     "location": ""
    },
@@ -2502,6 +2502,14 @@
   },
   {
    "answer": {
+    "ok": true,
+    "stored": true
+   },
+   "status": 200,
+   "step": "POST /webhook/zabbix [super]"
+  },
+  {
+   "answer": {
     "error": {
      "code": 503,
      "message": "cloud AI is off (hydra ai cloud)"
@@ -2759,7 +2767,7 @@
   "holmes /api/chat auth=True stream=True ask=b56da1ac18",
   "holmes /api/chat auth=True stream=True ask=c5ebb81d0d",
   "holmes /api/chat auth=True stream=True ask=fb3c55b8f4",
-  "post /keep/alerts/event/zabbix keys=['ackUser', 'description', 'event_ack', 'hostIp', 'hostName', 'hydraAction', 'id', 'lastReceived', 'message', 'name', 'service', 'severity', 'status', 'tags', 'time', 'triggerId', 'update_action', 'url', 'value', 'zabbixSeverity']",
+  "post /vector-events/ keys=['ack_user', 'alert_fingerprint', 'alert_name', 'environment', 'event_ack', 'event_time', 'host', 'host_ip', 'severity', 'status', 'update_action', 'zabbix_event_id', 'zabbix_severity', 'zabbix_trigger_id']",
   "post /vector/ keys=['ai_analysis', 'ai_model', 'ai_tool_calls', 'alert_description', 'alert_fingerprint', 'alert_name', 'alert_source', 'alert_started_at', 'environment', 'host', 'host_ip', 'notified_to', 'severity', 'zabbix_event_id', 'zabbix_trigger_id']",
   "zabbix apiinfo.version auth=False",
   "zabbix event.get auth=True",

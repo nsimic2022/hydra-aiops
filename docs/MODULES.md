@@ -38,7 +38,7 @@ portal, see [CODE_MAP.md](CODE_MAP.md), which is generated from the code.
 | Logs | [vector.md](modules/vector.md) | `vector` | Syslog / JSON in, guard, noise filter, batches into ClickHouse; Keep's reports in |
 | Data | [clickhouse.md](modules/clickhouse.md) | Storage server or `clickhouse` | Logs, alert history, AI reports, ratings, inventory, vectors; one account per role |
 | Application databases | [postgres-redis.md](modules/postgres-redis.md) | `postgres`, `redis` | Keep, Authelia, NetBox, Superset, Rundeck state; sessions and caches |
-| Zabbix integration | [zabbix.md](modules/zabbix.md) | external + `zabbix_sync.py` | Webhook into Keep, read-only token for HolmesGPT and the sync, ready media type |
+| Zabbix integration | [zabbix.md](modules/zabbix.md) | external + `zabbix_sync.py`, `zabbix_events.py` | Webhook straight into INCIDENTS and into Keep, read-only token for HolmesGPT and the 1-minute sync, ready media type |
 | Unusual logs | [unusual-logs.md](modules/unusual-logs.md) | inside `portal` | Drain3 log kinds per device; new kind, surge, stopped kind, silent source; no AI |
 | Memory of earlier cases | [memory.md](modules/memory.md) | inside `portal` | Stars and notes on AI reports become hints for the next alert of the same kind or meaning |
 | Inventory | [inventory.md](modules/inventory.md) | inside `portal` | RVTools / CSV device lists: where a host is, what it runs; added to cards and AI questions |
@@ -61,7 +61,7 @@ of them are checked by `hydra selftest` (see [tests.md](modules/tests.md)).
 | R2 | **Identity comes only from Authelia.** Traefik removes `Remote-*` headers sent by a client. The portal, Keep, NetBox, Superset and Rundeck trust the headers Authelia adds. | Traefik middleware `strip-identity-headers`; networks (R8) |
 | R3 | **What runs commands never shares a network with what trusts identity headers.** Rundeck jobs use `hydra_jobs`, StackStorm runners `hydra_st2jobs`, the load test uses `hydra_loadtest`; neither can reach the portal or Keep directly. | compose networks; security test |
 | R4 | **Hydra does not change the infrastructure.** HolmesGPT and Keep have no write access to devices, servers, Kubernetes or Zabbix. Zabbix is read with a `*.get`-only token. The AI recommends; a person acts. | tokens and roles ([holmesgpt.md](modules/holmesgpt.md#rules)); toolsets `bash`/`internet` off |
-| R5 | **Every internal API needs a key.** Portal `/internal/*` and HolmesGPT need `holmes_api_key`. The Keep webhook needs `keep_zabbix_api_key` and the Zabbix IP allowlist. Vector 8688/8689 need `vector_ingest_password`. | code; Authelia also blocks `/internal/*` from browsers; security test |
+| R5 | **Every internal API needs a key.** Portal `/internal/*` and HolmesGPT need `holmes_api_key`. The Zabbix webhooks (Keep, and the portal's `/webhook/zabbix`) need `keep_zabbix_api_key` and the Zabbix IP allowlist. Vector 8688/8689 need `vector_ingest_password`. | code; Authelia also blocks `/internal/*` from browsers; security test |
 | R6 | **ClickHouse: one account per role.** `hydra_ro` reads only, `hydra_writer` only INSERTs into 4 tables (Vector), `hydra_rating` only INSERTs into 5 tables (portal), and the admin account is used only by the installer and `hydra`. Keep has no account. | `init_schema.sql`; integration test |
 | R7 | **Typed text reaches ClickHouse only as query parameters** (`{name:Type}`), never inside the SQL text. | security test (SQL allowlist) |
 | R8 | **Databases have no way out.** `hydra_internal`, `hydra_data`, `hydra_automation` and `hydra_rundeck` are `internal: true`. | compose; security test |
@@ -84,7 +84,10 @@ Direction = who opens the connection. Everything not in this table does not happ
 | Zabbix | Traefik → keep-api | HTTPS 443 `/alerts/event/zabbix` | Zabbix IP allowlist + `X-API-KEY` | alert webhook |
 | Authelia | Active Directory | LDAPS 636 (or StartTLS) | service account | sign-in, groups |
 | Authelia | postgres, redis | TCP | passwords | 2FA phones, sessions |
-| keep-api | portal | HTTP 8080 `POST /internal/ask` | `X-API-Key` = `holmes_api_key` | AI analysis of an alert |
+| keep-api | portal | HTTP 8080 `POST /internal/ask` | `X-API-Key` = `holmes_api_key` | hands an alert to the AI queue (answered "accepted" at once) |
+| Zabbix | portal (through Traefik) | HTTPS `POST /webhook/zabbix` | `X-API-KEY` = `keep_zabbix_api_key` + Zabbix IP allowlist | the alert straight into INCIDENTS (1–2 s) |
+| portal | vector | HTTP 8688 / 8689 | basic auth `vector_ingest_password` | AI report when the analysis ends / alert states from the webhook and the sync |
+| portal | SMTP server | `SMTP_HOST:SMTP_PORT` | `SMTP_USER` + `smtp_password` | the AI report email to L2/L3 |
 | keep-api | vector | HTTP 8688 / 8689 | basic auth `vector_ingest_password` | AI report / alert state into ClickHouse |
 | keep-api | SMTP | 587 / 465 / 25 | SMTP user (optional) | emails to L2/L3 |
 | keep-api | postgres | TCP 5432 | `pg_keep_password` | Keep state |
@@ -141,7 +144,7 @@ center's own networks (see TROUBLESHOOTING "Hosts in 172.17–172.31 are unreach
 | `loadtest_zabbix_token` *(test only)* | loadtest |
 | `netbox_ro_token` | holmes |
 | `kubeconfig` | holmes |
-| `smtp_password` | keep-api |
+| `smtp_password` | keep-api, portal |
 | `ldap_bind_password`, `authelia_*`, `pg_authelia_password` | authelia |
 | `pg_*_password`, `pg_superuser_password` | postgres and the one application each |
 | `redis_password` | redis, authelia, netbox, superset |

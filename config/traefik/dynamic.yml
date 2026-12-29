@@ -12,7 +12,8 @@
 #    https://keep.hydra.example.lan      → Keep UI
 #    https://netbox.hydra.example.lan    → NetBox (only if NETBOX_MODE=local)
 #    https://superset.hydra.example.lan  → Superset
-#    https://keep-api.hydra.example.lan/alerts/event/zabbix → receiving the Zabbix webhook
+#    https://keep-api.hydra.example.lan/alerts/event/zabbix → receiving the Zabbix webhook (Keep)
+#    https://portal.hydra.example.lan/webhook/zabbix       → the same webhook, straight into INCIDENTS
 #
 #  HolmesGPT and the internal Vector ports have NO route on purpose.
 # =============================================================================
@@ -55,6 +56,18 @@ http:
       entryPoints: [websecure]
       middlewares: [strip-identity-headers, zabbix-only, webhook-ratelimit, security-headers]
       service: keep-api
+      tls: {}
+
+    # --- Portal: the DIRECT Zabbix webhook (problems into INCIDENTS in 1-2 s) -------
+    # The same protections as Keep's webhook: Zabbix IPs only, this one path, POST only,
+    # the Keep webhook key (checked by the portal), no SSO, forged Remote-* headers removed.
+    # Keep still gets every message (deduplication, AI, Keep UI).
+    hydra-zabbix-webhook:
+      rule: "Host(`portal.{{ $domain }}`) && Path(`/webhook/zabbix`) && Method(`POST`)"
+      priority: 1000
+      entryPoints: [websecure]
+      middlewares: [strip-identity-headers, zabbix-only, webhook-ratelimit, security-headers]
+      service: portal
       tls: {}
 
 {{- if eq (env "NETBOX_MODE") "local" }}

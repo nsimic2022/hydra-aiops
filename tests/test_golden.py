@@ -223,7 +223,7 @@ class Golden(ClickHouseFixture, unittest.TestCase):
                    HYDRA_ZABBIX_SCRIPT=str(ROOT / "config/zabbix/keep-webhook-mediatype.js"),
                    HYDRA_BACKUP_STATUS=f"{cls.tmp}/backup-status.json",
                    ZABBIX_API_URL=f"{u}/zabbix/api_jsonrpc.php", ZABBIX_WEB_URL="https://zabbix.example.lan/zabbix",
-                   HOLMES_URL=f"{u}/holmes", KEEP_API_URL=f"{u}/keep", VECTOR_REPORTS_URL=f"{u}/vector/",
+                   HOLMES_URL=f"{u}/holmes", KEEP_API_URL=f"{u}/keep", VECTOR_REPORTS_URL=f"{u}/vector/", VECTOR_EVENTS_URL=f"{u}/vector-events/",
                    EMBED_URL=f"{u}/embed", AI_MEMORY_SEMANTIC="on", AI_LLM_MODEL="test-model", HYDRA_DOMAIN="example.lan",
                    ZABBIX_SYNC_MINUTES="0", LOG_ANOMALY="on", TZ="UTC")
         cls.proc = subprocess.Popen([sys.executable, str(PORTAL / "server.py")], cwd=str(PORTAL), env=env,
@@ -355,6 +355,13 @@ class Golden(ClickHouseFixture, unittest.TestCase):
             ("GET", "/api/status", None, "user", None),
             ("POST", "/api/zabbix/sync", {}, "user", None),
             ("POST", "/internal/zabbix/sync", {}, "super", ik),
+            # The direct Zabbix webhook: straight into hydra.alert_events (through Vector 8689)
+            ("POST", "/webhook/zabbix", {"id": "7003", "triggerId": "57", "name": "Link down on Gi1/0/24", "service": "itest-sw",
+                                         "hostName": "itest-sw", "hostIp": "10.0.0.71", "severity": "Disaster",
+                                         "zabbixSeverity": "Disaster", "status": "PROBLEM",
+                                         "lastReceived": "2026.12.29 10:15:00", "tags": "[]", "update_action": "",
+                                         "hydraAction": "", "event_ack": "No", "ackUser": ""},
+             "super", {"X-API-KEY": "keep-key-for-zabbix"}),
             # Cloud AI relay: off by default (503); the HolmesGPT key goes as a Bearer token
             ("GET", "/internal/llm/v1/models", None, "super", {"Authorization": "Bearer " + ik["X-API-Key"]}),
             ("POST", "/internal/llm/v1/chat/completions", {"model": "x", "messages": []}, "super",

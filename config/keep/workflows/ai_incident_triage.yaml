@@ -4,13 +4,14 @@
 #  Flow:
 #    1. Triggered by a DEDUPLICATED Zabbix alert (Keep drops duplicates itself)
 #       that is "firing" and has the severity High or Disaster.
-#    2. Sends the alert context to HolmesGPT through the portal queue (POST /internal/ask).
+#    2. Hands the alert to the portal's AI queue (POST /internal/ask, hydra_async) and gets
+#       "accepted" at once, so this workflow never holds one of Keep's places while the AI works.
 #       HolmesGPT only READS Zabbix, NetBox, ClickHouse and Kubernetes.
-#    3. Sends an email to the L2/L3 engineers: alert + AI analysis.
-#    4. Writes the report to ClickHouse (hydra.ai_reports) through Vector,
-#       for display and statistics in Superset.
-#    5. If anything fails (e.g. the AI server is unavailable), on-failure sends
-#       an email with the alert alone, so the incident does not go unnoticed.
+#    3. When the analysis ends, the PORTAL emails the L2/L3 engineers (alert + AI analysis) and
+#       writes the report to ClickHouse (hydra.ai_reports) through Vector (alert_notify.py);
+#       if the analysis fails, the portal sends the "AI analysis FAILED" email.
+#    4. If the portal cannot take the alert at all, on-failure below sends that email from Keep,
+#       so the incident does not go unnoticed.
 #
 #  This file is a TEMPLATE. install.sh replaces the __HYDRA_*__ values and
 #  writes the finished workflow to runtime/keep/workflows/.
@@ -83,11 +84,10 @@ workflow:
         type: http
         with:
           # Through the portal: same queue as the chat, and one investigation per host
-          # (ALERT_DEDUP_MINUTES) during alert storms. The portal passes the answer on unchanged.
-          # An investigation with a local model can take several minutes, plus the queue.
+          # (ALERT_DEDUP_MINUTES) during alert storms. The portal answers at once (hydra_async).
           url: "http://portal:8080/internal/ask"
           method: POST
-          timeout: 3600
+          timeout: 60
           headers:
             Content-Type: "application/json"
             # The key is written by install.sh from secrets/holmes_api_key (runtime/ copy, not in git)
@@ -103,6 +103,19 @@ workflow:
             hydra_alert: "{{ alert.name }}"
             # "loadtest" for load test hosts: the portal analyses only the first alerts of each kind
             hydra_env: "{{ alert.environment }}"
+            # Asynchronous: the portal answers "accepted" at once and sends the email and the report
+            # itself when the analysis ends (Keep's 4 workflow places never wait for the AI)
+            hydra_async: "yes"
+            hydra_r_name: "{{{ alert.name }}}"
+            hydra_r_host: "{{ alert.hostname }}"
+            hydra_r_ip: "{{ alert.ip_address }}"
+            hydra_r_severity: "{{ alert.zabbixSeverity }}"
+            hydra_r_time: "{{ alert.lastReceived }}"
+            hydra_r_event: "{{ alert.id }}"
+            hydra_r_trigger: "{{ alert.triggerId }}"
+            hydra_r_environment: "{{ alert.environment }}"
+            hydra_r_description: "{{{ alert.description }}}"
+            hydra_r_fingerprint: "{{ alert.fingerprint }}"
             ask: |
               You are an L2/L3 SRE assistant in a closed (air-gapped) data center.
               You have STRICTLY read-only access. Do not propose or perform automatic
@@ -172,72 +185,3 @@ workflow:
               Exactly one line, the last line of the answer:
               Verdict: conclusive        (the cause is supported by the evidence above)
               Verdict: non-conclusive    (not enough data, sources unavailable, or the cause is a guess)
-
-  # ---------------------------------------------------------------------------
-  # ACTIONS: email + archive in ClickHouse
-  # ---------------------------------------------------------------------------
-  actions:
-    # HYDRA-SMTP-BEGIN
-    - name: email-l2-l3
-      # Load test copy only: no email for alerts the portal skipped (one per alarm kind is enough)  # HYDRA-LOADTEST-LINE
-      if: "'{{ steps.holmes-rca.results.body.mail }}' != 'no'"  # HYDRA-LOADTEST-LINE
-      provider:
-        type: smtp
-        config: "{{ providers.hydra-smtp }}"
-        with:
-          from_email: "{{ consts.mail_from }}"
-          from_name: "Hydra AIOps"
-          to_email: __HYDRA_MAIL_TO_YAML__
-          subject: "[Hydra AI__HYDRA_WF_TAG__] {{ alert.zabbixSeverity }} | {{ alert.hostname }} | {{{ alert.name }}}"
-          body: |
-            ============================================================
-             HYDRA AIOps — AI incident analysis
-            ============================================================
-            Alert:        {{{ alert.name }}}
-            Host:         {{ alert.hostname }} ({{ alert.ip_address }})
-            Severity:     {{ alert.zabbixSeverity }}
-            Time:         {{ alert.lastReceived }}
-            Zabbix event: {{ alert.id }}
-
-            {{{ steps.holmes-rca.results.body.analysis }}}
-
-            ------------------------------------------------------------
-            Keep:   {{ consts.keep_url }}
-            Zabbix: {{ consts.zabbix_url }}
-            Model:  {{ consts.ai_model }}
-
-            Note: this analysis was produced by an AI with read-only access.
-            Verify the findings before making any change to the infrastructure.
-            -- Hydra AIOps (automatic message)
-    # HYDRA-SMTP-END
-
-    - name: archive-ai-report
-      provider:
-        type: http
-        with:
-          # Vector (internal port, not exposed outside the Hydra server) forwards
-          # the report to the ClickHouse table hydra.ai_reports, with a disk buffer.
-          url: "http://vector:8688/"
-          method: POST
-          timeout: 30
-          headers:
-            Content-Type: "application/json"
-            Authorization: "Basic __HYDRA_VECTOR_INGEST_BASIC__"
-          body:
-            alert_fingerprint: "{{ alert.fingerprint }}"
-            alert_name: "{{{ alert.name }}}"
-            alert_source: "zabbix"
-            zabbix_event_id: "{{ alert.id }}"
-            zabbix_trigger_id: "{{ alert.triggerId }}"
-            host: "{{ alert.hostname }}"
-            host_ip: "{{ alert.ip_address }}"
-            severity: "{{ alert.zabbixSeverity }}"
-            environment: "{{ alert.environment }}"
-            alert_started_at: "{{ alert.lastReceived }}"
-            alert_description: "{{{ alert.description }}}"
-            ai_analysis: "{{{ steps.holmes-rca.results.body.analysis }}}"
-            ai_model: "{{ consts.ai_model }}"
-            # Investigation trail (audit/explainability): tool — call description, one per line.
-            # Tool results are NOT stored (they can be large); Vector cuts to 20,000 characters.
-            ai_tool_calls: "{{#steps.holmes-rca.results.body.tool_calls}}{{{tool_name}}} — {{{description}}}\n{{/steps.holmes-rca.results.body.tool_calls}}"
-            notified_to: "__HYDRA_MAIL_TO_CSV__"

@@ -588,3 +588,117 @@ class SyncHiddenHosts(unittest.TestCase):
         with mock.patch.object(zabbix_sync, "zbx_api", fake):
             self.assertEqual(zabbix_sync._not_visible(["1", "2", "3"], known), {"1"})
             self.assertEqual(zabbix_sync._not_visible([], known), set())
+
+
+class ZabbixEvents(unittest.TestCase):
+    """zabbix_events: the direct webhook and the sync build the same alert_events row Keep would."""
+
+    def setUp(self):
+        import zabbix_events
+        self.z = zabbix_events
+
+    def msg(self, **kw):
+        p = {"id": "4711", "triggerId": "55", "name": "Disk full", "service": "app-linux-01", "hostName": "App 1",
+             "hostIp": "10.20.0.7", "severity": "High", "zabbixSeverity": "High", "status": "PROBLEM",
+             "lastReceived": "2026.12.29 10:15:00", "tags": '[{"tag":"environment","value":"production"}]',
+             "update_action": "", "hydraAction": "", "event_ack": "No", "ackUser": ""}
+        p.update(kw)
+        return p
+
+    def test_problem_resolved_and_updates_like_keep(self):
+        r = self.z.alert_row(self.msg())
+        self.assertEqual((r["status"], r["severity"], r["zabbix_severity"], r["host"], r["environment"]),
+                         ("firing", "high", "high", "app-linux-01", "production"))
+        self.assertEqual((r["alert_fingerprint"], r["zabbix_event_id"], r["event_time"]), ("4711", "4711", "2026-12-29 10:15:00.000"))
+        self.assertEqual(self.z.alert_row(self.msg(status="RESOLVED"))["status"], "resolved")
+        self.assertEqual(self.z.alert_row(self.msg(status="acknowledged", update_action="acknowledged"))["status"], "acknowledged")
+        self.assertEqual(self.z.alert_row(self.msg(status="suppressed", update_action="suppressed"))["status"], "suppressed")
+        self.assertEqual(self.z.alert_row(self.msg(tags="not json"))["environment"], "unknown")
+        self.assertEqual(self.z.alert_row(self.msg(service="", hostName="only-name"))["host"], "only-name")
+        for level, keep in (("Disaster", "critical"), ("Average", "warning"), ("Information", "info"), ("Not classified", "low"), ("5", "critical")):
+            self.assertEqual(self.z.keep_severity(level), keep)
+
+    def test_webhook_stores_one_row_and_skips_test_messages(self):
+        sent = []
+        with mock.patch.object(self.z, "write_alert_rows", sent.extend):
+            self.assertEqual(self.z.webhook_event(self.msg())[0], 200)
+            code, res = self.z.webhook_event(self.msg(id="{EVENT.ID}"))
+        self.assertEqual((code, res["stored"]), (200, False))
+        self.assertEqual([r["zabbix_event_id"] for r in sent], ["4711"])
+
+    def test_vector_down_is_a_502(self):
+        def down(_rows):
+            raise OSError("connection refused")
+        with mock.patch.object(self.z, "write_alert_rows", down):
+            self.assertEqual(self.z.webhook_event(self.msg())[0], 502)
+
+    def test_sync_writes_directly_and_sends_only_new_problems_to_keep(self):
+        import zabbix_sync
+        rows, keep = [], []
+        with mock.patch.object(zabbix_sync, "write_alert_rows", rows.extend), \
+                mock.patch.object(zabbix_sync, "_keep_send", keep.append):
+            zabbix_sync._deliver(self.msg(), keep=True)
+            zabbix_sync._deliver(self.msg(status="RESOLVED"), keep=False)
+        self.assertEqual([r["status"] for r in rows], ["firing", "resolved"])
+        self.assertEqual(len(keep), 1)
+
+    def test_keep_down_does_not_stop_the_sync(self):
+        import zabbix_sync
+
+        def down(_p):
+            raise OSError("Keep busy")
+        rows = []
+        with mock.patch.object(zabbix_sync, "write_alert_rows", rows.extend), mock.patch.object(zabbix_sync, "_keep_send", down):
+            zabbix_sync._deliver(self.msg(), keep=True)
+        self.assertEqual(len(rows), 1)
+
+
+class AlertNotify(unittest.TestCase):
+    """alert_notify: after an asynchronous analysis the portal archives the report and sends Keep's email."""
+
+    def setUp(self):
+        import alert_notify
+        self.n = alert_notify
+        self.info = {f: "" for f in alert_notify.FIELDS}
+        self.info.update(name="Disk full", host="app-linux-01", ip="10.20.0.7", severity="High", event="4711",
+                         time="2026-12-29T10:15:00", environment="production")
+
+    def test_fields_are_taken_out_of_the_question(self):
+        body = {"ask": "x", "hydra_r_name": "Disk full", "hydra_r_host": "h", "other": 1}
+        info = self.n.report_info(body)
+        self.assertEqual(body, {"ask": "x", "other": 1})
+        self.assertEqual((info["name"], info["host"], info["ip"]), ("Disk full", "h", ""))
+
+    def test_recipients(self):
+        with mock.patch.dict(os.environ, {"MAIL_TO": "l2@example.lan, l3@example.lan", "LOADTEST_EMAIL": ""}):
+            self.assertEqual(self.n.recipients(False), ["l2@example.lan", "l3@example.lan"])
+            self.assertEqual(self.n.recipients(True), [])
+
+    def test_messages_match_keeps_templates(self):
+        subj, text = self.n.message(self.info, {"analysis": "## Summary\\nOld logs."}, False)
+        self.assertEqual(subj, "[Hydra AI] High | app-linux-01 | Disk full")
+        self.assertIn("HYDRA AIOps — AI incident analysis", text)
+        self.assertIn("Old logs.", text)
+        subj, text = self.n.message(self.info, None, True)
+        self.assertEqual(subj, "[Hydra LOAD TEST] High | app-linux-01 | Disk full (AI analysis FAILED)")
+        self.assertIn("please triage it manually", text)
+
+    def test_finish(self):
+        arch, mails = [], []
+        with mock.patch.object(self.n, "archive", lambda i, r, lt: arch.append(r)), \
+                mock.patch.object(self.n, "send_email", lambda to, s, t: mails.append(s)), \
+                mock.patch.dict(os.environ, {"MAIL_TO": "l2@example.lan"}):
+            self.n.finish(self.info, 200, {"analysis": "ok"}, False)
+            self.n.finish(self.info, 200, {"analysis": "Load test: AI skipped", "mail": "no"}, True)
+            self.n.finish(self.info, 504, {"error": "stopped"}, False)
+        self.assertEqual(len(arch), 2)                      # the analysis and the skipped answer, not the failure
+        self.assertEqual(mails, ["[Hydra AI] High | app-linux-01 | Disk full",
+                                 "[Hydra] High | app-linux-01 | Disk full (AI analysis FAILED)"])
+
+    def test_smtp_errors_are_logged_not_raised(self):
+        def boom(*_a):
+            raise OSError("SMTP down")
+        with mock.patch.object(self.n, "archive", lambda *a: None), mock.patch.object(self.n, "send_email", boom), \
+                contextlib.redirect_stdout(io.StringIO()) as out:
+            self.n.finish(self.info, 200, {"analysis": "ok"}, False)
+        self.assertIn("not sent", out.getvalue())

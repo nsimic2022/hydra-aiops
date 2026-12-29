@@ -34,8 +34,8 @@ Keep ──/internal/ask (API key)──► portal ──► HolmesGPT ──►
 | File | Lines | What it does | Uses | Used by |
 |---|---|---|---|---|
 | `server.py` | 75 | Hydra AIOps portal: starts the background loops and the HTTP server (the code is in the files next to this one). | checks, core, http_app, inventory_api, memory, skills_api, unusual, zabbix_sync | — |
-| `http_app.py` | 813 | The HTTP handler: the route tables (GET_ROUTES / POST_ROUTES), role checks (super admin, admin), the Origin check on every POST from the page, the API key for /internal/*, static files and the security headers. | ai_queue, core, holmes, incident_actions, incidents, inventory, inventory_api, llm_relay, loadtest_gate, logs_api, memory, semantic, settings_api, skills_api, skills_store, unusual, users, zabbix_sync | server |
-| `core.py` | 210 | Shared base of the portal: settings from the environment, Docker secrets, TLS with the internal CAs, HTTP/TCP probes, ClickHouse queries (always with {name:Type} parameters), user roles from Authelia's headers, and the status round (read it through snapshot(), never keep a copy). | — | ai_queue, checks, holmes, http_app, incident_actions, incidents, inventory_api, llm_relay, loadtest_gate, logs_api, memory, server, settings_api, unusual, users, zabbix_sync |
+| `http_app.py` | 856 | The HTTP handler: the route tables (GET_ROUTES / POST_ROUTES), role checks (super admin, admin), the Origin check on every POST from the page, the API key for /internal/*, static files and the security headers. | ai_queue, alert_notify, core, holmes, incident_actions, incidents, inventory, inventory_api, llm_relay, loadtest_gate, logs_api, memory, semantic, settings_api, skills_api, skills_store, unusual, users, zabbix_events, zabbix_sync | server |
+| `core.py` | 210 | Shared base of the portal: settings from the environment, Docker secrets, TLS with the internal CAs, HTTP/TCP probes, ClickHouse queries (always with {name:Type} parameters), user roles from Authelia's headers, and the status round (read it through snapshot(), never keep a copy). | — | ai_queue, alert_notify, checks, holmes, http_app, incident_actions, incidents, inventory_api, llm_relay, loadtest_gate, logs_api, memory, server, settings_api, unusual, users, zabbix_events, zabbix_sync |
 | `checks.py` | 375 | Component checks and the status round every REFRESH_SECONDS: what /api/status answers (map, tiles, WEB cards, incidents). Checks change nothing; checks of other servers run at most once a minute. | core, incidents, inventory_api, llm_relay, unusual, zabbix_sync | server, settings_api |
 | `incidents.py` | 318 | Open incidents: the last state of each Zabbix event in hydra.alert_events (7 days), with the saved AI analysis, counts per Zabbix level, silent log sources (Log Source Alert), the 90-day search and saved reports. | core, log_anomaly, unusual | checks, http_app, incident_actions, settings_api, zabbix_sync |
 | `incident_actions.py` | 277 | Manual actions on an incident: Re-analyze (the same question as Keep's), Stop, Dismiss (Hydra only; Zabbix is not changed), and the details the chat commands inc / an show. | ai_queue, core, holmes, incidents, inventory_api, memory, skills_api | http_app, settings_api |
@@ -50,9 +50,11 @@ Keep ──/internal/ask (API key)──► portal ──► HolmesGPT ──►
 | `unusual.py` | 97 | Unusual logs in the portal: runs the check of log_anomaly.py (Drain3) every LOG_ANOMALY_EVERY_MIN minutes on hydra.log_patterns_hourly, keeps the findings for INCIDENTS / LOGS / the map, and serves the Settings card. | core, log_anomaly | checks, http_app, incidents, logs_api, server |
 | `log_anomaly.py` | 380 | Hydra AIOps — unusual logs (a Hydra check, no AI): per device, compared with its own last days. | — | incidents, logs_api, settings_api, unusual |
 | `logs_api.py` | 131 | LOGS tab: one row per machine (what is suspicious, when, how many) and the details of one machine. Read-only (hydra_ro); typed text only as query parameters. | core, log_anomaly, unusual | http_app |
-| `zabbix_sync.py` | 266 | Zabbix stays the source of truth: a read-only sync (*.get with the hydra-read token) sends Keep what the webhook missed (new, resolved, ACK / suppress changes), at start, on a timer, by a button or hydra zabbix sync. | ai_queue, core, incidents | checks, http_app, server, skills_api |
+| `zabbix_sync.py` | 281 | Zabbix stays the source of truth: a read-only sync (*.get with the hydra-read token) sends Keep what the webhook missed (new, resolved, ACK / suppress changes), at start, on a timer, by a button or hydra zabbix sync. | ai_queue, core, incidents, zabbix_events | checks, http_app, server, skills_api |
+| `zabbix_events.py` | 110 | Zabbix problems straight into INCIDENTS, without waiting for Keep. | core | http_app, zabbix_sync |
+| `alert_notify.py` | 123 | the report and the email of a Keep alert, once its AI analysis is done. | core | http_app |
 | `users.py` | 288 | Local accounts (Settings → Users) in Authelia's users.yml: list, add with a one-time password, reset, disable, delete, roles, your own password. Only the part below the marker is written; every value is quoted. | core | http_app |
-| `settings_api.py` | 236 | Settings that are only viewed here (values from .env, no passwords), the backup card, the ready Zabbix media type 'Hydra Keep', and the skill editor card (Settings → Skills). | checks, core, incident_actions, incidents, log_anomaly, skills_api, skills_store | http_app |
+| `settings_api.py` | 242 | Settings that are only viewed here (values from .env, no passwords), the backup card, the ready Zabbix media type 'Hydra Keep', and the skill editor card (Settings → Skills). | checks, core, incident_actions, incidents, log_anomaly, skills_api, skills_store | http_app |
 | `loadtest_gate.py` | 73 | during a load test only a few alerts of each alarm kind reach the AI. | core | http_app |
 | `llm_relay.py` | 148 | Cloud AI relay (TEST phase only): HolmesGPT → portal → a cloud LLM, with a brake on requests. | core | checks, http_app |
 
@@ -92,6 +94,7 @@ Authelia also blocks them from browsers. Super-admin paths are checked by Authel
 | POST | `/internal/ai/stop` | — | Stops every AI question (hydra ai stop, restart, update; needs the API key). |
 | POST | `/internal/zabbix/sync` | `zabbix_sync()` | A sync with Zabbix now (hydra zabbix sync; needs the API key). |
 | POST | `/internal/llm/v1/chat/completions` | `read_secret()` | Cloud AI relay (test phase, AI_CLOUD=on): HolmesGPT's model calls go to the cloud through the request brake. |
+| POST | `/webhook/zabbix` | `read_secret()`, `webhook_event()` | Zabbix's direct webhook: a problem, recovery or update straight into INCIDENTS (Keep webhook key). |
 | POST | `/api/users` | — | Settings → Users actions (super admins) and changing your own password. |
 | POST | `/api/me/password` | — | Settings → Users actions (super admins) and changing your own password. |
 | POST | `/api/inventory/upload` | — | Settings → Inventory: upload or remove an import (super admins, same Origin). |
@@ -152,6 +155,7 @@ The HTTP handler: the route tables (GET_ROUTES / POST_ROUTES), role checks (supe
 | `Handler._post_internal_ask` | Keep's alert question to the AI through the shared queue (needs the HolmesGPT API key). | — |
 | `Handler._post_internal_ai_stop` | Stops every AI question (hydra ai stop, restart, update; needs the API key). | — |
 | `Handler._post_internal_zabbix_sync` | A sync with Zabbix now (hydra zabbix sync; needs the API key). | — |
+| `Handler._post_webhook_zabbix` | Zabbix's direct webhook: a problem, recovery or update straight into INCIDENTS (Keep webhook key). | — |
 | `Handler._post_api_users` | Settings → Users actions (super admins) and changing your own password. | — |
 | `Handler._post_api_inventory_upload` | Settings → Inventory: upload or remove an import (super admins, same Origin). | — |
 | `Handler._post_api_settings_anomaly` | Settings → Unusual logs: save, defaults, check now, dry run (super admins, same Origin). | — |
@@ -177,11 +181,11 @@ Shared base of the portal: settings from the environment, Docker secrets, TLS wi
 | Name | What it does | Used in |
 |---|---|---|
 | `_env_bool` | A true/false setting from the environment; anything but 'false' counts as true. | checks, zabbix_sync |
-| `read_secret` | Reads a Docker secret; empty string if it does not exist. | http_app, checks, incident_actions, ai_queue, memory, inventory_api, zabbix_sync, settings_api, llm_relay |
+| `read_secret` | Reads a Docker secret; empty string if it does not exist. | http_app, checks, incident_actions, ai_queue, memory, inventory_api, zabbix_sync, zabbix_events, alert_notify, settings_api, llm_relay |
 | `build_ssl_context` | TLS context: the system CAs plus the internal CAs from certs/trusted/; verify=False only when a setting asks for it. | llm_relay |
 | `http_probe` | Returns (success, http_code, latency_ms, body). ClickHouse answers can be large (50 incidents x 6000 characters of AI analysis), so callers pass a bigger max_bytes. | checks, incidents |
 | `tcp_probe` | Can a TCP connection to host:port be opened? (reachable, milliseconds). | checks |
-| `result` | The state of one component as /api/status reports it: ok \| warn \| down \| disabled, a short detail, the latency. | http_app, checks, inventory_api |
+| `result` | The state of one component as /api/status reports it: ok \| warn \| down \| disabled, a short detail, the latency. | http_app, checks, inventory_api, alert_notify |
 | `ch_scheme` | http or https to ClickHouse (CLICKHOUSE_SECURE). | checks, incident_actions, memory, inventory_api |
 | `snapshot` | The latest status round (components, numbers, open incidents). | http_app, incidents, inventory_api, settings_api |
 | `_short` | Any value as text, cut to `limit` characters (for logs and the AI step details). | holmes, inventory |
@@ -320,7 +324,7 @@ Hydra AIOps — semantic memory: turns texts into vectors with a small embedding
 | `case_text` | What a rated case is remembered as (the conclusion and the engineer's note carry the meaning). | memory |
 | `query_text` | What a new alert looks like before any analysis. | memory |
 | `embed` | Vectors for texts, or None (server down, model missing). Never raises. | memory |
-| `status` | State of the embedding client for the portal (on, address, model, last result). | http_app, core, holmes, zabbix_sync, llm_relay |
+| `status` | State of the embedding client for the portal (on, address, model, last result). | http_app, core, holmes, zabbix_sync, zabbix_events, llm_relay |
 
 ### `skills_api.py`
 
@@ -481,6 +485,7 @@ Zabbix stays the source of truth: a read-only sync (*.get with the hydra-read to
 | `zbx_api` | One read-only Zabbix API call (*.get) with the hydra-read token. | skills_api |
 | `hydra_alert_states` | Last known state per Zabbix event in Hydra (8 days): status and ack. | — |
 | `_keep_send` | Sends one alert event to Keep, as the Zabbix webhook would have. | — |
+| `_deliver` | A state found by the sync goes straight into INCIDENTS (Vector), and a NEW problem also to Keep. | — |
 | `_event_details` | Name, trigger, host, IP and tags of Zabbix events (read-only). | — |
 | `_sync_payload` | The webhook message for a problem found by the sync (new, resolved, ACK or suppress changed). | — |
 | `zabbix_sync` | One sync with Zabbix (start, timer, button, hydra zabbix sync); never two at once, the button at most every 30 s. | http_app |
@@ -488,6 +493,33 @@ Zabbix stays the source of truth: a read-only sync (*.get with the hydra-read to
 | `_not_visible` | Events whose host the read-only token cannot see (no permission on its host group). | — |
 | `sync_loop` | Background loop: a sync at start, then every ZABBIX_SYNC_MINUTES. | server |
 | `stop_closed_alerts` | AI analysis of a problem that was resolved, closed or suppressed in Zabbix meanwhile → stop it. | checks |
+
+### `zabbix_events.py`
+
+Zabbix problems straight into INCIDENTS, without waiting for Keep.
+
+| Name | What it does | Used in |
+|---|---|---|
+| `keep_severity` | Zabbix level (number or name) → the Keep severity Keep would store (low, info, warning, high, critical). | — |
+| `_environment` | The value of the Zabbix tag "environment" ({EVENT.TAGSJSON}), "unknown" when there is none (as Keep). | — |
+| `_event_time` | The media type's lastReceived ("2026.12.29 10:15:00", UTC) → "2026-12-29 10:15:00.000"; now when missing. | — |
+| `alert_row` | One webhook message (as the media type sends it to Keep) → the hydra.alert_events row Keep would write. | zabbix_sync |
+| `write_alert_rows` | Sends rows to Vector 8689 (→ hydra.alert_events), one request each (the source takes one JSON object per request, like Keep sends); raises OSError when Vector does not take one. | zabbix_sync |
+| `webhook_event` | The direct webhook: one Zabbix message → hydra.alert_events at once. Test messages are not stored. | http_app |
+
+### `alert_notify.py`
+
+the report and the email of a Keep alert, once its AI analysis is done.
+
+| Name | What it does | Used in |
+|---|---|---|
+| `report_info` | Takes the hydra_r_* fields out of Keep's question (they must not reach HolmesGPT). | http_app |
+| `recipients` | Who gets the email: MAIL_TO, or LOADTEST_EMAIL only for a load test host (empty = nobody). | — |
+| `archive` | The report into hydra.ai_reports, with the same fields Keep's archive action used. | — |
+| `_model` | The model that answered (the cloud model while the test-phase cloud AI is on). | — |
+| `message` | Subject and text of the email (result None = the analysis failed), as Keep's templates. | — |
+| `send_email` | One email with Hydra's SMTP settings (the same ones Keep uses); nothing when SMTP is not set up. | — |
+| `finish` | After the analysis: archive + email (or the FAILED email). Never raises: problems go to the portal log. | http_app |
 
 ### `users.py`
 
@@ -517,6 +549,7 @@ Settings that are only viewed here (values from .env, no passwords), the backup 
 | Name | What it does | Used in |
 |---|---|---|
 | `keep_webhook_url` | The address Zabbix sends alerts to (Keep's webhook through Traefik). | — |
+| `hydra_webhook_url` | The direct webhook into INCIDENTS (the portal through Traefik; Zabbix IPs only). | — |
 | `zabbix_mediatype_yaml` | The ready Zabbix media type 'Hydra Keep' for this Hydra (URL and API key filled in, the webhook script). | http_app |
 | `backup_status` | Status written by backup.sh (runtime/backup/status.json, no secrets). | — |
 | `settings_view` | Settings page: the values from .env by group (no passwords), webhook state, skills, backups. | http_app |

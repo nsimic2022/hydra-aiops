@@ -114,7 +114,7 @@ class EdgeAndSso(unittest.TestCase):
         for name, mws in routers:
             with self.subTest(router=name):
                 self.assertIn("strip-identity-headers", mws)
-                if name != "keep-zabbix-webhook" and name != "authelia":
+                if name not in ("keep-zabbix-webhook", "hydra-zabbix-webhook", "authelia"):
                     self.assertIn("authelia", mws)
         self.assertRegex(dyn, r'Remote-User: ""')
         self.assertRegex(dyn, r'Remote-Groups: ""')
@@ -127,7 +127,12 @@ class EdgeAndSso(unittest.TestCase):
     def test_webhook_only_from_zabbix_and_only_its_path(self):
         dyn = read("config/traefik/dynamic.yml")
         self.assertRegex(dyn, r"keep-zabbix-webhook:\n\s+rule: .*PathPrefix\(`/alerts/event/zabbix`\) && Method\(`POST`\)")
-        self.assertIn("zabbix-only", dyn)
+        self.assertRegex(dyn, r"hydra-zabbix-webhook:\n\s+rule: .*Path\(`/webhook/zabbix`\) && Method\(`POST`\)")
+        for router in ("keep-zabbix-webhook", "hydra-zabbix-webhook"):
+            block = dyn.split(router + ":", 1)[1].split("tls:", 1)[0]
+            with self.subTest(router=router):
+                self.assertIn("zabbix-only", block)
+                self.assertNotIn("authelia", block)
 
     def test_authelia_denies_by_default_and_protects_admin_paths(self):
         a = read("config/authelia/configuration.yml")
@@ -236,6 +241,8 @@ class RunningPortal(unittest.TestCase):
         os.makedirs(secrets)
         with open(os.path.join(secrets, "holmes_api_key"), "w") as fh:
             fh.write("test-internal-key-123")
+        with open(os.path.join(secrets, "keep_zabbix_api_key"), "w") as fh:
+            fh.write("test-webhook-key-456")
         cls.port = free_port()
         env = dict(os.environ, PORTAL_PORT=str(cls.port), PORTAL_DATA_DIR=os.path.join(t, "pd"),
                    HYDRA_SKILLS_DIR=str(ROOT / "config/holmes/skills"),
@@ -315,6 +322,24 @@ class RunningPortal(unittest.TestCase):
             with self.subTest(path=p):
                 self.assertEqual(self.req(method, p, {**self.SUPER}, {} if method == "POST" else None)[0], 401)
                 self.assertEqual(self.req(method, p, {"X-API-KEY": "wrong"}, {} if method == "POST" else None)[0], 401)
+
+    def test_direct_zabbix_webhook_needs_the_webhook_key(self):
+        """/webhook/zabbix takes only the Keep webhook key (X-API-KEY), not the HolmesGPT key, and never a session."""
+        body = {"id": "{EVENT.ID}", "name": "test"}
+        for hdr in ({}, {"X-API-KEY": "test-internal-key-123"}, {**self.SUPER}, {"X-API-KEY": "wrong"}):
+            with self.subTest(headers=sorted(hdr)):
+                self.assertEqual(self.req("POST", "/webhook/zabbix", hdr, body)[0], 401)
+        code, _hdrs, out = self.req("POST", "/webhook/zabbix", {"X-API-KEY": "test-webhook-key-456"}, body)
+        self.assertEqual(code, 200)
+        self.assertIn(b"not stored", out)
+
+    def test_keep_questions_are_accepted_at_once(self):
+        """hydra_async: the portal answers 202 at once (no Keep workflow place waits for the AI)."""
+        t = time.time()
+        code = self.req("POST", "/internal/ask", {"X-API-Key": "test-internal-key-123"},
+                        {"ask": "Investigate", "hydra_async": "yes", "hydra_event": "x", "hydra_r_name": "n"})[0]
+        self.assertEqual(code, 202)
+        self.assertLess(time.time() - t, 5)
 
     def test_cloud_relay_needs_the_key_as_bearer(self):
         """The relay takes the HolmesGPT key only as 'Authorization: Bearer' (what LiteLLM sends), and is off by default."""

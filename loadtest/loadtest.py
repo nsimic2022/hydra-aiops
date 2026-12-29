@@ -229,7 +229,7 @@ class Scenario:
             self.surge = (h.name, now + 120)
         else:
             for s in self.rng.sample(linux, min(5, len(linux))):
-                self.muted[s.name] = now + 40 * 60
+                self.muted[s.name] = now + 75 * 60   # longer than SILENT_LOG_MINUTES (60)
         self.journal({"t": now, "a": "drain3", "case": case, "host": h.name})
 
     def _background(self, now: float) -> None:

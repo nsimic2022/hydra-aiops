@@ -10,6 +10,7 @@ import urllib.parse
 import urllib.request
 from typing import Any
 
+from zabbix_events import alert_row, write_alert_rows
 from ai_queue import (
     _ASK_INFO,
     _ASK_LOCK,
@@ -50,9 +51,9 @@ _SYNC_STATE: dict[str, Any] = {"at": 0, "ok": None, "msg": "not run yet", "added
 def _sync_minutes() -> int:
     """How often the portal syncs with Zabbix (ZABBIX_SYNC_MINUTES, 0 = only by hand)."""
     try:
-        return max(0, int(ENV("ZABBIX_SYNC_MINUTES", "5") or 5))
+        return max(0, int(ENV("ZABBIX_SYNC_MINUTES", "1") or 1))
     except ValueError:
-        return 5
+        return 1
 
 
 def _sync_min_severity() -> int:
@@ -103,8 +104,21 @@ def _keep_send(payload: dict[str, Any]) -> None:
     """Sends one alert event to Keep, as the Zabbix webhook would have."""
     req = urllib.request.Request(KEEP_ZABBIX_URL, data=json.dumps(payload).encode(),
                                  headers={"Content-Type": "application/json", "X-API-KEY": read_secret("keep_zabbix_api_key")})
-    with urllib.request.urlopen(req, timeout=20) as resp:
+    with urllib.request.urlopen(req, timeout=10) as resp:
         resp.read(1024)
+
+
+def _deliver(payload: dict[str, Any], keep: bool) -> None:
+    """A state found by the sync goes straight into INCIDENTS (Vector), and a NEW problem also to Keep.
+
+    Resolutions and ACK / suppress changes do not need Keep: INCIDENTS and the AI stop read
+    hydra.alert_events. Keep being slow or down never holds the sync up (short timeout, no retry)."""
+    write_alert_rows([alert_row(payload)])
+    if keep:
+        try:
+            _keep_send(payload)
+        except OSError as exc:
+            print(f"[hydra-portal] Zabbix sync: Keep did not take event {payload.get('id')}: {exc}", flush=True)
 
 
 def _event_details(ids: list[str]) -> dict[str, dict[str, Any]]:
@@ -202,14 +216,15 @@ def _zabbix_sync() -> dict[str, Any]:
                 continue                   # ... but never when the token simply cannot see that host
             d = {"objectid": "", "name": "", "severity": 0, "clock": now, "host": "", "hostname": "", "ip": "", "tags": [], "rclock": 0}
         if eid in resolved:
-            _keep_send(_sync_payload(eid, d, "RESOLVED", "", False, d["rclock"] or now))
+            _deliver(_sync_payload(eid, d, "RESOLVED", "", False, d["rclock"] or now), keep=False)
             n_res += 1
             continue
         p = zopen[eid]
         supp, ack = p.get("suppressed") == "1", p.get("acknowledged") == "1"
         if eid in added:
             status, action = ("suppressed", "suppressed") if supp else ("PROBLEM", "")
-            _keep_send(_sync_payload(eid, d, status, action, ack, d["clock"]))
+            # a new problem also goes to Keep: Keep starts the AI analysis and the email
+            _deliver(_sync_payload(eid, d, status, action, ack, d["clock"]), keep=True)
             n_add += 1
         else:
             k = known[eid]
@@ -219,7 +234,7 @@ def _zabbix_sync() -> dict[str, Any]:
                 action = "unsuppressed"
             else:
                 action = "acknowledged" if ack else "unacknowledged"
-            _keep_send(_sync_payload(eid, d, "suppressed" if supp else "acknowledged", action, ack, now))
+            _deliver(_sync_payload(eid, d, "suppressed" if supp else "acknowledged", action, ack, now), keep=False)
             n_upd += 1
     msg = (f"{len(zopen)} open in Zabbix; added {n_add}, resolved {n_res}, updated {n_upd}"
            + (f" (first {SYNC_MAX_SEND}, the rest next time)" if len(resolved + added + changed) > SYNC_MAX_SEND else ""))

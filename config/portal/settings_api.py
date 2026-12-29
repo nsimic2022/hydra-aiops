@@ -106,13 +106,19 @@ def keep_webhook_url() -> str:
     return f"https://keep-api.{DOMAIN}/alerts/event/zabbix"
 
 
+def hydra_webhook_url() -> str:
+    """The direct webhook into INCIDENTS (the portal through Traefik; Zabbix IPs only)."""
+    return f"https://portal.{DOMAIN}/webhook/zabbix"
+
+
 def zabbix_mediatype_yaml() -> str:
     """The ready Zabbix media type 'Hydra Keep' for this Hydra (URL and API key filled in, the webhook script)."""
     def q(v: str) -> str:
         return "'" + v.replace("'", "''") + "'"
     with open(ZBX_SCRIPT_PATH, encoding="utf-8") as handle:
         script = handle.read().replace("\t", "  ").rstrip("\n")
-    params = ZBX_PARAMS + [("keepApiKey", read_secret("keep_zabbix_api_key")), ("keepApiUrl", keep_webhook_url())]
+    params = ZBX_PARAMS + [("keepApiKey", read_secret("keep_zabbix_api_key")), ("keepApiUrl", keep_webhook_url()),
+                           ("hydraUrl", hydra_webhook_url())]
     out = [
         "# Hydra AIOps — Zabbix media type \"Hydra Keep\" for " + DOMAIN,
         "# CONTAINS THE API KEY: import it, then delete this file.",

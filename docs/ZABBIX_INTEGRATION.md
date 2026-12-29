@@ -90,13 +90,16 @@ by hand:
    **Import**.
 3. Open **Hydra Keep** → **Test** (keep the default values) → expect *"Media type test successful"*.
    Test messages are not stored in Hydra (their event ID is not a number).
+4. **After a Hydra update, import it again** the same way (tick **Update existing**). Since Hydra 2.0 the
+   media type also posts each message straight to the portal (`hydraUrl`), so INCIDENTS shows an alert in
+   1–2 seconds even while Keep is busy. An old media type still works, through Keep only.
 
 What the imported media type contains (for reference — do not change by hand):
 
 | Field | Value |
 |---|---|
 | Type | Webhook, script = `config/zabbix/keep-webhook-mediatype.js` |
-| Parameters | `keepApiUrl` = `https://keep-api.<domain>/alerts/event/zabbix`, `keepApiKey`, and the event macros: `id {EVENT.ID}`, `triggerId {TRIGGER.ID}`, `name {EVENT.NAME}`, `service {HOST.HOST}`, `hostName {HOST.NAME}`, `hostIp {HOST.IP}`, `severity {EVENT.SEVERITY}`, `status {EVENT.STATUS}`, `value {EVENT.VALUE}`, `time {EVENT.TIME}`, `lastReceived {DATE} {TIME}`, `tags {EVENT.TAGSJSON}`, `description {TRIGGER.DESCRIPTION}`, `message {ALERT.MESSAGE}`, `update_action {EVENT.UPDATE.ACTION}`, `event_ack {EVENT.ACK.STATUS}`, `ackUser {USER.FULLNAME}`, `url {$ZABBIX.URL}`, `HTTPProxy` (empty) |
+| Parameters | `keepApiUrl` = `https://keep-api.<domain>/alerts/event/zabbix`, `keepApiKey`, `hydraUrl` = `https://portal.<domain>/webhook/zabbix` (same key), and the event macros: `id {EVENT.ID}`, `triggerId {TRIGGER.ID}`, `name {EVENT.NAME}`, `service {HOST.HOST}`, `hostName {HOST.NAME}`, `hostIp {HOST.IP}`, `severity {EVENT.SEVERITY}`, `status {EVENT.STATUS}`, `value {EVENT.VALUE}`, `time {EVENT.TIME}`, `lastReceived {DATE} {TIME}`, `tags {EVENT.TAGSJSON}`, `description {TRIGGER.DESCRIPTION}`, `message {ALERT.MESSAGE}`, `update_action {EVENT.UPDATE.ACTION}`, `event_ack {EVENT.ACK.STATUS}`, `ackUser {USER.FULLNAME}`, `url {$ZABBIX.URL}`, `HTTPProxy` (empty) |
 | Retries | 10 attempts, 60 s apart (Zabbix keeps trying for ~10 min while Hydra restarts or updates) |
 | Timeout | 10 s |
 | Message templates | Problem, Problem recovery, Problem update |
@@ -181,8 +184,9 @@ The same host is analysed at most once per `ALERT_DEDUP_MINUTES` (15).
 
 ## 5. Hydra: what happens to an alert
 
-1. **New problem (High/Disaster)** → incident card in **INCIDENTS** → AI status **QUEUED** or
-   **ANALYZING** with progress (step n of max, current tool, context use).
+1. **New problem (High/Disaster)** → incident card in **INCIDENTS** within 1–2 seconds (direct webhook) →
+   Keep hands it to the portal's AI queue → AI status **QUEUED** or **ANALYZING** with progress (step n of max,
+   current tool, context use). When the analysis ends, the portal emails the report to L2/L3.
 2. Before the AI question the portal adds:
    - **Inventory** — where the host lives (RVTools / device lists, Settings → Inventory);
    - **Skills for this alert** — skills whose rules match (Zabbix host group, template, tag,
@@ -200,7 +204,7 @@ The same host is analysed at most once per `ALERT_DEDUP_MINUTES` (15).
 ### Staying in step with Zabbix (sync)
 
 Zabbix is the source of truth. The portal reads the open problems (read-only API):
-- at start, every `ZABBIX_SYNC_MINUTES` (5), with **⟳ SYNC WITH ZABBIX** above INCIDENTS, or
+- at start, every `ZABBIX_SYNC_MINUTES` (1), with **⟳ SYNC WITH ZABBIX** above INCIDENTS, or
   `hydra zabbix sync`;
 - it adds problems missed while Hydra was down (High+ gets the AI analysis), removes resolved
   and closed ones, copies ACK and suppress;
@@ -267,7 +271,7 @@ Hydra reads **one** Zabbix server. To switch from the test server to the product
 | `ZABBIX_API_URL` | — | `…/zabbix/api_jsonrpc.php`; the web URL is derived from it |
 | `ZABBIX_WEB_URL` | from the API URL | links in the portal and email |
 | `ZABBIX_SOURCE_CIDRS` | — | who may send the webhook (Traefik IP filter) |
-| `ZABBIX_SYNC_MINUTES` | 5 | sync period; 0 = only the button / `hydra zabbix sync` |
+| `ZABBIX_SYNC_MINUTES` | 1 | sync period; 0 = only the button / `hydra zabbix sync` |
 | `ZABBIX_SYNC_SEVERITY` | warning | lowest severity synced (same as the action condition); `hydra zabbix level <level>` |
 | `ALERT_DEDUP_MINUTES` | 15 | the same host is analysed at most once in this time |
 | `AI_MAX_RUN_MINUTES` | 30 | one analysis is stopped after this time (frees the model) |

@@ -114,7 +114,7 @@ when option 1 rewrites the file. After editing `.env` by hand: `hydra update`.
 | `OLLAMA_NUM_PARALLEL` | `1` (CPU) / `4` (GPU) | parallel requests; each one reserves the whole context in RAM |
 | `OLLAMA_FLASH_ATTENTION` / `OLLAMA_KV_CACHE_TYPE` | `1` / `q8_0` | less memory per request, faster on CPU; Ollama falls back by itself if a model cannot use them |
 | `HOLMES_PORTAL_PARALLEL` | — | optional: how many questions the portal sends to HolmesGPT at once (default from `OLLAMA_NUM_PARALLEL`, otherwise 2) |
-| `ZABBIX_SYNC_MINUTES` | `5` | Hydra reads the open problems from Zabbix (read-only token) and catches up on missed problems, resolutions, ACK and suppress; `0` = only the SYNC button / `hydra zabbix sync` |
+| `ZABBIX_SYNC_MINUTES` | `1` | Hydra reads the open problems from Zabbix (read-only token) and catches up on missed problems, resolutions, ACK and suppress; `0` = only the SYNC button / `hydra zabbix sync` |
 | `ZABBIX_SYNC_SEVERITY` | `warning` | lowest Zabbix level that is synced — keep it the same as the condition of the "Hydra AI triage" action; change with `hydra zabbix level <level>` |
 | `AI_ALERT_MODE` | *(empty)* | automatic and manual alert analyses: `fast` (no planning phase — fewer, shorter steps) or `deep`; empty = `fast` on a local CPU model, `deep` otherwise |
 | `AI_MAX_RUN_MINUTES` | `30` | one AI investigation (chat, alert or test) is stopped after this many minutes, so a stuck question never keeps the model busy; `hydra ai` shows what is running |
@@ -299,7 +299,7 @@ All versions are fixed (no `latest`). Changed **manually**, followed by `hydra u
 | `keep_nextauth_secret` | keep-ui, keep-api | |
 | `keep_zabbix_api_key` | keep-api, Zabbix media type | the key in the `keepApiKey` parameter |
 | `holmes_api_key` | holmes, portal, Keep workflow, diag | HolmesGPT answers only with this key (`X-API-Key`); the portal's `/internal/ask` requires it too |
-| `vector_ingest_password` | vector, Keep workflows | password of Vector's internal inputs 8688/8689 |
+| `vector_ingest_password` | vector, Keep workflows, portal | password of Vector's internal inputs 8688/8689 |
 | `st2_rabbitmq_password`, `st2_redis_password`, `st2_mongo_password` | StackStorm services | internal RabbitMQ (user `hydra`, no `guest`), Redis and MongoDB (user `st2`); written into `runtime/stackstorm/st2.docker.conf` |
 | `authelia_jwt_secret`, `authelia_session_secret`, `authelia_storage_encryption_key` | authelia | changing the storage key deletes the TOTP registrations |
 | `ch_ro_password` | holmes, superset, portal | ClickHouse `hydra_ro` |
@@ -314,7 +314,7 @@ All versions are fixed (no `latest`). Changed **manually**, followed by `hydra u
 |---|---|---|
 | `zabbix_api_token` | option 1 (or `hydra test zabbix`) | holmes, portal |
 | `ldap_bind_password` | option 1 | authelia |
-| `smtp_password` | option 1 (if there is an SMTP user) | keep-api |
+| `smtp_password` | option 1 (if there is an SMTP user) | keep-api, portal |
 | `llm_api_key` | option 1 (may be empty) | holmes, portal |
 | `kubeconfig` | option 1 (path to the file) | holmes |
 | `netbox_ro_token` | option 4 | holmes, portal |
@@ -466,7 +466,7 @@ hydra 2fa reset <user>     # lost phone: the user registers the app again
 ### Workflows
 | ID | Trigger | What it does |
 |---|---|---|
-| `hydra-ai-incident-triage` | Zabbix alert, `firing`, Zabbix **High** or **Disaster** (Keep calls them `high`/`critical`) | portal `POST /internal/ask` → HolmesGPT (shared queue, one investigation per host) → email L2/L3 → report to ClickHouse (through Vector 8688). On failure it sends the email "AI analysis FAILED" |
+| `hydra-ai-incident-triage` | Zabbix alert, `firing`, Zabbix **High** or **Disaster** (Keep calls them `high`/`critical`) | portal `POST /internal/ask` (answered "accepted" at once) → HolmesGPT in the portal's queue (one investigation per host) → the portal emails L2/L3 and archives the report (through Vector 8688). A failed analysis → the portal's "AI analysis FAILED" email; portal unreachable → the same email from Keep |
 | `hydra-ai-incident-triage-loadtest` | the same, but only for load test hosts (Zabbix tag `environment=loadtest`) — the real workflow skips them | only the first alert of each kind goes to the AI; email only to `LOADTEST_EMAIL` (none when empty) |
 | `hydra-alert-events-archive` | every Zabbix alert (and recovery) | alert state into `hydra.alert_events` (through Vector 8689), the basis for MTTR |
 

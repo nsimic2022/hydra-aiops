@@ -39,6 +39,10 @@ portal under load. Use it on a test Zabbix only. Several safety checks make it r
     (e.g. `%LINK-3-UPDOWN … down`).
   * Unreachable hosts stop logging.
   * It also sends **Drain3 cases**: a never-seen line, a surge from one host, and hosts that go silent.
+    Silent hosts stay silent 75 minutes, longer than `SILENT_LOG_MINUTES` (60), so the silent-source check sees
+    them. **"New" and "surge" need history:** Drain3 compares each device with its own last `LOG_ANOMALY_DAYS`
+    days and skips devices with less than a day of logs. Let the test hosts send logs for a day or two (a long
+    run, or two runs on different days) before you expect those two; on a first short run that is normal.
 * **AI:** the slow local model cannot analyse hundreds of alerts. The portal therefore sends only the
   **first alert of each alarm kind** to the AI (`LOADTEST_AI_PER_KIND=1`), at most 60 in a test. The
   others get a short "Load test: AI skipped" answer at once. Every High/Disaster kind (48) is still

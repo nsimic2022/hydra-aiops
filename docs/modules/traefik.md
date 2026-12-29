@@ -40,8 +40,10 @@ Traefik is the only way into Hydra from the network for web traffic:
   or a published web port. HolmesGPT and Vector's internal ports have no route on purpose.
 * **Every browser route** has the middlewares `strip-identity-headers`, `authelia` and `security-headers`. The
   sign-in page itself has no `authelia`.
-* **The webhook route** has `strip-identity-headers`, `zabbix-only` (IP allowlist from `ZABBIX_SOURCE_CIDRS`;
-  empty = closed except for the host itself) and `webhook-ratelimit`.
+* **The webhook routes** (`keep-api.<domain>/alerts/event/zabbix` → Keep, and `portal.<domain>/webhook/zabbix`,
+  router `hydra-zabbix-webhook`, POST only → the portal) have `strip-identity-headers`, `zabbix-only` (IP allowlist
+  from `ZABBIX_SOURCE_CIDRS`; empty = closed except for the host itself) and `webhook-ratelimit`, no `authelia`: the
+  key `keep_zabbix_api_key` is checked by Keep and by the portal.
 * **No Docker socket, no dashboard, no update checks, no telemetry.**
 * **Long answers are allowed.** `writeTimeout` is 3600 s, because an AI chat answer is one long stream (queue +
   `AI_MAX_RUN_MINUTES`).

@@ -9,7 +9,7 @@ runs Hydra's workflows:
 
 | Workflow | When | What |
 |---|---|---|
-| `hydra-ai-incident-triage` | Zabbix alert, `firing`, **High** or **Disaster**, not a load test host | asks the portal for an AI analysis (`POST /internal/ask`); emails the report to L2/L3; archives it in `hydra.ai_reports` through Vector 8688. On failure it sends "AI analysis FAILED" |
+| `hydra-ai-incident-triage` | Zabbix alert, `firing`, **High** or **Disaster**, not a load test host | hands the alert to the portal's AI queue (`POST /internal/ask`, `hydra_async`) and is answered "accepted" at once, so none of Keep's workflow places waits for the AI. The **portal** then emails the report to L2/L3 and archives it in `hydra.ai_reports`. If the portal cannot take the alert, Keep sends "AI analysis FAILED" |
 | `hydra-ai-incident-triage-loadtest` | the same, only for load test hosts (tag `environment=loadtest`) | the same steps; email only to `LOADTEST_EMAIL` and only when the AI really analysed it ([loadtest.md](loadtest.md)) |
 | `hydra-alert-events-archive` | every Zabbix alert and recovery | the alert state into `hydra.alert_events` through Vector 8689 (INCIDENTS, MTTR) |
 
@@ -50,7 +50,7 @@ provider is missing. Lines marked `# HYDRA-LOADTEST-LINE` stay only in the load 
 | in | browser (Keep UI) | through Traefik, `keep.<domain>` | Authelia headers |
 | out | portal | `POST /internal/ask` | `X-API-Key` = `holmes_api_key` |
 | out | Vector | HTTP 8688 (reports), 8689 (alert states) | basic auth `keep:<vector_ingest_password>` |
-| out | SMTP | `SMTP_HOST:SMTP_PORT` | `SMTP_USER` + `smtp_password` (optional) |
+| out | SMTP | `SMTP_HOST:SMTP_PORT` | `SMTP_USER` + `smtp_password` (optional; only the "AI analysis FAILED" email when the portal is unreachable, and `hydra test email`) |
 | out | PostgreSQL | 5432 | `pg_keep_password` |
 
 ## Rules
