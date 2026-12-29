@@ -20,7 +20,7 @@ OUT = ROOT / "docs" / "CODE_MAP.md"
 # Portal files in the order a request goes through them (server.py starts everything)
 ORDER = ["server", "http_app", "core", "checks", "incidents", "incident_actions", "ai_queue", "holmes", "memory", "semantic",
          "skills_api", "skills_store", "inventory_api", "inventory", "unusual", "log_anomaly", "logs_api", "zabbix_sync",
-         "zabbix_events", "alert_notify",
+         "zabbix_events", "alert_notify", "zammad_tickets",
          "users", "settings_api", "loadtest_gate", "llm_relay"]
 CONFIG = {
     "authelia": "Sign-in (Active Directory or local accounts, optional 2FA) and the access rules per address",
@@ -31,6 +31,7 @@ CONFIG = {
     "netbox": "The optional local NetBox settings",
     "portal": "The Hydra portal (this map, above): Python standard library only, static/ and the built UI",
     "postgres": "PostgreSQL: databases and users for Keep, NetBox, Superset, Authelia, Rundeck",
+    "zammad": "The optional Zammad helpdesk: the start wrapper (passwords from Docker Secrets) and Hydra's starter settings",
     "rundeck": "The optional Rundeck module: ACL (admins create jobs, L2/L3 run them, no ad-hoc commands)",
     "stackstorm": "The optional StackStorm module: configuration templates",
     "superset": "Superset: sign-in through Authelia, the ClickHouse connection and the dashboards",

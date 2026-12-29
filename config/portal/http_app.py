@@ -20,6 +20,7 @@ from loadtest_gate import give_back as lt_give_back, is_loadtest, skipped_answer
 import llm_relay              # llm_relay.py: cloud AI relay with a request brake (test phase only)
 from zabbix_events import MAX_BODY as WEBHOOK_MAX_BODY, webhook_event
 from alert_notify import finish, report_info
+from zammad_tickets import with_tickets
 
 from ai_queue import (
     AI_MAX_RUN_S,
@@ -350,7 +351,7 @@ class Handler(BaseHTTPRequestHandler):
             snap = dict(snapshot())
         snap["age_s"] = max(0, int(time.time()) - int(snap.get("generated_at", 0)))
         snap["holmes_queue"] = ask_queue_state()
-        snap["incidents"] = with_inventory(with_ai_state(snap.get("incidents") or []))
+        snap["incidents"] = with_tickets(with_inventory(with_ai_state(snap.get("incidents") or [])))
         snap["is_admin"] = is_admin(self.headers)
         snap["is_superadmin"] = is_superadmin(self.headers)
         snap["user"] = (self.headers.get("Remote-User") or "").strip()[:64]

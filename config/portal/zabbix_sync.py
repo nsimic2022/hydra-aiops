@@ -11,6 +11,7 @@ import urllib.request
 from typing import Any
 
 from zabbix_events import alert_row, write_alert_rows
+import zammad_tickets
 from ai_queue import (
     _ASK_INFO,
     _ASK_LOCK,
@@ -113,7 +114,9 @@ def _deliver(payload: dict[str, Any], keep: bool) -> None:
 
     Resolutions and ACK / suppress changes do not need Keep: INCIDENTS and the AI stop read
     hydra.alert_events. Keep being slow or down never holds the sync up (short timeout, no retry)."""
-    write_alert_rows([alert_row(payload)])
+    row = alert_row(payload)
+    write_alert_rows([row])
+    zammad_tickets.on_zabbix(payload, row)   # optional helpdesk: queued, never waits
     if keep:
         try:
             _keep_send(payload)

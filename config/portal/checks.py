@@ -226,6 +226,8 @@ def tool_urls() -> dict[str, str]:
         urls["stackstorm"] = f"https://st2.{DOMAIN}"
     if "rundeck" in MODULES:
         urls["rundeck"] = f"https://rundeck.{DOMAIN}"
+    if "zammad" in MODULES:
+        urls["zammad"] = f"https://zammad.{DOMAIN}"
     return urls
 
 
@@ -278,6 +280,9 @@ def collect() -> dict[str, Any]:
         probes["stackstorm"] = lambda: probe_http_service("http://st2web:80/", label="running")
     if "rundeck" in MODULES:
         probes["rundeck"] = lambda: probe_http_service("http://rundeck:4440/", ok_codes=(200, 302, 401, 403), label="running")
+    if "zammad" in MODULES:
+        probes["zammad"] = lambda: probe_http_service(ENV("ZAMMAD_URL", "http://zammad-nginx:8080").rstrip("/") + "/",
+                                                      ok_codes=(200, 302), label="running")
     if SIEM_ENABLED:
         probes["siem"] = probe_siem
     for name in ("zabbix", "email", "ad", "siem") + (("vllm",) if AI_MODE != "local" or cloud_on() else ()):

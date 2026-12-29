@@ -43,8 +43,8 @@ REVOKE CREATE ON SCHEMA public FROM PUBLIC;
 EOSQL
 }
 
-for app in netbox keep superset authelia rundeck; do
+for app in netbox keep superset authelia rundeck zammad; do
   create_app_db "${app}"
 done
 
-echo "[hydra-init] Databases netbox, keep, superset, authelia and rundeck are ready."
+echo "[hydra-init] Databases netbox, keep, superset, authelia, rundeck and zammad are ready."

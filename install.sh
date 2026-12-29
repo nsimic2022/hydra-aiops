@@ -78,6 +78,9 @@ GENERATED_SECRETS=(
   st2_mongo_password
   ch_rating_password
   vector_ingest_password
+  pg_zammad_password
+  zammad_admin_password
+  zammad_hydra_password
 )
 
 # Secrets entered by the administrator (empty until entered)
@@ -692,7 +695,7 @@ ollama_model_present() {
 list_images() {
   # shellcheck disable=SC1090
   source "${VERSIONS_FILE}"
-  grep -E '^[A-Z_]+_IMAGE=' "${VERSIONS_FILE}" | grep -vE '^(ST2_|RUNDECK_|CLICKHOUSE_|VLLM_|OLLAMA_)' | cut -d= -f2-
+  grep -E '^[A-Z_]+_IMAGE=' "${VERSIONS_FILE}" | grep -vE '^(ST2_|RUNDECK_|ZAMMAD_|CLICKHOUSE_|VLLM_|OLLAMA_)' | cut -d= -f2-
   has_local clickhouse && printf '%s\n' "${CLICKHOUSE_IMAGE}"
   has_local vllm && printf '%s\n' "${VLLM_IMAGE}"
   has_local ollama && printf '%s\n' "${OLLAMA_IMAGE}"
@@ -703,6 +706,9 @@ list_images() {
   fi
   if has_module rundeck; then
     printf '%s\n' "${RUNDECK_IMAGE}"
+  fi
+  if has_module zammad; then
+    printf '%s\n' "${ZAMMAD_IMAGE}" "${ZAMMAD_ES_IMAGE}" "${ZAMMAD_MEMCACHED_IMAGE}"
   fi
 }
 
@@ -723,6 +729,15 @@ choose_modules() {
     else
       selected+=("stackstorm")
     fi
+  fi
+  section "Helpdesk (optional)"
+  local ram_gb
+  ram_gb="$(awk '/^MemTotal:/ {printf "%d", $2/1024/1024 + 0.5}' /proc/meminfo 2>/dev/null || echo 0)"
+  hint "Zammad: tickets for NOC, L1, L2, L3 and customers — SLAs, escalation, emails. Needs ~6 GB RAM more (this server: ${ram_gb} GB; 24 GB or more recommended)."
+  if confirm "Add Zammad (helpdesk: Hydra opens a ticket per incident and adds the AI analysis)?" \
+       "$([[ ",${cur}," == *",zammad,"* ]] && echo yes || echo no)"; then
+    selected+=("zammad")
+    [[ "${ram_gb}" -lt 24 ]] && warn "Only ${ram_gb} GB RAM: Zammad and the local AI may become slow (swap). Add RAM before you rely on it."
   fi
   HYDRA_MODULES="$(IFS=,; printf '%s' "${selected[*]}")"
   export HYDRA_MODULES
@@ -1348,6 +1363,7 @@ collect_configuration() {
   [[ "${NETBOX_MODE}" == "local" ]] && profiles+=("localnetbox")
   [[ ",${HYDRA_MODULES}," == *",stackstorm,"* ]] && profiles+=("stackstorm")
   [[ ",${HYDRA_MODULES}," == *",rundeck,"* ]] && profiles+=("rundeck")
+  [[ ",${HYDRA_MODULES}," == *",zammad,"* ]] && profiles+=("zammad")
   local locals=()
   if [[ "${CLICKHOUSE_MODE}" == "local" ]]; then profiles+=("localch"); locals+=("clickhouse"); fi
   if [[ "${AI_MODE}" == "local" ]]; then
@@ -1629,6 +1645,18 @@ ZABBIX_SYNC_MINUTES=${keep_zbx_sync_min}
 # Lowest Zabbix level that is synced — the same as the condition of the Zabbix action
 ZABBIX_SYNC_SEVERITY=${keep_zbx_sync_sev}
 
+# Zammad helpdesk (optional module "zammad"): tickets for Zabbix problems at or above this level
+# (information | warning | average | high | disaster)
+ZAMMAD_TICKET_SEVERITY=$(env_get ZAMMAD_TICKET_SEVERITY high)
+# Group a ticket goes to, unless the Zabbix tag below names another one (NOC, L1, L2, L3, …)
+ZAMMAD_DEFAULT_GROUP=$(env_get ZAMMAD_DEFAULT_GROUP NOC)
+# Zabbix tag whose value is the Zammad organization (customer) of the host, e.g. customer=Acme
+ZAMMAD_CUSTOMER_TAG=$(env_get ZAMMAD_CUSTOMER_TAG customer)
+# Zabbix tag whose value is the Zammad group of the host, e.g. team=L2
+ZAMMAD_TEAM_TAG=$(env_get ZAMMAD_TEAM_TAG team)
+# Time zone of Zammad's calendars (business hours, SLAs)
+ZAMMAD_TIMEZONE=$(env_get ZAMMAD_TIMEZONE Europe/Belgrade)
+
 # Backups (hydra backup / hydra restore): folder, how many are kept, nightly, before every update
 BACKUP_DIR=${keep_backup_dir}
 BACKUP_KEEP=${keep_backup_keep}
@@ -1642,10 +1670,10 @@ NETBOX_URL=${NETBOX_URL}
 NETBOX_WEB_URL=${NETBOX_WEB_URL}
 NETBOX_VERIFY_SSL=${NETBOX_VERIFY_SSL}
 
-# Optional automation modules: stackstorm, rundeck (empty = none)
+# Optional modules: stackstorm, rundeck, zammad (empty = none)
 HYDRA_MODULES=${HYDRA_MODULES}
 
-# Container profiles: localdb, localnetbox, stackstorm, rundeck,
+# Container profiles: localdb, localnetbox, stackstorm, rundeck, zammad,
 #                    localch, localvllm, localollama, localollamacpu
 COMPOSE_PROFILES=${COMPOSE_PROFILES}
 
@@ -1862,7 +1890,7 @@ EOF_USERS
         echo "--   psql -U postgres -f postgres_external_init.sql"
         echo "-- In pg_hba.conf allow ONLY ${HYDRA_SERVER_IP}/32 (scram-sha-256) for these databases."
         local app
-        for app in netbox keep superset authelia rundeck; do
+        for app in netbox keep superset authelia rundeck zammad; do
           echo "CREATE ROLE ${app} WITH LOGIN PASSWORD '$(cat "${SECRETS_DIR}/pg_${app}_password")' NOSUPERUSER NOCREATEDB NOCREATEROLE;"
           echo "CREATE DATABASE ${app} OWNER ${app} ENCODING 'UTF8' TEMPLATE template0;"
           echo "REVOKE ALL ON DATABASE ${app} FROM PUBLIC;"
@@ -2005,36 +2033,60 @@ ensure_embed_model() {
   fi
 }
 
-# The Rundeck database is created automatically only on the FIRST PostgreSQL start.
-# If the module is enabled later, this function creates it on the existing database.
+# The module databases (Rundeck, Zammad) are created automatically only on the FIRST PostgreSQL
+# start. If a module is enabled later, this function creates its database on the existing one.
 ensure_module_databases() {
-  [[ ",${HYDRA_MODULES}," == *",rundeck,"* ]] || return 0
   [[ "${PG_LOCAL}" == "true" ]] || return 0   # external DB server: out/postgres_external_init.sql
+  local app wanted=()
+  for app in rundeck zammad; do
+    [[ ",${HYDRA_MODULES}," == *",${app},"* ]] && wanted+=("${app}")
+  done
+  [[ "${#wanted[@]}" -gt 0 ]] || return 0
+  # PostgreSQL may not run yet (before the first "up"): start it alone
+  docker compose --env-file "${ENV_FILE}" up -d --pull never --no-build postgres >/dev/null 2>&1 || true
   local _try
   for _try in $(seq 1 30); do
     docker compose --env-file "${ENV_FILE}" exec -T postgres pg_isready -q -U postgres >/dev/null 2>&1 && break
     sleep 2   # attempt ${_try}/30
   done
-  if docker compose --env-file "${ENV_FILE}" exec -T postgres \
-       psql -U postgres -tAc "SELECT 1 FROM pg_roles WHERE rolname='rundeck'" 2>/dev/null | grep -q 1; then
-    return 0
-  fi
-  # The SQL runs INSIDE the postgres container; psql reads the password from the Docker secret
-  local sqlfile
-  sqlfile="$(mktemp)"
-  cat > "${sqlfile}" <<'EOSQL'
-\set pw `cat /run/secrets/pg_rundeck_password`
-CREATE ROLE rundeck WITH LOGIN PASSWORD :'pw' NOSUPERUSER NOCREATEDB NOCREATEROLE;
-CREATE DATABASE rundeck OWNER rundeck ENCODING 'UTF8' TEMPLATE template0;
-REVOKE ALL ON DATABASE rundeck FROM PUBLIC;
-\connect rundeck
-ALTER SCHEMA public OWNER TO rundeck;
+  for app in "${wanted[@]}"; do
+    if docker compose --env-file "${ENV_FILE}" exec -T postgres \
+         psql -U postgres -tAc "SELECT 1 FROM pg_roles WHERE rolname='${app}'" 2>/dev/null | grep -q 1; then
+      continue
+    fi
+    # The SQL runs INSIDE the postgres container; psql reads the password from the Docker secret
+    local sqlfile
+    sqlfile="$(mktemp)"
+    sed "s/__APP__/${app}/g" > "${sqlfile}" <<'EOSQL'
+\set pw `cat /run/secrets/pg___APP___password`
+CREATE ROLE __APP__ WITH LOGIN PASSWORD :'pw' NOSUPERUSER NOCREATEDB NOCREATEROLE;
+CREATE DATABASE __APP__ OWNER __APP__ ENCODING 'UTF8' TEMPLATE template0;
+REVOKE ALL ON DATABASE __APP__ FROM PUBLIC;
+\connect __APP__
+ALTER SCHEMA public OWNER TO __APP__;
 EOSQL
-  run_step "Creating the Rundeck database on the existing PostgreSQL" \
-    bash -c 'docker compose --env-file "$1" exec -T postgres psql -v ON_ERROR_STOP=1 -U postgres < "$2"' \
-      _ "${ENV_FILE}" "${sqlfile}" \
-    && docker compose --env-file "${ENV_FILE}" restart rundeck >/dev/null 2>&1
-  rm -f -- "${sqlfile:?}"
+    if run_step "Creating the ${app} database on the existing PostgreSQL" \
+         bash -c 'docker compose --env-file "$1" exec -T postgres psql -v ON_ERROR_STOP=1 -U postgres < "$2"' \
+           _ "${ENV_FILE}" "${sqlfile}"; then
+      case "${app}" in
+        rundeck) docker compose --env-file "${ENV_FILE}" restart rundeck >/dev/null 2>&1 ;;
+        zammad)  docker compose --env-file "${ENV_FILE}" up -d --pull never --no-build zammad-init zammad-hydra-setup >/dev/null 2>&1 ;;
+      esac
+    fi
+    rm -f -- "${sqlfile:?}"
+  done
+}
+
+# Zammad's search (Elasticsearch) needs more memory maps than the Linux default
+zammad_host_settings() {
+  [[ ",${HYDRA_MODULES}," == *",zammad,"* ]] || return 0
+  local cur
+  cur="$(sysctl -n vm.max_map_count 2>/dev/null || echo 0)"
+  [[ "${cur}" -ge 262144 ]] && return 0
+  printf 'vm.max_map_count=262144\n' > /etc/sysctl.d/99-hydra-zammad.conf 2>/dev/null \
+    && sysctl -q -w vm.max_map_count=262144 >/dev/null 2>&1 \
+    && ok "vm.max_map_count = 262144 (Zammad search; /etc/sysctl.d/99-hydra-zammad.conf)" \
+    || warn "Set vm.max_map_count=262144 by hand (sysctl), Zammad's search needs it"
 }
 
 # =============================================================================
@@ -2172,6 +2224,7 @@ option_install() {
   fi
 
   title "Starting Hydra AIOps"
+  zammad_host_settings
   run_step "Validating docker-compose.yml" \
     docker compose --env-file "${ENV_FILE}" config --quiet \
     || die "docker-compose.yml invalid with this .env."
@@ -2187,7 +2240,7 @@ option_install() {
     "" \
     "1. Wait ~3 minutes (first DB migrations), then Option 3." \
     "$([[ "${AI_MODE}" == "local" ]] && printf '%s' "   The local LLM keeps loading the model for a few more minutes.")" \
-    "2. DNS: portal, auth, keep, keep-api, superset$([[ "${NETBOX_MODE}" == "local" ]] && printf ', netbox')$([[ ",${HYDRA_MODULES}," == *",stackstorm,"* ]] && printf ', st2')$([[ ",${HYDRA_MODULES}," == *",rundeck,"* ]] && printf ', rundeck')" \
+    "2. DNS: portal, auth, keep, keep-api, superset$([[ "${NETBOX_MODE}" == "local" ]] && printf ', netbox')$([[ ",${HYDRA_MODULES}," == *",stackstorm,"* ]] && printf ', st2')$([[ ",${HYDRA_MODULES}," == *",rundeck,"* ]] && printf ', rundeck')$([[ ",${HYDRA_MODULES}," == *",zammad,"* ]] && printf ', zammad')" \
     "   .${HYDRA_DOMAIN} → ${HYDRA_SERVER_IP}" \
     "3. Open https://portal.${HYDRA_DOMAIN}" \
     "4. Option 4: NetBox token + Zabbix webhook." \
@@ -2217,6 +2270,7 @@ UPDATE_MAP=(
   "runtime/stackstorm/|@st2"
   "config/rundeck/|rundeck"
   "runtime/rundeck/|rundeck"
+  "config/zammad/|@zammad"
   "config/netbox/|netbox netbox-worker"
   "config/clickhouse/local-server.xml|clickhouse"
   "config/llm/|vllm"
@@ -2364,6 +2418,11 @@ option_update() {
   _env_add_missing AI_MAX_STEPS "${steps}" "Max HolmesGPT investigation steps (CPU 15, GPU/AI server 30)"
   _env_add_missing AI_MAX_RUN_MINUTES "30" "One AI investigation is stopped after this many minutes (frees the model)"
   _env_add_missing ZABBIX_SYNC_MINUTES "1" "Sync with Zabbix (read-only): every N minutes, 0 = only the SYNC button / hydra zabbix sync"
+  _env_add_missing ZAMMAD_TICKET_SEVERITY "high" "Zammad (optional): tickets for Zabbix problems at or above this level"
+  _env_add_missing ZAMMAD_DEFAULT_GROUP "NOC" "Zammad: group of a new ticket, unless the Zabbix tag ZAMMAD_TEAM_TAG names another"
+  _env_add_missing ZAMMAD_CUSTOMER_TAG "customer" "Zammad: Zabbix tag whose value is the organization (customer) of the host"
+  _env_add_missing ZAMMAD_TEAM_TAG "team" "Zammad: Zabbix tag whose value is the group of the host"
+  _env_add_missing ZAMMAD_TIMEZONE "Europe/Belgrade" "Zammad: time zone of the calendars (business hours, SLAs)"
   # 2.0 → the sync is the safety net of the direct webhook: the old default 5 becomes 1 (other values stay)
   if grep -qE '^ZABBIX_SYNC_MINUTES=5$' "${ENV_FILE}"; then
     sed -i 's/^ZABBIX_SYNC_MINUTES=5$/ZABBIX_SYNC_MINUTES=1/' "${ENV_FILE}"
@@ -2440,6 +2499,7 @@ option_update() {
 
   # --- 6) Start: compose recreates containers whose definition/image changed ---
   title "Applying changes"
+  zammad_host_settings
   run_step "Validating docker-compose.yml" \
     docker compose --env-file "${ENV_FILE}" config --quiet \
     || die "docker-compose.yml invalid with this .env."
@@ -2460,6 +2520,10 @@ option_update() {
     for s in ${svcs}; do
       if [[ "${s}" == "@st2" ]]; then
         for r in "${running[@]}"; do [[ "${r}" == st2* ]] && restart+=("${r}"); done
+      elif [[ "${s}" == "@zammad" ]]; then
+        # the starter settings run once per start: run them again, then the parts that read them
+        for r in "${running[@]}"; do [[ "${r}" == zammad-* ]] && restart+=("${r}"); done
+        has_module zammad && docker compose --env-file "${ENV_FILE}" start zammad-hydra-setup >/dev/null 2>&1
       else
         for r in "${running[@]}"; do [[ "${r}" == "${s}" ]] && restart+=("${r}"); done
       fi
@@ -2822,6 +2886,19 @@ option_post_install() {
       "${LDAP_ADMINS_GROUP}: creates projects and jobs (runbooks)" \
       "${LDAP_USERS_GROUP}: views and runs existing jobs; no ad-hoc commands" \
       "Every run is logged: who, when, with which parameters."
+  fi
+  if [[ ",${HYDRA_MODULES:-}," == *",zammad,"* ]]; then
+    section "C2) Zammad (helpdesk)"
+    box "${GUM_ACCENT}" \
+      "https://zammad.${HYDRA_DOMAIN}  (first Hydra sign-in, then Zammad's own)" \
+      "" \
+      "Admin: admin@${HYDRA_DOMAIN}" \
+      "Password: sudo cat ${SECRETS_DIR}/zammad_admin_password; echo" \
+      "" \
+      "Groups NOC, L1, L2, L3, SLAs and the overview 'Hydra incidents' are ready." \
+      "Customers: Organizations → field 'Contract' and 'Customer gets AI summary'." \
+      "Replies by email: Channels → Email → add the NOC mailbox (IMAP)." \
+      "Guide: docs/modules/zammad.md"
   fi
   if [[ ",${HYDRA_MODULES:-}," == *",stackstorm,"* ]]; then
     section "D) StackStorm"

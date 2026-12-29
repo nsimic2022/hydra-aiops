@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+**Zammad helpdesk (optional module)**
+- `./install.sh` → option 1 → *Add Zammad*: Zammad 7.3 for NOC, L1, L2, L3 and customers, behind the Hydra
+  sign-in at `https://zammad.<domain>`, with its own database in Hydra's PostgreSQL and passwords from Docker Secrets.
+- Prepared at every start: admin, Hydra's account, groups NOC/L1/L2/L3, organization fields *Contract* and
+  *Customer gets AI summary*, calendars, SLAs per contract, the overview *Hydra incidents*, outgoing mail.
+- Hydra opens one ticket per new High/Disaster incident (group and customer from the Zabbix tags `team` and
+  `customer`), adds the AI analysis and the resolution as internal notes, and tells customers with a contract;
+  they get only the summary of the analysis, without IP addresses.
+- The ticket number is on the incident card, in `inc` and in Hydra's email; Zammad is on the system map.
+
 **Alerts in seconds, AI without blocking Keep**
 - Zabbix alerts reach INCIDENTS in 1–2 seconds: the media type also posts each message straight to the portal
   (`/webhook/zabbix`), which writes it to `hydra.alert_events`. Keep failing or busy no longer delays INCIDENTS.

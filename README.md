@@ -135,6 +135,9 @@ makes every decision.
   engineers rated them.
 - **Every AI analysis is traceable**: Hydra stores which read-only tools were called, with which
   queries, and by which model.
+- **Optional helpdesk (Zammad)**: one ticket per incident for NOC, L1, L2, L3, with the AI analysis as an
+  internal note, SLAs per customer contract, and a short notice to customers with a contract
+  ([docs/modules/zammad.md](docs/modules/zammad.md)).
 - **Optional, manual-only automation**: Rundeck (push-button runbooks) and StackStorm (workflows
   with human approval). Hydra never starts them by itself.
 
@@ -160,7 +163,7 @@ devices ──syslog :514──► Vector ──► ClickHouse ──► unusual
 | Logs | Vector 0.63, Drain3 (inside the portal) |
 | Context | NetBox 4.7 (local or existing), RVTools / CSV inventory |
 | Reports | Superset 6.1 |
-| Optional | Rundeck 5.20, StackStorm 3.9, a SIEM copy of all logs |
+| Optional | Zammad 7.3 helpdesk, Rundeck 5.20, StackStorm 3.9, a SIEM copy of all logs |
 
 The complete flows, ports and per-component details are in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)
 and [docs/REFERENCE.md](docs/REFERENCE.md).

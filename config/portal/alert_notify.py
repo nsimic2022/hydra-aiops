@@ -19,6 +19,7 @@ from email.message import EmailMessage
 from typing import Any
 
 from core import ENV, read_secret
+import zammad_tickets
 
 # The fields Keep's workflow sends with an asynchronous question (flat: Keep renders every value)
 FIELDS = ("name", "host", "ip", "severity", "time", "event", "trigger", "environment", "description", "fingerprint")
@@ -65,6 +66,9 @@ def message(info: dict[str, str], result: dict[str, Any] | None, loadtest: bool)
     head = f"{info['severity']} | {info['host']} | {info['name']}"
     domain = ENV("HYDRA_DOMAIN", "")
     links = f"Keep:   https://keep.{domain}\nZabbix: {ENV('ZABBIX_WEB_URL', '')}\n"
+    ticket = zammad_tickets.ticket_for(info["event"])
+    if ticket:
+        links = f"Ticket: #{ticket['number']}  {ticket['url']}\n" + links
     if result is None:
         return (f"[Hydra{tag}] {head} (AI analysis FAILED)",
                 "The AI analysis for this alert failed (the AI server or a data source is unavailable).\n"
@@ -114,6 +118,9 @@ def finish(info: dict[str, str], code: int, result: dict[str, Any], loadtest: bo
             archive(info, result, loadtest)
     except OSError as exc:
         print(f"[hydra-portal] report of event {info['event']} not archived: {exc}", flush=True)
+    if not (ok and result.get("mail") == "no"):
+        # optional helpdesk: the analysis (or the failure) as an internal note on the incident's ticket
+        zammad_tickets.on_analysis(info["event"], str(result.get("analysis") or result.get("error") or ""), ok)
     if ok and result.get("mail") == "no":
         return                              # load test: an alarm kind that was already analysed
     try:

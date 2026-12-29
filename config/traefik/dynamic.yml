@@ -8,6 +8,7 @@
 #    https://portal.hydra.example.lan    → Hydra portal (incidents, AI chat, system map)
 #    https://st2.hydra.example.lan       → StackStorm (OPTIONAL, HYDRA_MODULES)
 #    https://rundeck.hydra.example.lan   → Rundeck (OPTIONAL, HYDRA_MODULES)
+#    https://zammad.hydra.example.lan    → Zammad helpdesk (OPTIONAL, HYDRA_MODULES)
 #    https://auth.hydra.example.lan      → Authelia (sign-in)
 #    https://keep.hydra.example.lan      → Keep UI
 #    https://netbox.hydra.example.lan    → NetBox (only if NETBOX_MODE=local)
@@ -96,6 +97,17 @@ http:
       entryPoints: [websecure]
       middlewares: [strip-identity-headers, authelia, security-headers]
       service: rundeck
+      tls: {}
+{{- end }}
+{{- if contains "zammad" (env "HYDRA_MODULES") }}
+    # --- Zammad helpdesk (optional) ---------------------------------------------
+    # Hydra sign-in first (Authelia), then Zammad's own account (agents, admins).
+    # Zammad's API for the portal goes inside Docker (zammad-nginx:8080), not through here.
+    zammad:
+      rule: "Host(`zammad.{{ $domain }}`)"
+      entryPoints: [websecure]
+      middlewares: [strip-identity-headers, authelia, security-headers]
+      service: zammad
       tls: {}
 {{- end }}
 
@@ -206,6 +218,12 @@ http:
       loadBalancer:
         servers:
           - url: "http://rundeck:4440"
+{{- end }}
+{{- if contains "zammad" (env "HYDRA_MODULES") }}
+    zammad:
+      loadBalancer:
+        servers:
+          - url: "http://zammad-nginx:8080"
 {{- end }}
 
 # -----------------------------------------------------------------------------

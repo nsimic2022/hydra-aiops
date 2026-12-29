@@ -50,7 +50,8 @@ PROJECT="$(env_val COMPOSE_PROJECT_NAME)"; PROJECT="${PROJECT:-hydra-aiops}"
 # Small volumes with application state (databases are dumped separately)
 VOLUMES=(keep_state authelia_data netbox_media netbox_reports netbox_scripts
          rundeck_data rundeck_projects stackstorm_keys stackstorm_packs
-         stackstorm_packs_configs stackstorm_packs_dev stackstorm_ssh)
+         stackstorm_packs_configs stackstorm_packs_dev stackstorm_ssh
+         zammad_storage)
 # Everything Hydra keeps that is not the raw logs: reports, alert history, ratings, log sources,
 # the inventory (RVTools / CSV), the vectors of the semantic memory, dismissals, and the Drain3
 # log kinds (only without logs: when the logs are restored, the view rebuilds the kinds from them).

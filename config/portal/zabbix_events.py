@@ -21,6 +21,7 @@ import urllib.request
 from typing import Any
 
 from core import ENV, read_secret
+import zammad_tickets
 
 # Keep's Zabbix provider: Zabbix level (0-5 or name) → Keep severity
 _LEVELS = {"not classified": 0, "not_classified": 0, "information": 1, "warning": 2, "average": 3, "high": 4,
@@ -107,4 +108,5 @@ def webhook_event(p: dict[str, Any]) -> tuple[int, dict[str, Any]]:
         write_alert_rows([row])
     except OSError as exc:
         return 502, {"ok": False, "msg": f"Vector did not take the event: {exc}"}
+    zammad_tickets.on_zabbix(p, row)   # optional helpdesk: queued, never waits
     return 200, {"ok": True, "stored": True}

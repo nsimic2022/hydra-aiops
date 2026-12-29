@@ -1772,6 +1772,7 @@
     "report": null,
     "severity": "high",
     "status": "firing",
+    "ticket": null,
     "timeline": [
      {
       "ack_user": "",

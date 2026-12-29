@@ -12,6 +12,8 @@
 #              semantic vectors, skill rules, inventory parsing
 #    loadtest  the load test generator against a fake Zabbix: safety gates, lt- hosts only, every
 #              alarm kind fires, everything closes on stop; the portal's per-kind AI limit
+#    zammad    the helpdesk connector against a fake Zammad: one ticket per incident, internal
+#              notes, customers only with a contract and only the summary; module wiring
 #  When the tool is there (otherwise shown as skipped):
 #    ui           node            UI logic (Markdown is never HTML, incident logic)
 #    integration  ClickHouse bin  real database: schema twice, account rights, the pattern
@@ -39,6 +41,7 @@ run "static"   python3 -m unittest test_static
 run "security" python3 -m unittest test_security
 run "logic"    python3 -m unittest test_portal_units
 run "loadtest" python3 -m unittest test_loadtest
+run "zammad"   python3 -m unittest test_zammad
 
 if command -v node >/dev/null; then
   run "ui" node --test --test-reporter=dot "${ROOT}"/ui/tests/*.test.js

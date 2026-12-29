@@ -202,10 +202,24 @@ Check with `hydra test email`.
 ### Modules, databases, Kubernetes
 | Variable | Example | Description |
 |---|---|---|
-| `HYDRA_MODULES` | `rundeck,stackstorm` | enabled optional modules (routes, portal) |
+| `HYDRA_MODULES` | `rundeck,stackstorm,zammad` | enabled optional modules (routes, portal) |
 | `COMPOSE_PROFILES` | `localdb,localnetbox,rundeck` | which Compose profiles run (see §5) |
 | `PG_HOST` / `PG_PORT` | `postgres` / `5432` | `postgres` = container; otherwise the DB server address |
 | `K8S_ENABLED` | `true` / `false` | HolmesGPT Kubernetes tools (needs `secrets/kubeconfig`) |
+
+### Zammad helpdesk (optional module `zammad`)
+| Variable | Default | Description |
+|---|---|---|
+| `ZAMMAD_TICKET_SEVERITY` | `high` | a new Zabbix problem at or above this level opens a ticket (information, warning, average, high, disaster) |
+| `ZAMMAD_DEFAULT_GROUP` | `NOC` | the group of a new ticket |
+| `ZAMMAD_TEAM_TAG` | `team` | Zabbix tag whose value names another group (e.g. `team=L2`) |
+| `ZAMMAD_CUSTOMER_TAG` | `customer` | Zabbix tag whose value names the Zammad organization (customer) of the host |
+| `ZAMMAD_TIMEZONE` | `Europe/Belgrade` | time zone of the prepared calendars |
+| `ZAMMAD_WEB_URL` | empty = `https://zammad.<domain>` | the address in ticket links |
+| `ZAMMAD_ES_JAVA_OPTS` | `-Xms1g -Xmx1g` | memory of Zammad's search |
+| `MEM_ZAMMAD_RAILS`, `MEM_ZAMMAD_SCHEDULER`, `MEM_ZAMMAD_ES`, … | see `docker-compose.yml` | memory limits of the parts |
+
+Details: [modules/zammad.md](modules/zammad.md).
 
 ### Logs, SIEM
 | Variable | Default | Description |
@@ -292,7 +306,9 @@ All versions are fixed (no `latest`). Changed **manually**, followed by `hydra u
 | Secret | Used by | Note |
 |---|---|---|
 | `pg_superuser_password` | postgres | local PostgreSQL only |
-| `pg_netbox_password`, `pg_keep_password`, `pg_superset_password`, `pg_authelia_password`, `pg_rundeck_password` | the matching application | one DB account per application |
+| `pg_netbox_password`, `pg_keep_password`, `pg_superset_password`, `pg_authelia_password`, `pg_rundeck_password`, `pg_zammad_password` | the matching application | one DB account per application |
+| `zammad_admin_password` | zammad-hydra-setup | the first Zammad admin `admin@<domain>` (only used when it is created) |
+| `zammad_hydra_password` | zammad-hydra-setup, portal | Hydra's Zammad account `hydra@<domain>` (kept in step at every start) |
 | `redis_password` | redis, netbox, superset, authelia | |
 | `netbox_secret_key`, `netbox_api_token_pepper` | netbox | do not change: the pepper invalidates all existing v2 tokens |
 | `superset_secret_key` | superset | do not change: it encrypts data source passwords |
@@ -341,6 +357,7 @@ All versions are fixed (no `latest`). Changed **manually**, followed by `hydra u
 | `localnetbox` | netbox, netbox-worker | NetBox in a container |
 | `rundeck` | rundeck | Rundeck module |
 | `stackstorm` | st2* (13 containers), st2-mongo, st2-rabbitmq, st2-redis | StackStorm module |
+| `zammad` | zammad-init, zammad-hydra-setup, zammad-railsserver, zammad-scheduler, zammad-websocket, zammad-nginx, zammad-elasticsearch, zammad-memcached | Zammad helpdesk module |
 | `localch` | clickhouse | ClickHouse on the Hydra server |
 | `localvllm` | vllm | LLM on the Hydra server, vLLM + NVIDIA GPU |
 | `localollama` | ollama | LLM on the Hydra server, Ollama + NVIDIA GPU |

@@ -45,6 +45,48 @@ x-hardening: &hardening
   security_opt:
     - no-new-privileges:true
 
+# Zammad (optional module "zammad", profile "zammad"): one image, one service per part.
+# Its own database and account in Hydra's PostgreSQL, its own Redis database (5); the passwords
+# come from Docker Secrets through config/zammad/entrypoint.sh (never in .env or "ps").
+x-zammad: &zammad-base
+  restart: unless-stopped
+  logging: *default-logging
+  security_opt:
+    - no-new-privileges:true
+  image: ${ZAMMAD_IMAGE:-ghcr.io/zammad/zammad:7.3.1-0066}
+  profiles: ["zammad"]
+  entrypoint: ["bash", "/hydra/zammad/entrypoint.sh"]
+  environment:
+    TZ: ${TZ:-UTC}
+    POSTGRESQL_HOST: ${PG_HOST:-postgres}
+    POSTGRESQL_PORT: ${PG_PORT:-5432}
+    POSTGRESQL_DB: zammad
+    POSTGRESQL_USER: zammad
+    POSTGRESQL_DB_CREATE: "false"
+    POSTGRESQL_OPTIONS: "?pool=50"
+    MEMCACHE_SERVERS: zammad-memcached:11211
+    ELASTICSEARCH_ENABLED: "true"
+    ELASTICSEARCH_HOST: zammad-elasticsearch
+    ELASTICSEARCH_PORT: "9200"
+    ELASTICSEARCH_NAMESPACE: zammad
+    ZAMMAD_FQDN: zammad.${HYDRA_DOMAIN}
+    ZAMMAD_HTTP_TYPE: https
+    NGINX_SERVER_SCHEME: https
+    # nginx and Traefik sit in front of Rails: only Hydra's own Docker range is trusted
+    RAILS_TRUSTED_PROXIES: 127.0.0.1,::1,${HYDRA_DOCKER_NET:-192.168.252}.0/24
+    HYDRA_DOMAIN: ${HYDRA_DOMAIN}
+  secrets:
+    - pg_zammad_password
+    - redis_password
+  volumes:
+    - ./config/zammad:/hydra/zammad:ro
+    - zammad_storage:/opt/zammad/storage
+  networks:
+    # hydra_internal: PostgreSQL, Redis, search, cache. hydra_edge: Traefik → nginx, the portal's
+    # API calls, and SMTP/IMAP out to the mail server. No network with anything that runs commands.
+    - hydra_internal
+    - hydra_edge
+
 # Local Ollama (the GPU and CPU variants share everything except the GPU reservation)
 x-ollama: &ollama-base
   restart: unless-stopped
@@ -349,6 +391,8 @@ services:
       - ai_cloud_key
       # The portal emails the AI reports itself (Keep hands alerts over asynchronously)
       - smtp_password
+      # Optional Zammad: Hydra's own agent account (opens tickets, adds notes)
+      - zammad_hydra_password
     volumes:
       # Backup status for Settings (written by backup.sh; no secrets)
       - ./runtime/backup:/hydra/backup:ro
@@ -1020,6 +1064,146 @@ services:
       - hydra_jobs
 
   # ===========================================================================
+  #  OPTIONAL MODULE: Zammad (profile "zammad") — helpdesk for NOC, L1, L2, L3
+  # ===========================================================================
+  #  Every part waits by itself (as in Zammad's own entrypoint), so "docker compose up" never
+  #  blocks on Zammad: init (database, search index) → hydra-setup (Hydra's starter settings) →
+  #  railsserver, scheduler, websocket → nginx (the only part Traefik talks to).
+  zammad-init:
+    <<: *zammad-base
+    mem_limit: ${MEM_ZAMMAD_INIT:-1500m}
+    command: ["zammad-init"]
+    restart: on-failure
+    depends_on:
+      <<: *pg-dependency
+      redis:
+        condition: service_healthy
+      zammad-memcached:
+        condition: service_healthy
+
+  # Hydra's starter settings (groups NOC/L1/L2/L3, SLAs, calendars, the Hydra account); safe to repeat
+  zammad-hydra-setup:
+    <<: *zammad-base
+    mem_limit: ${MEM_ZAMMAD_INIT:-1500m}
+    # waits until zammad-init has migrated the database, then runs once
+    command:
+      - bash
+      - -c
+      - |
+        until bundle exec rails r 'ActiveRecord::Migration.check_all_pending!; Translation.any? || raise' >/dev/null 2>&1; do
+          echo "[hydra-setup] waiting for zammad-init …"; sleep 10
+        done
+        exec bundle exec rails r /hydra/zammad/hydra_setup.rb
+    restart: on-failure:3
+    environment:
+      TZ: ${TZ:-UTC}
+      POSTGRESQL_HOST: ${PG_HOST:-postgres}
+      POSTGRESQL_PORT: ${PG_PORT:-5432}
+      POSTGRESQL_DB: zammad
+      POSTGRESQL_USER: zammad
+      POSTGRESQL_OPTIONS: "?pool=50"
+      MEMCACHE_SERVERS: zammad-memcached:11211
+      HYDRA_DOMAIN: ${HYDRA_DOMAIN}
+      ZAMMAD_TIMEZONE: ${ZAMMAD_TIMEZONE:-Europe/Belgrade}
+      SMTP_HOST: ${SMTP_HOST:-}
+      SMTP_PORT: ${SMTP_PORT:-587}
+      SMTP_USER: ${SMTP_USER:-}
+      SMTP_ENCRYPTION: ${SMTP_ENCRYPTION:-TLS}
+      MAIL_FROM: ${MAIL_FROM:-}
+    secrets:
+      - pg_zammad_password
+      - redis_password
+      - zammad_admin_password
+      - zammad_hydra_password
+      - smtp_password
+    depends_on:
+      <<: *pg-dependency
+
+  zammad-railsserver:
+    <<: *zammad-base
+    mem_limit: ${MEM_ZAMMAD_RAILS:-1500m}
+    command: ["zammad-railsserver"]
+    depends_on:
+      <<: *pg-dependency
+      redis:
+        condition: service_healthy
+      zammad-memcached:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "curl", "-sf", "-o", "/dev/null", "http://127.0.0.1:3000"]
+      interval: 30s
+      timeout: 5s
+      start_period: 180s
+      retries: 3
+
+  zammad-scheduler:
+    <<: *zammad-base
+    mem_limit: ${MEM_ZAMMAD_SCHEDULER:-1g}
+    command: ["zammad-scheduler"]
+    depends_on:
+      <<: *pg-dependency
+      redis:
+        condition: service_healthy
+      zammad-memcached:
+        condition: service_healthy
+
+  zammad-websocket:
+    <<: *zammad-base
+    mem_limit: ${MEM_ZAMMAD_WEBSOCKET:-512m}
+    command: ["zammad-websocket"]
+    depends_on:
+      <<: *pg-dependency
+      redis:
+        condition: service_healthy
+      zammad-memcached:
+        condition: service_healthy
+
+  zammad-nginx:
+    <<: *zammad-base
+    mem_limit: ${MEM_ZAMMAD_NGINX:-256m}
+    command: ["zammad-nginx"]
+    secrets: []
+    # waits for the railsserver by itself (Zammad's entrypoint)
+    depends_on: {}
+    networks:
+      - hydra_edge
+
+  # Search for Zammad only: single node, no published port, only on the isolated hydra_internal
+  zammad-elasticsearch:
+    mem_limit: ${MEM_ZAMMAD_ES:-2g}
+    <<: *hardening
+    image: ${ZAMMAD_ES_IMAGE:-docker.io/library/elasticsearch:9.6.0}
+    profiles: ["zammad"]
+    environment:
+      discovery.type: single-node
+      xpack.security.enabled: "false"
+      ES_JAVA_OPTS: ${ZAMMAD_ES_JAVA_OPTS:--Xms1g -Xmx1g}
+    volumes:
+      - zammad_es:/usr/share/elasticsearch/data
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS http://127.0.0.1:9200/_cluster/health >/dev/null || exit 1"]
+      interval: 15s
+      timeout: 10s
+      retries: 20
+      start_period: 60s
+    networks:
+      - hydra_internal
+
+  zammad-memcached:
+    mem_limit: ${MEM_ZAMMAD_MEMCACHED:-320m}
+    <<: *hardening
+    image: ${ZAMMAD_MEMCACHED_IMAGE:-docker.io/library/memcached:1.6.47-alpine}
+    profiles: ["zammad"]
+    command: ["memcached", "-m", "256M"]
+    healthcheck:
+      test: ["CMD", "nc", "-z", "127.0.0.1", "11211"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks:
+      - hydra_internal
+
+  # ===========================================================================
   #  OPTIONAL LOCAL: ClickHouse (profile "localch") — instead of a Storage server
   # ===========================================================================
   #  Only on the isolated network hydra_data (no way out, no published port).
@@ -1143,6 +1327,7 @@ services:
       - pg_superset_password
       - pg_authelia_password
       - pg_rundeck_password
+      - pg_zammad_password
     volumes:
       - pg_data:/var/lib/postgresql/data
       - ./config/postgres/init:/docker-entrypoint-initdb.d:ro
@@ -1256,6 +1441,8 @@ networks:
 # -----------------------------------------------------------------------------
 volumes:
   pg_data:
+  zammad_storage:
+  zammad_es:
   redis_data:
   authelia_data:
   keep_state:
@@ -1290,6 +1477,13 @@ secrets:
   # PostgreSQL
   pg_superuser_password:
     file: ./secrets/pg_superuser_password
+  pg_zammad_password:
+    file: ./secrets/pg_zammad_password
+  # Zammad: the first admin (admin@<domain>) and Hydra's own account (hydra@<domain>, API)
+  zammad_admin_password:
+    file: ./secrets/zammad_admin_password
+  zammad_hydra_password:
+    file: ./secrets/zammad_hydra_password
   pg_netbox_password:
     file: ./secrets/pg_netbox_password
   pg_keep_password:

@@ -48,6 +48,9 @@ export const NODES = [
   { id: "stackstorm", code: "H/13", name: "StackStorm", group: "auto", x: C4, y: RC, module: "stackstorm",
     role: "Event-driven automation (rules, workflows, packs). Infrastructure actions only with human approval.",
     where: "Hydra server (optional module)", ports: "80 st2web (via Traefik)" },
+  { id: "zammad", code: "H/17", name: "Zammad", group: "alert", x: C4, y: RD, module: "zammad",
+    role: "Helpdesk for NOC, L1, L2, L3 and customers. Hydra opens one ticket per High/Disaster incident and adds the AI analysis as an internal note; Zammad's SLAs, escalations and rules decide who gets which email. Customers with a contract get a short notice (and, if allowed, the AI summary).",
+    where: "Hydra server (optional module)", ports: "8080 nginx (via Traefik)" },
   { id: "siem", code: "H/14", name: "SIEM", group: "data", x: C1, y: RD,
     role: "Optional: Vector sends a copy of all logs (before the noise filter) to the security team's SIEM (one JSON per line, TCP or TLS). Nothing in Hydra depends on it: if it is unreachable, copies wait in a separate buffer, and when that fills up the newest are dropped.",
     where: "Security team SIEM (existing)", ports: "SIEM_ENDPOINT (.env)" },
@@ -87,6 +90,7 @@ export const CARDS = [
   { id: "netbox", code: "H/06", name: "NETBOX", desc: "Ports, cables, VLANs, IPs", color: COLORS.data },
   { id: "rundeck", code: "H/12", name: "RUNDECK", desc: "Push-button runbooks", color: COLORS.auto, module: "rundeck" },
   { id: "stackstorm", code: "H/13", name: "STACKSTORM", desc: "Automation with approval", color: COLORS.auto, module: "stackstorm" },
+  { id: "zammad", code: "H/17", name: "ZAMMAD", desc: "Tickets, SLAs, NOC queues", color: COLORS.alert, module: "zammad" },
   { id: "superset", code: "H/11", name: "SUPERSET", desc: "Trends, MTTR, AI archive", color: COLORS.data },
 ];
 

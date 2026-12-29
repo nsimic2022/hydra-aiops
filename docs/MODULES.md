@@ -45,6 +45,7 @@ portal, see [CODE_MAP.md](CODE_MAP.md), which is generated from the code.
 | NetBox | [netbox.md](modules/netbox.md) | `netbox`, `netbox-worker` or external | Source of truth for devices and IPs (optional; read-only for HolmesGPT) |
 | Reports | [superset.md](modules/superset.md) | `superset`, `superset-init` | Dashboards over ClickHouse (MTTR, AI reports, logs), read-only |
 | Automation | [automation.md](modules/automation.md) | `rundeck`, `st2*` (optional) | Runbooks that people start on purpose; Hydra never calls them |
+| Helpdesk | [zammad.md](modules/zammad.md) | `zammad-*` (optional) + `zammad_tickets.py` | Zammad for NOC, L1–L3 and customers: one ticket per incident, the AI analysis as an internal note, SLAs |
 | Operations | [operations.md](modules/operations.md) | `install.sh`, `hydra`, `backup.sh`, `diag.sh`, `testlinks.sh` | Install, update, status, backup/restore, diagnostics, `hydra paste` |
 | Tests | [tests.md](modules/tests.md) | `tests/` | `hydra selftest`: static, security, logic, load test, UI, integration, golden, browser |
 | Load test | [loadtest.md](modules/loadtest.md) | `loadtest` (profile, one-shot) | Test Zabbix only: 1200 test hosts, random incidents and syslog, report |
@@ -80,7 +81,7 @@ Direction = who opens the connection. Everything not in this table does not happ
 |---|---|---|---|---|
 | Browser | Traefik | HTTPS 443 | — | every page |
 | Traefik | Authelia | HTTP 9091, forward-auth | — | "is this request signed in, which groups?" |
-| Traefik | portal, keep-ui, netbox, superset, rundeck, st2web | HTTP | identity headers from Authelia | the pages |
+| Traefik | portal, keep-ui, netbox, superset, rundeck, st2web, zammad-nginx | HTTP | identity headers from Authelia | the pages |
 | Zabbix | Traefik → keep-api | HTTPS 443 `/alerts/event/zabbix` | Zabbix IP allowlist + `X-API-KEY` | alert webhook |
 | Authelia | Active Directory | LDAPS 636 (or StartTLS) | service account | sign-in, groups |
 | Authelia | postgres, redis | TCP | passwords | 2FA phones, sessions |
@@ -96,6 +97,8 @@ Direction = who opens the connection. Everything not in this table does not happ
 | portal | Zabbix | HTTPS `api_jsonrpc.php` | `zabbix_api_token` (`*.get` only) | sync of missed problems, skill facts, status |
 | portal | Keep | HTTP `/alerts/event/zabbix` | `keep_zabbix_api_key` | the sync sends Keep what the webhook missed |
 | portal | embedding model | HTTP | — | vectors for the memory |
+| portal | zammad-nginx *(optional)* | HTTP 8080 `/api/v1/` | `hydra@<domain>` + `zammad_hydra_password` | tickets, notes, customer emails |
+| zammad-* *(optional)* | postgres, redis, SMTP / IMAP | TCP | `pg_zammad_password`, `redis_password`, mail account | Zammad's state and mail |
 | portal | cloud LLM *(test only)* | HTTPS | `ai_cloud_key` | the cloud AI relay forwards HolmesGPT's calls |
 | portal | every component | HTTP / TCP probes | — | the map and the tiles (read-only) |
 | holmes | LLM (AI server / `llm` / portal relay) | OpenAI API `/v1` | `llm_api_key` / `holmes_api_key` (relay) | the model |
@@ -115,8 +118,8 @@ Direction = who opens the connection. Everything not in this table does not happ
 
 | Network | Way out? | Who is on it | Why |
 |---|---|---|---|
-| `hydra_edge` | yes | traefik, authelia, portal, keep-api, keep-ui, holmes, netbox, superset, vector, st2web | the web services and their outgoing calls (Zabbix, AD, AI server, Storage server, SMTP) |
-| `hydra_internal` | **no** | postgres, redis, authelia, keep-api, netbox, superset | application databases |
+| `hydra_edge` | yes | traefik, authelia, portal, keep-api, keep-ui, holmes, netbox, superset, vector, st2web, Zammad's app parts | the web services and their outgoing calls (Zabbix, AD, AI server, Storage server, SMTP) |
+| `hydra_internal` | **no** | postgres, redis, authelia, keep-api, netbox, superset, Zammad (with its search and cache) | application databases |
 | `hydra_data` | **no** | portal, holmes, vector, superset, local `clickhouse`, local `llm` | local ClickHouse and local model, never reachable from outside |
 | `hydra_jobs` | yes | rundeck | Rundeck's jobs go out to devices, apart from everything that trusts identity headers |
 | `hydra_st2jobs` | yes | StackStorm runner and sensors | the same for StackStorm, and apart from Rundeck (which trusts identity headers) |
@@ -144,10 +147,11 @@ center's own networks (see TROUBLESHOOTING "Hosts in 172.17–172.31 are unreach
 | `loadtest_zabbix_token` *(test only)* | loadtest |
 | `netbox_ro_token` | holmes |
 | `kubeconfig` | holmes |
-| `smtp_password` | keep-api, portal |
+| `smtp_password` | keep-api, portal, zammad-hydra-setup |
+| `zammad_admin_password`, `zammad_hydra_password` *(optional)* | zammad-hydra-setup; `zammad_hydra_password` also portal |
 | `ldap_bind_password`, `authelia_*`, `pg_authelia_password` | authelia |
 | `pg_*_password`, `pg_superuser_password` | postgres and the one application each |
-| `redis_password` | redis, authelia, netbox, superset |
+| `redis_password` | redis, authelia, netbox, superset, Zammad |
 | `netbox_secret_key`, `netbox_api_token_pepper` | netbox, netbox-worker |
 | `superset_secret_key` | superset, superset-init |
 | `st2_*` | StackStorm services |
