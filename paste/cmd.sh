@@ -2,30 +2,57 @@
 # =============================================================================
 #  hydra paste — prepared commands from git; the user only runs them
 # =============================================================================
-# DESC: Move this server to Hydra 2.0 (one time). The git history on GitHub was replaced by
-# DESC: one commit, so the old "hydra update" cannot follow it. This switches the checkout to
-# DESC: version 2.0 and then runs "hydra update". .env, secrets, certificates, runtime data and
-# DESC: databases are not touched. Files you changed by hand are listed and nothing is done.
+# DESC: Read-only check during the load test: why INCIDENTS stays empty and SYNC says
+# DESC: "the portal does not answer". Shows the state of portal / Keep / HolmesGPT,
+# DESC: memory, the AI queue, what arrived in ClickHouse and the last errors. Changes nothing.
 
 set -uo pipefail
 dir="$(dirname "$(readlink -f "${HYDRA:-/opt/hydra-aiops/hydra}")")"
-g() { git -C "${dir}" -c safe.directory="${dir}" "$@"; }
+cd "${dir}" || exit 1
+dc() { docker compose --project-directory "${dir}" --env-file "${dir}/.env" "$@"; }
 
-g fetch -q origin main || { echo "No connection to GitHub — nothing was changed."; exit 1; }
-if g merge-base HEAD FETCH_HEAD >/dev/null 2>&1; then
-  echo "This server already follows the current history — just run: hydra update"
-  exit 0
-fi
-dirty="$(g status --porcelain --untracked-files=no)"
-if [[ -n "${dirty}" ]]; then
-  echo "These tracked files were changed on this server:"
-  printf '%s\n' "${dirty}" | sed 's/^/    /'
-  echo "Save or revert them first (git -C ${dir} diff shows the changes). Nothing was changed."
-  exit 1
-fi
-old="$(g rev-parse --short HEAD)"
-g tag -f "before-2.0-${old}" HEAD >/dev/null
-g reset --hard --quiet FETCH_HEAD || { echo "git reset failed — nothing else was changed."; exit 1; }
-echo "Switched: ${old} → $(g log -1 --format='%h %s')   (old version kept locally as tag before-2.0-${old})"
-echo
-exec "${dir}/hydra" update
+echo "== 1. Containers (state, restarts, killed for memory)"
+for c in portal keep-api holmes vector clickhouse ollama-cpu; do
+  id="$(dc ps -q "${c}" 2>/dev/null)"
+  [[ -n "${id}" ]] || { printf '  %-11s not running\n' "${c}"; continue; }
+  docker inspect -f '  {{.Name}}  {{.State.Status}}  health={{if .State.Health}}{{.State.Health.Status}}{{end}}  restarts={{.RestartCount}}  oom={{.State.OOMKilled}}  since={{.State.StartedAt}}' "${id}" | sed 's|/hydra-aiops-||'
+done
+
+echo "== 2. CPU / memory now"
+docker stats --no-stream --format '  {{.Name}}\t{{.CPUPerc}}\t{{.MemUsage}}' | grep -E 'portal|keep|holmes|vector|clickhouse|ollama|loadtest' | sed 's/hydra-aiops-//'
+
+echo "== 3. Does the portal answer inside Docker?"
+timeout 15 docker compose --project-directory "${dir}" --env-file "${dir}/.env" exec -T portal python3 -c "
+import time,urllib.request
+for p in ('/healthz','/api/status'):
+    t=time.time()
+    try: urllib.request.urlopen('http://127.0.0.1:8080'+p, timeout=10).read(); print('  %-12s ok %5.0f ms'%(p,(time.time()-t)*1000))
+    except Exception as e: print('  %-12s FAIL %s'%(p,e))
+" 2>&1 || echo "  no answer within 15 s"
+
+echo "== 4. AI queue"
+timeout 15 "${dir}/hydra" ai 2>&1 | head -12 | sed 's/^/  /'
+
+echo "== 5. What reached Hydra in the last 30 minutes (ClickHouse)"
+timeout 30 docker compose --project-directory "${dir}" --env-file "${dir}/.env" exec -T portal python3 -c "
+import sys; sys.path.insert(0,'/app')
+from core import _ch_query
+q=lambda s: _ch_query(s+' FORMAT JSON', {}) or []
+for r in q(\"SELECT if(host LIKE 'lt-%','test hosts','other hosts') AS who, status, count() AS n FROM hydra.alert_events WHERE received_at > now() - INTERVAL 30 MINUTE GROUP BY who, status ORDER BY who, status\"):
+    print('  alerts  %-11s %-13s %s' % (r['who'], r['status'], r['n']))
+for r in q(\"SELECT count() AS n, max(received_at) AS last FROM hydra.alert_events\"):
+    print('  alerts total %s, last received %s' % (r['n'], r['last']))
+for r in q(\"SELECT count() AS n FROM hydra.ai_reports WHERE created_at > now() - INTERVAL 30 MINUTE\"):
+    print('  AI reports in 30 min: %s' % r['n'])
+for r in q(\"SELECT count() AS n FROM hydra.logs WHERE host LIKE 'lt-%' AND timestamp > now() - INTERVAL 30 MINUTE\"):
+    print('  test host log lines in 30 min: %s' % r['n'])
+" 2>&1 | tail -15 || echo "  ClickHouse query did not answer"
+
+echo "== 6. Keep: last errors"
+dc logs --no-color --since 30m keep-api 2>&1 | grep -iE 'error|exception|timed? ?out|refused|failed' | grep -viE 'E620' | tail -8 | cut -c1-220 | sed 's/^/  /'
+
+echo "== 7. Portal: last lines"
+dc logs --no-color --tail 12 portal 2>&1 | cut -c1-220 | sed 's/^/  /'
+
+echo "== 8. Load test"
+docker logs --tail 3 hydra-loadtest 2>&1 | sed 's/^/  /' || echo "  not running"

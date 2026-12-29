@@ -135,7 +135,8 @@ not a fact.
   with the engineer: manually, or through Rundeck or StackStorm started by a person.
 - **It does not replace monitoring.** Zabbix stays the source of alerts and metrics. Unusual metrics come
   from Zabbix's own baseline and anomaly functions ([recipes](docs/ZABBIX_ANOMALY_TRIGGERS.md)).
-- **It does not send data out.** There is no telemetry, cloud API or external model.
+- **It does not send data out.** There is no telemetry and no external model. The one exception is the optional
+  test-phase cloud AI (`hydra ai cloud`), which is off by default and shown as CLOUD AI · TEST ONLY while it is on.
 - **It is not high-availability yet.** It runs on a single Hydra server, with nightly backups and restore.
 - The quality of an analysis depends on the model and on the data Hydra can read. Known limits
   are listed in the [CHANGELOG](CHANGELOG.md#known-limits).
@@ -180,6 +181,7 @@ Active Directory, the Zabbix read-only account and webhook, the offline bundle, 
 | [ZABBIX_INTEGRATION.md](docs/ZABBIX_INTEGRATION.md) | Zabbix ↔ Keep ↔ Hydra: read-only account, media type, actions, sync |
 | [ZABBIX_ANOMALY_TRIGGERS.md](docs/ZABBIX_ANOMALY_TRIGGERS.md) | Unusual metrics in Zabbix: ready trigger recipes |
 | [ARCHITECTURE.md](docs/ARCHITECTURE.md) | Diagrams, flows, port tables, read-only guarantees |
+| [MODULES.md](docs/MODULES.md) | Every module on its own page (what it does, how it is maintained, how it talks to the rest), the rules between modules, who talks to whom |
 | [CODE_MAP.md](docs/CODE_MAP.md) | What every file, function and route of the code does and where it is used (generated from the code) |
 | [REFERENCE.md](docs/REFERENCE.md) | Servers, components, the `hydra` command, security measures, daily operation, repository layout |
 | [TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md) | Common problems with exact steps to fix them |

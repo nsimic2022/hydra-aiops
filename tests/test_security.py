@@ -45,6 +45,19 @@ class Compose(unittest.TestCase):
                 self.assertTrue(nets, "no network")
                 self.assertLessEqual(nets, INTERNAL_NETS, f"{name} is on {nets - INTERNAL_NETS}")
 
+    def test_what_runs_commands_shares_no_network_with_header_trusting_services(self):
+        """R3 (docs/MODULES.md): job runners and the load test never share a network with the services that
+        trust Authelia's identity headers."""
+        svc = self.c["services"]
+        nets = {n: set(s.get("networks") or []) for n, s in svc.items()}
+        trusting = {"portal", "keep-api", "keep-ui", "netbox", "netbox-worker", "superset", "authelia"}
+        runners = [n for n, ns in nets.items() if ns & {"hydra_jobs", "hydra_loadtest"}]
+        self.assertTrue(runners)
+        for r in runners:
+            for t in trusting:
+                with self.subTest(runner=r, service=t):
+                    self.assertEqual(nets[r] & nets[t], set())
+
     def test_no_privileged_no_docker_socket_no_host_network(self):
         for name, s in self.c["services"].items():
             with self.subTest(service=name):

@@ -1,6 +1,7 @@
 # Hydra AIOps — architecture, data flows and ports
 
-> This document is the "picture" of the whole system. Mermaid diagrams render automatically
+> This document is the "picture" of the whole system. Every module on its own page, with the rules between
+> modules and who talks to whom, is in [MODULES.md](MODULES.md). Mermaid diagrams render automatically
 > as graphics in GitLab/GitHub/Gitea, VS Code (Markdown Preview Mermaid), Obsidian and similar.
 > For places where Mermaid does not work, there is an ASCII version at the end.
 
@@ -170,9 +171,9 @@ flowchart LR
         SRC["Sources<br/>syslog + http_server"] --> GRD{"Guard<br/>allowed sender?<br/>under the rate limit?"}
         GRD -- "no" --> DROP0["🗑️ dropped"]
         GRD -- "yes" --> VRL["VRL transform<br/>field normalization<br/>severity → number"]
-        VRL --> FLT{"Filter<br/>severity ≤ 5 (NOTICE)?"}
-        FLT -- "YES (emerg…notice)" --> BUF["Disk buffer<br/>(survives a Storage server outage)"]
-        FLT -- "NO (info, debug)" --> DROP["🗑️ dropped"]
+        VRL --> FLT{"Noise filter<br/>at or above LOG_MIN_SEVERITY?<br/>(default info)"}
+        FLT -- "YES (emerg…info)" --> BUF["Disk buffer<br/>(survives a Storage server outage)"]
+        FLT -- "NO (debug)" --> DROP["🗑️ dropped"]
     end
 
     BUF -- "batch: 10 s or 5000 events<br/>gzip · HTTP(S) :8123" --> CH[("🗄️ ClickHouse<br/>hydra.logs<br/>TTL 90 days")]
@@ -181,8 +182,9 @@ flowchart LR
     class CH db
 ```
 
-> **Why NOTICE stays:** on network devices `LINEPROTO-5-UPDOWN`, BGP neighbor changes and
-> similar important events are often severity 5. Only INFO (6) and DEBUG (7) are dropped.
+> **Why INFO stays by default:** systemd start/stop and reboot messages, which the AI uses, are INFO (6), and
+> network devices send `LINEPROTO-5-UPDOWN` and BGP changes at NOTICE (5). Only DEBUG (7) is dropped.
+> `LOG_MIN_SEVERITY=notice` saves disk; it is applied with `hydra update`.
 
 ---
 
@@ -356,7 +358,8 @@ flowchart LR
 | HolmesGPT | Kubernetes | ServiceAccount `hydra-holmes` | ClusterRole `view` (cannot even see Secrets) |
 | HolmesGPT | bash / internet | — | the `bash` and `internet` tools are **off** |
 | Superset | ClickHouse | user `hydra_ro` | the same read-only profile |
-| Portal | ClickHouse | users `hydra_ro`, `hydra_rating` | SELECT only; `hydra_rating` may only INSERT into `hydra.ai_ratings` |
+| Portal | ClickHouse | users `hydra_ro`, `hydra_rating` | `hydra_ro` SELECT only; `hydra_rating` may only INSERT into `ai_ratings`, `incident_dismissals`, `inventory`, `inventory_imports`, `case_vectors` |
+| Load test *(test only)* | test Zabbix | its own user `hydra-loadtest` | may write ONLY to the host group `Hydra loadtest`; the generator refuses a Super admin or a token that can write elsewhere ([LOADTEST.md](LOADTEST.md)) |
 | Vector | ClickHouse | user `hydra_writer` | only `INSERT` into `hydra.logs`, `hydra.ai_reports`, `hydra.alert_events`, `hydra.log_sources`; only from the Hydra server IP (local: only from the isolated `hydra_data` network) |
 | Keep | ClickHouse | — | Keep has **no** ClickHouse account: it sends reports to Vector (internal ports 8688/8689, with a password) |
 | Keep | Zabbix | — | Keep only **receives** the webhook; a Zabbix provider that could change Zabbix is not used |

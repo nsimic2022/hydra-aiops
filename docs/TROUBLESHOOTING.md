@@ -129,6 +129,9 @@ If the server console has no copy/paste, connect over SSH from a machine that ha
 59. [Memory: the AI does not use earlier cases](#59-memory-the-ai-does-not-use-earlier-cases)
 60. [Settings → Unusual logs (Drain3): "cannot save"](#60-settings--unusual-logs-drain3-cannot-save)
 61. [`hydra selftest` reports a failure](#61-hydra-selftest-reports-a-failure)
+62. [Email: `hydra test email` fails (Gmail and other SMTP)](#62-email-hydra-test-email-fails-gmail-and-other-smtp)
+63. [Load test: `hydra loadtest` refuses, or no LOAD TEST cards arrive](#63-load-test-hydra-loadtest-refuses-or-no-load-test-cards-arrive)
+64. [Cloud AI: `hydra ai cloud` fails, or analyses stop with "limit reached"](#64-cloud-ai-hydra-ai-cloud-fails-or-analyses-stop-with-limit-reached)
 
 ---
 
@@ -994,3 +997,40 @@ The line above `✗` names the test and the reason (file and line, or the route)
 - **`skipped`** levels are not failures (a tool such as Node or a test ClickHouse is not installed — that is expected on the server).
 - **A security test fails** → a config file was changed by hand on the server (`git -C /opt/hydra-aiops status`); `git diff` shows what.
 - Details and the table of typical messages: [TESTING.md](TESTING.md#4-when-a-test-fails).
+
+### 62. Email: `hydra test email` fails (Gmail and other SMTP)
+
+`hydra test email <address>` sends one email from `keep-api` with Hydra's settings and names the problem:
+- **"refused the sign-in" (535)**:
+  * With Gmail, the password must be the 16-letter **App Password**, not the normal Gmail password.
+  * 2-Step Verification must be on before myaccount.google.com/apppasswords offers one.
+  * Enter it again in `./install.sh` → 1 → Email. The installer asks for it right after the SMTP user and removes the spaces.
+- **"not reachable"**: the firewall or DNS does not let the server reach `SMTP_HOST:SMTP_PORT` (Gmail: `smtp.gmail.com:587`).
+- **"TLS problem"**: port and encryption do not match. 587 = STARTTLS (`TLS`), 465 = `SSL`.
+- **Sent, but nothing in the inbox**: look in Spam. With Gmail, the sender must be the Gmail address itself.
+
+### 63. Load test: `hydra loadtest` refuses, or no LOAD TEST cards arrive
+
+- **"Load test refused: … Super admin" / "can also change other host groups"**: the token belongs to the wrong
+  user. The load test user needs **Admin role** and a user group with Read-write on `Hydra loadtest` only
+  ([LOADTEST.md](LOADTEST.md#3-one-time-setup-in-the-test-zabbix)).
+- **"… hosts that are not load test hosts"**: someone put a real host into `Hydra loadtest`. Move it out.
+- **"Pool overlaps with other one on this address space"**: fixed in `hydra update`. The command now picks a free
+  network itself.
+- **No LOAD TEST cards in INCIDENTS**: check the Zabbix action "Hydra AI triage" (Alerts → Actions → Trigger
+  actions). It must not have a host group condition that leaves out `Hydra loadtest`, and its lowest severity
+  decides what reaches Hydra.
+- **Logs from test hosts do not arrive**: the firewall on the Hydra server may block port 514 from Docker
+  networks. `hydra loadtest report` shows how many were sent and stored.
+- **Stuck test problems after a crash**: `hydra loadtest resolve`.
+
+### 64. Cloud AI: `hydra ai cloud` fails, or analyses stop with "limit reached"
+
+- **"The cloud did not answer with models"**: wrong key or URL, or no internet. Create a new key in Google AI
+  Studio and run `hydra ai cloud` again.
+- **"cloud AI daily limit reached" / "busy: no free request slot"**: the brake (`AI_CLOUD_RPD`, `AI_CLOUD_RPM`)
+  protects a free plan. Wait, or lower the load (`LOADTEST_AI_MAX`).
+- **"cloud model … is not offered"** on the map: the provider renamed or removed the model. Run `hydra ai cloud` and
+  pick one from the list.
+- **Back to the local model**: `hydra ai local`. Nothing else changes.
+

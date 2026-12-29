@@ -1,0 +1,76 @@
+# Model (LLM and embeddings)
+
+[← Modules](../MODULES.md)
+
+## What it does
+
+The LLM is what HolmesGPT thinks with: it reads the question and the tool results and decides the next step and
+the final report. Hydra talks to it only through the **OpenAI-compatible API** (`/v1`), so it can be any of these:
+
+| Variant | `AI_MODE` / `AI_ENGINE` | Where | For |
+|---|---|---|---|
+| AI server (vLLM, e.g. Qwen3.6-35B-A3B on H200) | `external` / `vllm` | a separate server | production |
+| AI server with Ollama | `external` / `ollama` | a separate server | smaller sites |
+| Local vLLM | `local` / `vllm` | container `vllm` (profile `localvllm`, NVIDIA GPU) | a Hydra server with a GPU |
+| Local Ollama, GPU | `local` / `ollama` | container `ollama` (profile `localollama`) | a Hydra server with a GPU |
+| Local Ollama, CPU | `local` / `ollama`, `OLLAMA_GPU=false` | container `ollama-cpu` (profile `localollamacpu`) | test; works, but several times slower |
+| Cloud *(test phase only)* | `AI_CLOUD=on` on top of any of the above | through the portal relay | see [cloud-ai.md](cloud-ai.md) |
+
+The **embedding model** (`EMBED_MODEL`, default `nomic-embed-text`, about 270 MB, CPU is enough) turns rated
+cases into vectors for the semantic memory ([memory.md](memory.md)). It runs in the local Ollama, or on the
+server named in `EMBED_URL`.
+
+## Where it lives
+
+| | |
+|---|---|
+| Containers | `vllm` / `ollama` / `ollama-cpu`. Only one runs, named `llm` on `hydra_data` (no way out, no published port) |
+| Models | `models/hf/<VLLM_MODEL_DIR>` (vLLM, read-only), `models/ollama/` (Ollama) |
+| Files | `config/llm/vllm-entrypoint.sh` |
+| Secrets | `llm_api_key` (vLLM key; may be empty) |
+| Images | `VLLM_IMAGE`, `OLLAMA_IMAGE` in `versions.env` |
+
+## How it talks to the rest
+
+| From | To | How |
+|---|---|---|
+| holmes | LLM | `OPENAI_API_BASE=AI_LLM_BASE_URL`, `MODEL=openai/<AI_LLM_MODEL>`, key `llm_api_key` |
+| portal | LLM | `GET /v1/models` for the status (is the model loaded?) |
+| portal | embedding model | Ollama `/api/embed` or OpenAI `/v1/embeddings` |
+
+The LLM never opens a connection to anything. The AI server only receives connections from the Hydra server.
+
+## Rules
+
+* **Tool calling is required.** HolmesGPT works only with a model that supports tools. With Ollama, use a model
+  with the "tools" tag.
+* **The context must fit.** `AI_MAX_CONTEXT` must not be larger than what the server allows (vLLM
+  `--max-model-len`, Ollama `OLLAMA_CONTEXT_LENGTH`). Each parallel Ollama request reserves the whole context
+  in RAM.
+* **Parallel questions are limited.** The portal sends at most `HOLMES_PORTAL_PARALLEL` questions at once (1–4).
+  The default is 2, or `OLLAMA_NUM_PARALLEL` with a local Ollama (1 on CPU).
+* **Local means isolated.** The local model is only on `hydra_data`; it cannot reach the internet and nothing
+  outside the host can reach it.
+
+## Configuration
+
+`AI_MODE`, `AI_ENGINE`, `AI_LLM_BASE_URL`, `AI_LLM_MODEL`, `AI_MAX_CONTEXT`, `AI_MAX_OUTPUT`, `AI_MAX_STEPS`,
+`VLLM_*`, `OLLAMA_*`, `EMBED_MODEL`, `EMBED_URL` ([CONFIGURATION.md](../CONFIGURATION.md), "LLM" and
+"HolmesGPT"). Change the variant with `./install.sh`, option 1. The model can be changed in the same place.
+
+## Maintenance
+
+| Task | How |
+|---|---|
+| Is the model loaded? | `hydra status` (map: LLM); `hydra test links --ai` |
+| Logs | `hydra logs ollama-cpu` / `hydra logs ollama` / `hydra logs vllm` (local) |
+| New model (local Ollama) | `OLLAMA_MODEL` in option 1; `hydra update` downloads it when there is internet; the offline bundle brings it |
+| New model (vLLM) | put it in `models/hf/`, set `VLLM_HF_REPO` / `VLLM_MODEL_DIR` |
+| Slow answers on CPU | TROUBLESHOOTING 35 and 52: `AI_MAX_STEPS=15`, `AI_ALERT_MODE=fast`, a smaller context |
+| Backup | models are not in the backup; they come from the offline bundle or are downloaded again |
+
+## Tests
+
+* **static and security:** the local model containers are only on `hydra_data` and publish no port.
+* **logic:** the embedding client (Ollama and OpenAI formats).
+* **on the server:** `hydra test links --ai`.

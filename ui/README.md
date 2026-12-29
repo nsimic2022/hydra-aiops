@@ -15,7 +15,7 @@ src/
   lib/                       state (status polling), API, chat model, Markdown, formatting, demo data
   chat/                      chat, messages, Markdown, investigation steps, star rating
   incidents/                 INCIDENTS: cards, actions, archive search
-  logs/                      LOGS: one tile per machine + chat
+  logs/                      LOGS: a table, one row per machine (suspicious first, sortable), details + chat on click
   pipeline/                  PIPELINE: map data (nodes.js) and the SVG map with packets
   settings/                  SETTINGS: users, inventory, skills editor, theme, backups, config cards
   tests/ (in ui/)            node tests for lib/ (Markdown safety, incidents, chat, formatting)

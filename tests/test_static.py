@@ -13,6 +13,8 @@ import unittest
 
 from _common import (
     PORTAL,
+    can_read_compose,
+    load_yaml,
     ROOT,
     portal_code,
     read,
@@ -202,7 +204,7 @@ class Links(unittest.TestCase):
     def test_docs_mention_only_existing_repo_files(self):
         """`config/...`, `docs/...`, `ui/...` paths written in the docs exist."""
         bad = []
-        rx = re.compile(r"`((?:config|docs|ui|tests|lib)/[A-Za-z0-9_./-]+\.[a-z]{1,5})`")
+        rx = re.compile(r"`((?:config|docs|ui|tests|lib|loadtest)/[A-Za-z0-9_./-]+\.[a-z]{1,5})`")
         for f in tracked_files():
             if not f.endswith(".md"):
                 continue
@@ -212,6 +214,40 @@ class Links(unittest.TestCase):
                 if not (ROOT / p).exists():
                     bad.append(f"{f}: {p}")
         self.assertEqual(bad, [], "\n".join(bad))
+
+
+class ModulesAreDocumented(unittest.TestCase):
+    """docs/MODULES.md and docs/modules/ keep up with the code: a new service or portal file needs a page."""
+
+    def pages(self) -> str:
+        return "\n".join(read(f) for f in tracked_files() if f.startswith("docs/modules/") and f.endswith(".md"))
+
+    @unittest.skipUnless(can_read_compose(), "PyYAML not installed (apt install python3-yaml)")
+    def test_every_compose_service_has_a_module_page(self):
+        services = load_yaml("docker-compose.yml")["services"]
+        text = self.pages()
+        missing = [s for s in services if f"`{s}`" not in text and not (s.startswith("st2") and "`st2*`" in read("docs/MODULES.md"))]
+        self.assertEqual(missing, [], "add these services to a page in docs/modules/")
+
+    def test_every_portal_file_has_a_module_page(self):
+        text = self.pages()
+        files = sorted(p.name for p in (ROOT / "config/portal").glob("*.py"))
+        self.assertEqual([f for f in files if f"`{f}`" not in text and f"config/portal/{f}" not in text], [],
+                         "mention these portal files on their module page")
+
+    def test_index_lists_every_page(self):
+        index = read("docs/MODULES.md")
+        pages = sorted(f.split("/")[-1] for f in tracked_files() if f.startswith("docs/modules/") and f.endswith(".md"))
+        self.assertTrue(pages)
+        self.assertEqual([p for p in pages if f"(modules/{p})" not in index], [], "list these pages in docs/MODULES.md")
+
+    def test_every_page_has_the_template(self):
+        for f in tracked_files():
+            if f.startswith("docs/modules/") and f.endswith(".md"):
+                with self.subTest(page=f):
+                    heads = re.findall(r"^## (.+)$", read(f), re.M)
+                    for h in ("What it does", "Where it lives", "Rules", "Maintenance"):
+                        self.assertIn(h, heads)
 
 
 class PortalFiles(unittest.TestCase):
