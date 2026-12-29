@@ -227,10 +227,23 @@ cmd_ai_cloud() {
     printf '%s' "${key}" > "${HYDRA_DIR}/secrets/ai_cloud_key"; chmod 644 "${HYDRA_DIR}/secrets/ai_cloud_key"
   fi
   say "Asking the cloud which models it offers …"
-  models="$(curl -fsS --max-time 20 -K - "${url}/models" <<< "header = \"Authorization: Bearer $(cat "${HYDRA_DIR}/secrets/ai_cloud_key")\"" 2>/dev/null \
-            | python3 -c 'import json,sys; [print(m["id"].split("/")[-1]) for m in json.load(sys.stdin).get("data",[])]' 2>/dev/null \
+  local raw code
+  raw="$(curl -sS --max-time 20 -w '\n%{http_code}' -K - "${url}/models" <<< "header = \"Authorization: Bearer $(tr -d '[:space:]' < "${HYDRA_DIR}/secrets/ai_cloud_key")\"" 2>&1)" || true
+  code="$(tail -n 1 <<< "${raw}")"; raw="$(sed '$d' <<< "${raw}")"
+  models="$(python3 -c 'import json,sys; [print(m["id"].split("/")[-1]) for m in json.load(sys.stdin).get("data",[])]' <<< "${raw}" 2>/dev/null \
             | grep -viE 'embed|image|tts|audio|veo|imagen|aqa|live' | sort -u)" || true
-  [[ -n "${models}" ]] || die "The cloud did not answer with models (wrong key, URL or no internet). Nothing changed."
+  if [[ -z "${models}" ]]; then
+    warn "The cloud did not answer with models (HTTP ${code:-—}). Nothing changed."
+    # the cloud's own reason (never the key): Google says e.g. "API key not valid" or "not available in your country"
+    say "  Reason: $(python3 -c 'import json,sys
+try:
+    d = json.load(sys.stdin); d = d[0] if isinstance(d, list) else d; e = d.get("error", {})
+    print((e.get("message") or e.get("status") or "?")[:300])
+except Exception:
+    print(sys.stdin.read()[:300] if False else "no JSON answer")' <<< "${raw}" 2>/dev/null)"
+    [[ "${code}" == "000" ]] && say "  No connection: $(head -c 300 <<< "${raw}") — DNS, firewall or proxy."
+    return 1
+  fi
   n=0; while IFS= read -r m; do n=$((n + 1)); printf '  %2d  %s\n' "${n}" "${m}"; done <<< "${models}"
   pick="$(grep -m1 -iE 'flash' <<< "${models}" | grep -viE 'lite|preview' || true)"; pick="${pick:-$(head -n1 <<< "${models}")}"
   read -r -p "Model number or name [${pick}]: " ans || true
