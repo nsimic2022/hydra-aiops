@@ -41,6 +41,8 @@ VOLATILE_KEYS = {"at", "ts", "time", "age", "ago", "since", "elapsed", "duration
 _DT = re.compile(r"\d{4}-\d\d-\d\d[ T]\d\d:\d\d(?::\d\d(?:\.\d+)?)?(?:Z|[+-]\d\d:?\d\d)?")
 _AGO = re.compile(r"\b\d+(?:\.\d+)? ?(?:s|sec|min|m|h|d)(?: \d+ ?(?:s|min|m|h))? ago\b")
 _CLOCK = re.compile(r"\b\d\d:\d\d(?::\d\d)?\b")
+_DATE = re.compile(r"\b\d{4}-\d\d-\d\d\b")          # a date alone (seed data is relative to today)
+_DAYMONTH = re.compile(r"\b\d\d\.\d\d\.(?=\s|$)")      # "29.12." in short times
 _DUR = re.compile(r"\b\d+ ?(?:s|min|ms)\b")
 _HEX = re.compile(r"\b[0-9a-f]{16,}\b")
 _IMPORT = re.compile(r"\b\d{8}T\d{6}-[0-9a-f]{8}\b")
@@ -71,6 +73,8 @@ def norm(v, key: str = ""):
         s = _LOCAL.sub("127.0.0.1:<port>", v)
         s = _IMPORT.sub("<import-id>", s)
         s = _DT.sub("<dt>", s)
+        s = _DATE.sub("<date>", s)
+        s = _DAYMONTH.sub("<dd.mm.>", s)
         s = _AGO.sub("<ago>", s)
         s = _CLOCK.sub("<hh:mm>", s)
         s = _DUR.sub("<dur>", s)
@@ -140,6 +144,9 @@ class Upstream:
         m, now = d.get("method"), int(time.time())
         if m == "apiinfo.version":
             return "7.4.0"
+        if m == "host.get" and (d.get("params") or {}).get("filter", {}).get("host"):
+            # the sync asks whether hosts are visible to the token: in this fake every host is
+            return [{"hostid": "1", "host": h} for h in d["params"]["filter"]["host"]]
         if m == "host.get":
             return [{"hostid": "10101", "host": "itest-host", "name": "itest-host", "status": "0", "maintenance_status": "0",
                      "groups": [{"name": "Linux servers"}], "hostgroups": [{"name": "Linux servers"}],

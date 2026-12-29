@@ -571,3 +571,20 @@ class SmtpTestScript(unittest.TestCase):
         rc, out = self.run_script({"SMTP_HOST": "127.0.0.1", "SMTP_PORT": "9", "SMTP_ENCRYPTION": "TLS", "SMTP_USER": ""})
         self.assertEqual(rc, 5)
         self.assertTrue(out.startswith("NET "), out)
+
+
+class SyncHiddenHosts(unittest.TestCase):
+    """zabbix_sync: a problem on a host the read-only token cannot see is never closed by the sync."""
+
+    def test_only_hosts_the_token_cannot_see_are_kept_open(self):
+        import zabbix_sync
+        known = {"1": {"st": "firing", "ack": "", "host": "lt-linux-0001"},
+                 "2": {"st": "firing", "ack": "", "host": "real-db-01"},
+                 "3": {"st": "firing", "ack": "", "host": ""}}
+
+        def fake(method, params):
+            self.assertEqual(method, "host.get")
+            return [{"host": h} for h in params["filter"]["host"] if h == "real-db-01"]
+        with mock.patch.object(zabbix_sync, "zbx_api", fake):
+            self.assertEqual(zabbix_sync._not_visible(["1", "2", "3"], known), {"1"})
+            self.assertEqual(zabbix_sync._not_visible([], known), set())

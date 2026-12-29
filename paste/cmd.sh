@@ -12,7 +12,7 @@ cd "${dir}" || exit 1
 dc() { docker compose --project-directory "${dir}" --env-file "${dir}/.env" "$@"; }
 
 echo "== 1. Containers (state, restarts, killed for memory)"
-for c in portal keep-api holmes vector clickhouse ollama-cpu; do
+for c in portal keep-api holmes vector clickhouse postgres ollama-cpu; do
   id="$(dc ps -q "${c}" 2>/dev/null)"
   [[ -n "${id}" ]] || { printf '  %-11s not running\n' "${c}"; continue; }
   docker inspect -f '  {{.Name}}  {{.State.Status}}  health={{if .State.Health}}{{.State.Health.Status}}{{end}}  restarts={{.RestartCount}}  oom={{.State.OOMKilled}}  since={{.State.StartedAt}}' "${id}" | sed 's|/hydra-aiops-||'
@@ -22,7 +22,7 @@ echo "== 2. CPU / memory now"
 docker stats --no-stream --format '  {{.Name}}\t{{.CPUPerc}}\t{{.MemUsage}}' | grep -E 'portal|keep|holmes|vector|clickhouse|ollama|loadtest' | sed 's/hydra-aiops-//'
 
 echo "== 3. AI queue"
-timeout -k 3 15 "${dir}/hydra" ai 2>&1 | head -12 | sed 's/^/  /'
+timeout -k 3 15 "${dir}/hydra" ai </dev/null 2>&1 | head -12 | sed 's/^/  /'
 
 echo "== 4. What reached Hydra in the last 30 minutes (ClickHouse)"
 timeout -k 3 30 docker compose --project-directory "${dir}" --env-file "${dir}/.env" exec -T portal python3 -c "
@@ -37,7 +37,7 @@ for r in q(\"SELECT count() AS n FROM hydra.ai_reports WHERE created_at > now() 
     print('  AI reports in 30 min: %s' % r['n'])
 for r in q(\"SELECT count() AS n FROM hydra.logs WHERE host LIKE 'lt-%' AND timestamp > now() - INTERVAL 30 MINUTE\"):
     print('  test host log lines in 30 min: %s' % r['n'])
-" 2>&1 | tail -15 || echo "  ClickHouse query did not answer"
+" </dev/null 2>&1 | tail -15 || echo "  ClickHouse query did not answer"
 
 echo "== 5. Keep: last errors"
 dc logs --no-color --since 30m keep-api 2>&1 | grep -iE 'error|exception|timed? ?out|refused|failed' | grep -viE 'E620' | tail -8 | cut -c1-220 | sed 's/^/  /'
@@ -55,5 +55,5 @@ for p in ('/healthz','/api/status'):
     t=time.time()
     try: urllib.request.urlopen('http://127.0.0.1:8080'+p, timeout=10).read(); print('  %-12s ok %5.0f ms'%(p,(time.time()-t)*1000))
     except Exception as e: print('  %-12s FAIL %s'%(p,e))
-" 2>&1 || echo "  no answer within 15 s"
+" </dev/null 2>&1 || echo "  no answer within 15 s"
 

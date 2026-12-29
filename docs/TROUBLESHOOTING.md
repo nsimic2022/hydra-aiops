@@ -1017,7 +1017,11 @@ The line above `✗` names the test and the reason (file and line, or the route)
 - **"… hosts that are not load test hosts"**: someone put a real host into `Hydra loadtest`. Move it out.
 - **"Pool overlaps with other one on this address space"**: fixed in `hydra update`. The command now picks a free
   network itself.
-- **No LOAD TEST cards in INCIDENTS**: check the Zabbix action "Hydra AI triage" (Alerts → Actions → Trigger
+- **No LOAD TEST cards in INCIDENTS, and SYNC says "… on hosts the read-only token cannot see"**: Hydra's own
+  read-only Zabbix user has no Read on `Hydra loadtest`. Zabbix then sends it nothing for those hosts and hides them
+  from the sync. Add the group with Read to that user's user group
+  ([LOADTEST.md](LOADTEST.md#3-one-time-setup-in-the-test-zabbix), step 5). `hydra loadtest check` warns about it.
+- **No LOAD TEST cards in INCIDENTS** (the token sees the group): check the Zabbix action "Hydra AI triage" (Alerts → Actions → Trigger
   actions). It must not have a host group condition that leaves out `Hydra loadtest`, and its lowest severity
   decides what reaches Hydra.
 - **Logs from test hosts do not arrive**: the firewall on the Hydra server may block port 514 from Docker

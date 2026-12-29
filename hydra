@@ -658,6 +658,32 @@ env_set() {   # env_set KEY VALUE → .env (kept by hydra update)
   if grep -q "^$1=" "${ENV_FILE}"; then sed -i "s|^$1=.*|$1=$2|" "${ENV_FILE}"; else printf '%s=%s\n' "$1" "$2" >> "${ENV_FILE}"; fi
 }
 
+# Can Hydra's own read-only token see the test group? Without Read on "Hydra loadtest" Zabbix
+# sends Hydra no test problems and the sync cannot see them. Prints a warning; 0 = fine or unknown.
+lt_hydra_sees_group() {
+  local r
+  r="$(dc exec -T portal python3 - "$(env_val LOADTEST_GROUP | grep . || echo 'Hydra loadtest')" <<'PY' 2>/dev/null
+import json, os, ssl, sys, urllib.request
+tok = open("/run/secrets/zabbix_api_token").read().strip()
+ctx = ssl.create_default_context()
+if os.environ.get("ZABBIX_VERIFY_SSL", "true").lower() == "false":
+    ctx.check_hostname = False; ctx.verify_mode = ssl.CERT_NONE
+body = json.dumps({"jsonrpc": "2.0", "method": "hostgroup.get", "id": 1,
+                   "params": {"output": ["name"], "filter": {"name": [sys.argv[1]]}}}).encode()
+req = urllib.request.Request(os.environ["ZABBIX_API_URL"], data=body,
+                             headers={"Content-Type": "application/json-rpc", "Authorization": "Bearer " + tok})
+print("yes" if json.load(urllib.request.urlopen(req, timeout=20, context=ctx)).get("result") else "no")
+PY
+)" || true
+  if [[ "${r}" == "no" ]]; then
+    warn "Hydra's read-only Zabbix user cannot see the group '$(env_val LOADTEST_GROUP | grep . || echo 'Hydra loadtest')'."
+    say "  Then Zabbix sends Hydra no test problems, and the sync closes the ones that arrive."
+    say "  Zabbix → Users → User groups → (the group of Hydra's read-only user) → Host permissions → add it, Read."
+    return 1
+  fi
+  return 0
+}
+
 cmd_loadtest() {
   need_env
   local sub="${1:-help}" st="${HYDRA_DIR}/runtime/loadtest" tok
@@ -681,11 +707,14 @@ cmd_loadtest() {
       if [[ "$1" == "off" ]]; then ok "Load test alarms send no email."; else ok "Load test emails go to $1 only (the L2/L3 list gets none)."; fi ;;
     plan|check|setup|resolve)
       lt_running && [[ "${sub}" != "check" && "${sub}" != "plan" ]] && die "A load test is running — first: hydra loadtest stop"
-      lt_run "${sub}" ;;
+      lt_run "${sub}" || exit $?
+      [[ "${sub}" == "check" ]] && { lt_hydra_sees_group && ok "Hydra's read-only token sees the test group too."; }
+      return 0 ;;
     run|start)
       lt_running && die "A load test is already running (watch: hydra loadtest watch, stop: hydra loadtest stop)"
       docker rm -f "${LT_NAME}" >/dev/null 2>&1 || true
       lt_run check || exit $?
+      lt_hydra_sees_group || die "Fix this first (Hydra would not see the test incidents)."
       say "Email: $(env_val LOADTEST_EMAIL | grep . || echo 'off for load test alarms (hydra loadtest email <address>)')"
       say "AI: first $(env_val LOADTEST_AI_PER_KIND | grep . || echo 1) alarm(s) of each kind, at most $(env_val LOADTEST_AI_MAX | grep . || echo 60) in total."
       dc --profile loadtest run -d --no-deps --name "${LT_NAME}" loadtest run >/dev/null \

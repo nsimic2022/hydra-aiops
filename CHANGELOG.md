@@ -28,6 +28,11 @@
 - Fixed in the docs: the default noise filter (`LOG_MIN_SEVERITY=info` keeps INFO), the portal's ClickHouse rights,
   and the LOGS tab described as a table. New troubleshooting entries: test email, load test, cloud AI.
 
+**Zabbix sync**
+- The sync no longer closes incidents on hosts that Hydra's read-only token cannot see (no Read permission on the host
+  group): it leaves them open and says so. `hydra loadtest check` warns when Hydra's token cannot see the test
+  group.
+
 **Email**
 - The installer asks for the SMTP password right after the SMTP user (Gmail: App Password, spaces removed).
 - `hydra test email [address]` sends one test email from `keep-api`.

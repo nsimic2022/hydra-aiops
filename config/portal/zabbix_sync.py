@@ -89,12 +89,14 @@ def hydra_alert_states(ids: list[str] | None = None) -> dict[str, dict[str, Any]
             return {}
         where = " AND zabbix_event_id IN (" + ",".join(f"'{i}'" for i in clean) + ")"
     ack = "argMax(event_ack, (received_at, event_time))" if _HAS_ACK[0] else "''"
-    rows = _ch_query(f"""SELECT zabbix_event_id AS id, argMax(status, (received_at, event_time)) AS st, {ack} AS ack
+    rows = _ch_query(f"""SELECT zabbix_event_id AS id, argMax(status, (received_at, event_time)) AS st, {ack} AS ack,
+        argMax(host, (received_at, event_time)) AS host
         FROM hydra.alert_events WHERE event_time > now() - INTERVAL 8 DAY AND match(zabbix_event_id, '^[0-9]+$'){where}
         GROUP BY id FORMAT JSON""")
     if rows is None:
         return None
-    return {str(r["id"]): {"st": str(r.get("st") or ""), "ack": str(r.get("ack") or "")} for r in rows}
+    return {str(r["id"]): {"st": str(r.get("st") or ""), "ack": str(r.get("ack") or ""), "host": str(r.get("host") or "")}
+            for r in rows}
 
 
 def _keep_send(payload: dict[str, Any]) -> None:
@@ -190,13 +192,14 @@ def _zabbix_sync() -> dict[str, Any]:
             changed.append(eid)
     todo = (resolved + added + changed)[:SYNC_MAX_SEND]
     details = _event_details(todo)
+    hidden = _not_visible([e for e in todo if e in resolved and e not in details], known)
     now = time.time()
     n_res = n_add = n_upd = 0
     for eid in todo:
         d = details.get(eid)
         if d is None:                      # event deleted in Zabbix (housekeeping): close it in Hydra
-            if eid not in resolved:
-                continue
+            if eid not in resolved or eid in hidden:
+                continue                   # ... but never when the token simply cannot see that host
             d = {"objectid": "", "name": "", "severity": 0, "clock": now, "host": "", "hostname": "", "ip": "", "tags": [], "rclock": 0}
         if eid in resolved:
             _keep_send(_sync_payload(eid, d, "RESOLVED", "", False, d["rclock"] or now))
@@ -220,7 +223,24 @@ def _zabbix_sync() -> dict[str, Any]:
             n_upd += 1
     msg = (f"{len(zopen)} open in Zabbix; added {n_add}, resolved {n_res}, updated {n_upd}"
            + (f" (first {SYNC_MAX_SEND}, the rest next time)" if len(resolved + added + changed) > SYNC_MAX_SEND else ""))
-    return {"ok": True, "msg": msg, "added": n_add, "resolved": n_res, "updated": n_upd}
+    if hidden:
+        hosts = sorted({known[e]["host"] for e in hidden if known[e].get("host")})
+        msg += (f"; {len(hidden)} open in Hydra on hosts the read-only token cannot see"
+                f" ({', '.join(hosts[:3])}{' …' if len(hosts) > 3 else ''}): not closed. Give the read-only user's"
+                " group Read on their host groups")
+    return {"ok": not hidden, "msg": msg, "added": n_add, "resolved": n_res, "updated": n_upd, "hidden": len(hidden)}
+
+
+def _not_visible(eids: list[str], known: dict[str, dict[str, Any]]) -> set[str]:
+    """Events whose host the read-only token cannot see (no permission on its host group).
+
+    Zabbix answers such events, problems and hosts with nothing, exactly as if they were deleted, so
+    the sync must not close them: their host is looked up, and if it is not visible they are left open."""
+    names = sorted({known[e]["host"] for e in eids if known.get(e, {}).get("host")})
+    if not names:
+        return set()
+    seen = {h.get("host", "") for h in zbx_api("host.get", {"output": ["host"], "filter": {"host": names}}) or []}
+    return {e for e in eids if known.get(e, {}).get("host") and known[e]["host"] not in seen}
 
 
 def sync_loop() -> None:

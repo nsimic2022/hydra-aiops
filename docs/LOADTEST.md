@@ -83,7 +83,11 @@ In the **test** Zabbix web UI, as a Super admin:
    * Username: `hydra-loadtest`. Groups: `Hydra loadtest` only.
    * On the **Permissions** tab, choose the role **Admin role**. Not Super admin.
 4. **Users → API tokens → Create API token.** User: `hydra-loadtest`. Copy the token.
-5. On the Hydra server:
+5. **Let Hydra see the test hosts.** Open **Users → User groups**, then the group of Hydra's **read-only** user
+   (the owner of Hydra's own token). On **Host permissions**, add `Hydra loadtest` with **Read**. Without this,
+   Zabbix sends Hydra no test problems, and the sync cannot see them. `hydra loadtest check` tells you when it is
+   missing.
+6. On the Hydra server:
 
 ```bash
 hydra loadtest token     # paste the token (hidden)

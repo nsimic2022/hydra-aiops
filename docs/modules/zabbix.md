@@ -45,6 +45,10 @@ are in [ZABBIX_ANOMALY_TRIGGERS.md](../ZABBIX_ANOMALY_TRIGGERS.md).
 * **The API key is never logged.** The media type does not write it to the Zabbix log, not even at debug level.
 * **Updates are not new problems.** ACK, comment, close and suppress carry the original action in `hydraAction`,
   so Keep does not start another AI analysis.
+* **The sync never closes what it cannot see.** Zabbix answers events on a host the token has no permission for
+  with nothing, exactly as if they had been deleted. So before the sync closes such an incident, it looks the host
+  up. If the host is not visible, the incident stays open and the sync reports it ("… on hosts the read-only token
+  cannot see").
 * **The sync level matches the action.** `ZABBIX_SYNC_SEVERITY` must equal the lowest severity of the
   "Hydra AI triage" action. `hydra zabbix level` changes both in Hydra.
 * **Times are UTC.** `lastReceived` is the send time in UTC, not Zabbix's local `{DATE} {TIME}`.

@@ -50,7 +50,7 @@ Keep ──/internal/ask (API key)──► portal ──► HolmesGPT ──►
 | `unusual.py` | 97 | Unusual logs in the portal: runs the check of log_anomaly.py (Drain3) every LOG_ANOMALY_EVERY_MIN minutes on hydra.log_patterns_hourly, keeps the findings for INCIDENTS / LOGS / the map, and serves the Settings card. | core, log_anomaly | checks, http_app, incidents, logs_api, server |
 | `log_anomaly.py` | 380 | Hydra AIOps — unusual logs (a Hydra check, no AI): per device, compared with its own last days. | — | incidents, logs_api, settings_api, unusual |
 | `logs_api.py` | 131 | LOGS tab: one row per machine (what is suspicious, when, how many) and the details of one machine. Read-only (hydra_ro); typed text only as query parameters. | core, log_anomaly, unusual | http_app |
-| `zabbix_sync.py` | 246 | Zabbix stays the source of truth: a read-only sync (*.get with the hydra-read token) sends Keep what the webhook missed (new, resolved, ACK / suppress changes), at start, on a timer, by a button or hydra zabbix sync. | ai_queue, core, incidents | checks, http_app, server, skills_api |
+| `zabbix_sync.py` | 266 | Zabbix stays the source of truth: a read-only sync (*.get with the hydra-read token) sends Keep what the webhook missed (new, resolved, ACK / suppress changes), at start, on a timer, by a button or hydra zabbix sync. | ai_queue, core, incidents | checks, http_app, server, skills_api |
 | `users.py` | 288 | Local accounts (Settings → Users) in Authelia's users.yml: list, add with a one-time password, reset, disable, delete, roles, your own password. Only the part below the marker is written; every value is quoted. | core | http_app |
 | `settings_api.py` | 236 | Settings that are only viewed here (values from .env, no passwords), the backup card, the ready Zabbix media type 'Hydra Keep', and the skill editor card (Settings → Skills). | checks, core, incident_actions, incidents, log_anomaly, skills_api, skills_store | http_app |
 | `loadtest_gate.py` | 73 | during a load test only a few alerts of each alarm kind reach the AI. | core | http_app |
@@ -485,6 +485,7 @@ Zabbix stays the source of truth: a read-only sync (*.get with the hydra-read to
 | `_sync_payload` | The webhook message for a problem found by the sync (new, resolved, ACK or suppress changed). | — |
 | `zabbix_sync` | One sync with Zabbix (start, timer, button, hydra zabbix sync); never two at once, the button at most every 30 s. | http_app |
 | `_zabbix_sync` | Compares Zabbix's open problems with Hydra's and sends Keep what the webhook missed. | — |
+| `_not_visible` | Events whose host the read-only token cannot see (no permission on its host group). | — |
 | `sync_loop` | Background loop: a sync at start, then every ZABBIX_SYNC_MINUTES. | server |
 | `stop_closed_alerts` | AI analysis of a problem that was resolved, closed or suppressed in Zabbix meanwhile → stop it. | checks |
 
