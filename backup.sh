@@ -18,7 +18,8 @@
 #    - PostgreSQL (local): Keep, NetBox, Authelia (2FA phones), Superset, Rundeck
 #    - StackStorm MongoDB (local), small Docker volumes (Keep state, NetBox media,
 #      Rundeck, StackStorm keys and packs)
-#    - local ClickHouse: AI reports, alert history, ratings (logs only if asked)
+#    - local ClickHouse: AI reports, alert history, ratings, inventory, memory vectors,
+#      dismissals, log statistics (logs only if asked)
 #  The archive CONTAINS PASSWORDS: it is chmod 600 in a root-only folder.
 #  Copy it to a second (offline) place regularly — a backup on the same disk does
 #  not survive the loss of that disk.
@@ -50,7 +51,10 @@ PROJECT="$(env_val COMPOSE_PROJECT_NAME)"; PROJECT="${PROJECT:-hydra-aiops}"
 VOLUMES=(keep_state authelia_data netbox_media netbox_reports netbox_scripts
          rundeck_data rundeck_projects stackstorm_keys stackstorm_packs
          stackstorm_packs_configs stackstorm_packs_dev stackstorm_ssh)
-CH_TABLES=(ai_reports alert_events ai_ratings log_sources)
+# Everything Hydra keeps that is not the raw logs: reports, alert history, ratings, log sources,
+# the inventory (RVTools / CSV), the vectors of the semantic memory, dismissals, and the Drain3
+# log kinds (only without logs: when the logs are restored, the view rebuilds the kinds from them).
+CH_TABLES=(ai_reports alert_events ai_ratings log_sources inventory inventory_imports case_vectors incident_dismissals)
 
 helper_image() {   # an image that is always loaded (offline too) and has tar
   local img
@@ -132,7 +136,7 @@ do_backup() {
   # 5) Local ClickHouse: small tables (logs only when asked — they can be very large)
   if running clickhouse; then
     local t tables=("${CH_TABLES[@]}")
-    [[ "$(env_val BACKUP_CLICKHOUSE_LOGS)" == "true" ]] && tables+=(logs)
+    if [[ "$(env_val BACKUP_CLICKHOUSE_LOGS)" == "true" ]]; then tables+=(logs); else tables+=(log_patterns_hourly); fi
     mkdir -p "${work}/clickhouse"
     for t in "${tables[@]}"; do
       if ch_client --query "SELECT * FROM hydra.${t} FORMAT Native" | gzip > "${work}/clickhouse/${t}.native.gz"; then :

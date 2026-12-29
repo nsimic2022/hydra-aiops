@@ -59,7 +59,7 @@ of them are checked by `hydra selftest` (see [tests.md](modules/tests.md)).
 |---|---|---|
 | R1 | **One web entry.** Only Traefik publishes 80/443; only Vector publishes 514 and 8687 (logs). No other port is published. | compose file; security test |
 | R2 | **Identity comes only from Authelia.** Traefik removes `Remote-*` headers sent by a client. The portal, Keep, NetBox, Superset and Rundeck trust the headers Authelia adds. | Traefik middleware `strip-identity-headers`; networks (R8) |
-| R3 | **What runs commands never shares a network with what trusts identity headers.** Rundeck jobs and StackStorm runners use `hydra_jobs`, the load test uses `hydra_loadtest`; neither can reach the portal or Keep directly. | compose networks; security test |
+| R3 | **What runs commands never shares a network with what trusts identity headers.** Rundeck jobs use `hydra_jobs`, StackStorm runners `hydra_st2jobs`, the load test uses `hydra_loadtest`; neither can reach the portal or Keep directly. | compose networks; security test |
 | R4 | **Hydra does not change the infrastructure.** HolmesGPT and Keep have no write access to devices, servers, Kubernetes or Zabbix. Zabbix is read with a `*.get`-only token. The AI recommends; a person acts. | tokens and roles ([holmesgpt.md](modules/holmesgpt.md#rules)); toolsets `bash`/`internet` off |
 | R5 | **Every internal API needs a key.** Portal `/internal/*` and HolmesGPT need `holmes_api_key`. The Keep webhook needs `keep_zabbix_api_key` and the Zabbix IP allowlist. Vector 8688/8689 need `vector_ingest_password`. | code; Authelia also blocks `/internal/*` from browsers; security test |
 | R6 | **ClickHouse: one account per role.** `hydra_ro` reads only, `hydra_writer` only INSERTs into 4 tables (Vector), `hydra_rating` only INSERTs into 5 tables (portal), and the admin account is used only by the installer and `hydra`. Keep has no account. | `init_schema.sql`; integration test |
@@ -115,7 +115,8 @@ Direction = who opens the connection. Everything not in this table does not happ
 | `hydra_edge` | yes | traefik, authelia, portal, keep-api, keep-ui, holmes, netbox, superset, vector, st2web | the web services and their outgoing calls (Zabbix, AD, AI server, Storage server, SMTP) |
 | `hydra_internal` | **no** | postgres, redis, authelia, keep-api, netbox, superset | application databases |
 | `hydra_data` | **no** | portal, holmes, vector, superset, local `clickhouse`, local `llm` | local ClickHouse and local model, never reachable from outside |
-| `hydra_jobs` | yes | rundeck, StackStorm runners | things that run commands, apart from everything that trusts identity headers |
+| `hydra_jobs` | yes | rundeck | Rundeck's jobs go out to devices, apart from everything that trusts identity headers |
+| `hydra_st2jobs` | yes | StackStorm runner and sensors | the same for StackStorm, and apart from Rundeck (which trusts identity headers) |
 | `hydra_rundeck` | **no** | traefik, rundeck, postgres | Rundeck's page and database |
 | `hydra_automation` | **no** | StackStorm services, its MongoDB, RabbitMQ, Redis | StackStorm inside |
 | `hydra_loadtest` | yes | loadtest *(only while it runs)* | the test Zabbix and Hydra's syslog port, nothing else |

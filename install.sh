@@ -2039,12 +2039,12 @@ EOSQL
 
 # =============================================================================
 #  Docker networks in a fixed range (HYDRA_DOCKER_NET = first three octets of a free /24)
-#    .0/27 hydra_edge | .32/28 hydra_jobs | .48/28 hydra_rundeck | .64/27 hydra_internal | .96/27 hydra_automation | .128/27 hydra_data
+#    .0/27 hydra_edge | .32/29 hydra_jobs | .40/29 hydra_st2jobs | .48/28 hydra_rundeck | .64/27 hydra_internal | .96/27 hydra_automation | .128/27 hydra_data
 #    .160/27 docker0 (bip) | .192/26 reserve for other Docker networks (default-address-pools)
 #  Without this Docker takes 172.17–172.31, so company hosts in those ranges become
 #  unreachable from Hydra (the route to them leads into a Docker bridge).
 # =============================================================================
-HYDRA_NETS=(hydra_edge:0/27 hydra_jobs:32/28 hydra_rundeck:48/28 hydra_internal:64/27 hydra_automation:96/27 hydra_data:128/27)
+HYDRA_NETS=(hydra_edge:0/27 hydra_jobs:32/29 hydra_st2jobs:40/29 hydra_rundeck:48/28 hydra_internal:64/27 hydra_automation:96/27 hydra_data:128/27)
 DOCKER_DAEMON_JSON="${DOCKER_DAEMON_JSON:-/etc/docker/daemon.json}"
 
 valid_net24() {

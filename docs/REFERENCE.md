@@ -173,7 +173,7 @@ and can always be added later (option 1; without internet the images must be in 
 | Database | the existing PostgreSQL (database `rundeck`) | its own MongoDB, RabbitMQ and Redis on the isolated network `hydra_automation`, all with generated passwords |
 | Size | 1 container, ~1–2 GB RAM | ~16 containers, ~4 GB RAM, **x86_64 only** |
 | Audit | every run: who, when, with which parameters | execution history (90 days) |
-| Network | `hydra_jobs` — no shared network with the portal, Keep, NetBox or Superset | runners on `hydra_jobs` |
+| Network | `hydra_jobs` (Rundeck) and `hydra_st2jobs` (StackStorm runners) — no shared network with the portal, Keep, NetBox, Superset, or each other | Rundeck on `hydra_jobs`, runners on `hydra_st2jobs` |
 
 **Important:** Hydra **never calls them automatically**. The AI still only reads, and an
 action on the infrastructure is always started by an engineer: in Rundeck with a button,

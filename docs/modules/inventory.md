@@ -53,7 +53,7 @@ There are no `.env` keys. The import is done in Settings → Inventory.
 |---|---|
 | Update | import a new export: it replaces the earlier import of the same scope (e.g. the same vCenter); other scopes stay |
 | Import fails or the AI does not know the host | TROUBLESHOOTING 55 |
-| Backup | **not in `hydra backup` yet**: keep the source file and import it again after a restore |
+| Backup | `hydra backup` saves `inventory` and `inventory_imports` (local ClickHouse) |
 
 ## Tests
 

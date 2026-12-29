@@ -50,11 +50,11 @@ class Compose(unittest.TestCase):
         trust Authelia's identity headers."""
         svc = self.c["services"]
         nets = {n: set(s.get("networks") or []) for n, s in svc.items()}
-        trusting = {"portal", "keep-api", "keep-ui", "netbox", "netbox-worker", "superset", "authelia"}
-        runners = [n for n, ns in nets.items() if ns & {"hydra_jobs", "hydra_loadtest"}]
-        self.assertTrue(runners)
+        trusting = {"portal", "keep-api", "keep-ui", "netbox", "netbox-worker", "superset", "authelia", "rundeck"}
+        runners = [n for n, ns in nets.items() if ns & {"hydra_jobs", "hydra_st2jobs", "hydra_loadtest"}]
+        self.assertIn("st2actionrunner", runners)
         for r in runners:
-            for t in trusting:
+            for t in trusting - {r}:
                 with self.subTest(runner=r, service=t):
                     self.assertEqual(nets[r] & nets[t], set())
 

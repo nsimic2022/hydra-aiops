@@ -247,7 +247,7 @@ copies are dropped — the main flow (ClickHouse) never waits for the SIEM.
 ### Docker networks
 | Variable | Default | Description |
 |---|---|---|
-| `HYDRA_DOCKER_NET` | `192.168.252` | first three octets of one **free /24** in your company. From it: `.0/27` hydra_edge, `.32/28` hydra_jobs, `.48/28` hydra_rundeck, `.64/27` hydra_internal, `.96/27` hydra_automation, `.128/27` hydra_data, `.160/27` docker0, `.192/26` other Docker networks (`/etc/docker/daemon.json`). Without it Docker takes 172.17–172.31 and hosts in those ranges become unreachable from Hydra. Change → `hydra update` (short stop, data is kept). |
+| `HYDRA_DOCKER_NET` | `192.168.252` | first three octets of one **free /24** in your company. From it: `.0/27` hydra_edge, `.32/29` hydra_jobs, `.40/29` hydra_st2jobs, `.48/28` hydra_rundeck, `.64/27` hydra_internal, `.96/27` hydra_automation, `.128/27` hydra_data, `.160/27` docker0, `.192/26` other Docker networks (`/etc/docker/daemon.json`). Without it Docker takes 172.17–172.31 and hosts in those ranges become unreachable from Hydra. Change → `hydra update` (short stop, data is kept). |
 
 ---
 
@@ -365,7 +365,8 @@ a machine with internet (option 2). A disabled module is stopped
 | Network | Type | Who is in it |
 |---|---|---|
 | `hydra_edge` | bridge (outbound allowed) | Traefik and services that talk to other servers (portal, Keep, HolmesGPT, Vector, Authelia, NetBox, Superset, st2web) |
-| `hydra_jobs` | bridge (outbound allowed) | only what runs commands: Rundeck and the StackStorm runner and sensors. It shares **no network** with any service that trusts the `Remote-User` header (portal, Keep, NetBox, Superset), so a job cannot pretend to be a user |
+| `hydra_jobs` | bridge (outbound allowed) | Rundeck: its jobs go out to devices. It shares **no network** with any service that trusts the `Remote-User` header (portal, Keep, NetBox, Superset), so a job cannot pretend to be a user |
+| `hydra_st2jobs` | bridge (outbound allowed) | the StackStorm runner and sensors: out to devices, and apart from Rundeck too, because Rundeck trusts the `Remote-User` header |
 | `hydra_rundeck` | **internal** | Traefik → Rundeck web and Rundeck → PostgreSQL |
 | `hydra_internal` | **internal** (no way out) | PostgreSQL, Redis and the applications that use them |
 | `hydra_automation` | **internal** | StackStorm MongoDB, RabbitMQ, Redis and the st2 services |
@@ -985,7 +986,7 @@ Module `stackstorm` (profile `stackstorm`), `https://st2.HYDRA_DOMAIN`, `Hydra-A
 
 The backend services (MongoDB, RabbitMQ, Redis) are on `hydra_automation`, a network without a
 way out. `st2web` is on `hydra_edge` (Traefik), `st2actionrunner` and `st2sensorcontainer` on
-`hydra_jobs` (needed for actions on the infrastructure).
+`hydra_st2jobs` (needed for actions on the infrastructure; apart from Rundeck).
 
 ### Changing the `st2admin` password
 

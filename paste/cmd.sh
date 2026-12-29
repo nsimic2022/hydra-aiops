@@ -21,20 +21,11 @@ done
 echo "== 2. CPU / memory now"
 docker stats --no-stream --format '  {{.Name}}\t{{.CPUPerc}}\t{{.MemUsage}}' | grep -E 'portal|keep|holmes|vector|clickhouse|ollama|loadtest' | sed 's/hydra-aiops-//'
 
-echo "== 3. Does the portal answer inside Docker?"
-timeout 15 docker compose --project-directory "${dir}" --env-file "${dir}/.env" exec -T portal python3 -c "
-import time,urllib.request
-for p in ('/healthz','/api/status'):
-    t=time.time()
-    try: urllib.request.urlopen('http://127.0.0.1:8080'+p, timeout=10).read(); print('  %-12s ok %5.0f ms'%(p,(time.time()-t)*1000))
-    except Exception as e: print('  %-12s FAIL %s'%(p,e))
-" 2>&1 || echo "  no answer within 15 s"
+echo "== 3. AI queue"
+timeout -k 3 15 "${dir}/hydra" ai 2>&1 | head -12 | sed 's/^/  /'
 
-echo "== 4. AI queue"
-timeout 15 "${dir}/hydra" ai 2>&1 | head -12 | sed 's/^/  /'
-
-echo "== 5. What reached Hydra in the last 30 minutes (ClickHouse)"
-timeout 30 docker compose --project-directory "${dir}" --env-file "${dir}/.env" exec -T portal python3 -c "
+echo "== 4. What reached Hydra in the last 30 minutes (ClickHouse)"
+timeout -k 3 30 docker compose --project-directory "${dir}" --env-file "${dir}/.env" exec -T portal python3 -c "
 import sys; sys.path.insert(0,'/app')
 from core import _ch_query
 q=lambda s: _ch_query(s+' FORMAT JSON', {}) or []
@@ -48,11 +39,21 @@ for r in q(\"SELECT count() AS n FROM hydra.logs WHERE host LIKE 'lt-%' AND time
     print('  test host log lines in 30 min: %s' % r['n'])
 " 2>&1 | tail -15 || echo "  ClickHouse query did not answer"
 
-echo "== 6. Keep: last errors"
+echo "== 5. Keep: last errors"
 dc logs --no-color --since 30m keep-api 2>&1 | grep -iE 'error|exception|timed? ?out|refused|failed' | grep -viE 'E620' | tail -8 | cut -c1-220 | sed 's/^/  /'
 
-echo "== 7. Portal: last lines"
+echo "== 6. Portal: last lines"
 dc logs --no-color --tail 12 portal 2>&1 | cut -c1-220 | sed 's/^/  /'
 
-echo "== 8. Load test"
+echo "== 7. Load test"
 docker logs --tail 3 hydra-loadtest 2>&1 | sed 's/^/  /' || echo "  not running"
+
+echo "== 8. Does the portal answer inside Docker? (last: it may hang)"
+timeout -k 3 15 docker compose --project-directory "${dir}" --env-file "${dir}/.env" exec -T portal python3 -c "
+import time,urllib.request
+for p in ('/healthz','/api/status'):
+    t=time.time()
+    try: urllib.request.urlopen('http://127.0.0.1:8080'+p, timeout=10).read(); print('  %-12s ok %5.0f ms'%(p,(time.time()-t)*1000))
+    except Exception as e: print('  %-12s FAIL %s'%(p,e))
+" 2>&1 || echo "  no answer within 15 s"
+

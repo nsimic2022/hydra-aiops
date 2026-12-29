@@ -78,7 +78,7 @@ IP and the admin workstation. The local container is reachable only on `hydra_da
 |---|---|
 | Health | `hydra status` (map: ClickHouse) |
 | Query by hand (local) | `docker compose exec clickhouse clickhouse-client` (admin password in `secrets/ch_admin_password`) |
-| Backup | local ClickHouse: `hydra backup` saves `ai_reports`, `alert_events`, `ai_ratings`, `log_sources` (`BACKUP_CLICKHOUSE_LOGS=true` adds `logs`). **Not saved yet:** `inventory`, `inventory_imports`, `case_vectors`, `incident_dismissals` (re-import the inventory; vectors are rebuilt from the ratings). On a Storage server ClickHouse is backed up there |
+| Backup | local ClickHouse: `hydra backup` saves every Hydra table except `logs` (`BACKUP_CLICKHOUSE_LOGS=true` adds it; then the Drain3 kinds are rebuilt from the logs). A static test checks that a new table is added to the backup. On a Storage server ClickHouse is backed up there |
 | Disk | logs are the big table (90 days TTL); TROUBLESHOOTING 42 for growing the disk |
 | Speed | `tests/bench_queries.py` measures the portal's heavy queries on 20 M rows ([TESTING.md](../TESTING.md)) |
 

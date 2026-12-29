@@ -216,6 +216,17 @@ class Links(unittest.TestCase):
         self.assertEqual(bad, [], "\n".join(bad))
 
 
+class BackupCoversEveryTable(unittest.TestCase):
+    def test_every_hydra_table_is_in_the_backup(self):
+        """backup.sh saves every table of init_schema.sql (logs only when asked, the Drain3 kinds when the logs are not)."""
+        tables = set(re.findall(r"CREATE TABLE IF NOT EXISTS hydra\.(\w+)", read("config/clickhouse/init_schema.sql")))
+        m = re.search(r"^CH_TABLES=\(([^)]*)\)", read("backup.sh"), re.M)
+        self.assertTrue(m)
+        saved = set(m.group(1).split()) | {"logs", "log_patterns_hourly"}
+        self.assertEqual(sorted(tables - saved), [], "add these tables to CH_TABLES in backup.sh")
+        self.assertEqual(sorted(set(m.group(1).split()) - tables), [], "CH_TABLES names a table that does not exist")
+
+
 class ModulesAreDocumented(unittest.TestCase):
     """docs/MODULES.md and docs/modules/ keep up with the code: a new service or portal file needs a page."""
 

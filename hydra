@@ -633,7 +633,7 @@ cmd_2fa() {
 LT_NAME="hydra-loadtest"
 lt_run() { dc --profile loadtest run --rm --no-deps -T loadtest "$@"; }
 _ip2int() { local a b c d; IFS=. read -r a b c d <<< "$1"; echo $(( (a << 24) + (b << 16) + (c << 8) + d )); }
-# A free /28 for the load test network inside HYDRA_DOCKER_NET.0/24 (Vector accepts syslog from there),
+# A free /28 for the load test network inside HYDRA_DOCKER_NET.192-255 (Vector accepts syslog from there),
 # so it never collides with another Docker network on this server. Exported as LOADTEST_SUBNET.
 lt_subnet() {
   local base used net c lo hi s ip len slo shi clash
@@ -642,7 +642,7 @@ lt_subnet() {
   if [[ -n "${net}" ]]; then export LOADTEST_SUBNET="${net}"; return 0; fi
   # shellcheck disable=SC2046
   used="$(docker network inspect -f '{{range .IPAM.Config}}{{.Subnet}} {{end}}' $(docker network ls -q) 2>/dev/null | tr ' ' '\n' | grep -E '^[0-9.]+/[0-9]+$' || true)"
-  for c in 160 176 192 208 224 240; do
+  for c in 240 224 208 192; do   # Docker's pool for other networks (.192/26); .160/27 is docker0
     lo=$(_ip2int "${base}.${c}"); hi=$((lo + 15)); clash=0
     for s in ${used}; do
       ip="${s%/*}"; len="${s#*/}"
@@ -651,7 +651,7 @@ lt_subnet() {
     done
     if (( ! clash )); then export LOADTEST_SUBNET="${base}.${c}/28"; return 0; fi
   done
-  die "No free /28 for the load test network in ${base}.160-255 (docker network ls shows what uses it)."
+  die "No free /28 for the load test network in ${base}.192-255 (docker network ls shows what uses it)."
 }
 lt_running() { [[ "$(docker inspect -f '{{.State.Running}}' "${LT_NAME}" 2>/dev/null)" == "true" ]]; }
 env_set() {   # env_set KEY VALUE → .env (kept by hydra update)

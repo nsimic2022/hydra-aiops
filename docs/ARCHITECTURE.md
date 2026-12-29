@@ -19,7 +19,7 @@
 | 🔒 `hydra_data` | Docker network **without a way out** — optional local ClickHouse and local LLM |
 | 🔒 `hydra_automation` / `hydra_rundeck` | internal networks of StackStorm and Rundeck |
 | 🔓 `hydra_edge` | Docker network for Traefik and outgoing traffic to the AI server, Storage server, Zabbix, AD, K8s |
-| 🔓 `hydra_jobs` | outgoing network only for what runs commands (Rundeck, StackStorm runners) — no shared network with services that trust identity headers |
+| 🔓 `hydra_jobs` / `hydra_st2jobs` | outgoing networks only for what runs commands (Rundeck / StackStorm runners, kept apart) — no shared network with services that trust identity headers |
 | ➡️ **R/O** | Read-only — no AI component changes the infrastructure |
 
 ---
@@ -398,7 +398,7 @@ flowchart LR
 │  ── network hydra_internal (internal: true) ───────     │       │   │          │
 │   PostgreSQL 16 :5432 (keep, netbox, superset, authelia, rundeck) │   │          │
 │   Redis 7 :6379 (cache, queues, sessions)               │       │   │          │
-│  ── network hydra_jobs: Rundeck, StackStorm runners (out to devices only) │      │
+│  ── networks hydra_jobs (Rundeck), hydra_st2jobs (StackStorm runners) │      │
 │   (optional: PostgreSQL on a 🖥️ DB SERVER :5432)         │       │   │          │
 └─────────────────────────────────────────────────────────┼───────┼───┼──────────┘
                                                           ▼       ▼   ▼

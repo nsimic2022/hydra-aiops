@@ -20,7 +20,7 @@ They are switched on with `HYDRA_MODULES` (option 1).
 |---|---|---|
 | Containers | `rundeck` | `st2api`, `st2auth`, `st2stream`, `st2web`, `st2scheduler`, `st2workflowengine`, `st2actionrunner`, `st2rulesengine`, `st2sensorcontainer`, `st2timersengine`, `st2notifier`, `st2garbagecollector`, `st2makesecrets`, `st2-mongo`, `st2-rabbitmq`, `st2-redis` |
 | Page | `rundeck.<domain>` (Authelia; users run, admins create) | `st2.<domain>` (Authelia, admins only, plus the StackStorm sign-in `st2admin`) |
-| Networks | `hydra_rundeck` (page, database), `hydra_jobs` (where jobs connect to) | `hydra_automation` (inside), `hydra_jobs` (runners, sensors), `hydra_edge` (st2web only) |
+| Networks | `hydra_rundeck` (page, database), `hydra_jobs` (where jobs connect to) | `hydra_automation` (inside), `hydra_st2jobs` (runners, sensors), `hydra_edge` (st2web only) |
 | Files | `config/rundeck/hydra.aclpolicy.tpl` → `runtime/rundeck/hydra.aclpolicy` | `config/stackstorm/*` (configs, entrypoints for MongoDB / RabbitMQ, `makesecrets.sh`) |
 | Data | PostgreSQL `rundeck`; volumes `rundeck_*` | volumes `stackstorm_*` (keys, packs, virtualenvs, MongoDB, RabbitMQ, Redis) |
 | Secrets | `pg_rundeck_password` | `st2_*` |
@@ -30,7 +30,7 @@ They are switched on with `HYDRA_MODULES` (option 1).
 | Direction | Peer | How |
 |---|---|---|
 | in | browsers | through Traefik with Authelia headers. Rundeck uses pre-authentication (`Remote-User`, `Remote-Groups`); StackStorm has its own sign-in as well |
-| out | the infrastructure | from `hydra_jobs` only: SSH, APIs (what the jobs and actions do) |
+| out | the infrastructure | Rundeck from `hydra_jobs`, StackStorm from `hydra_st2jobs`: SSH, APIs (what the jobs and actions do) |
 | out | postgres (Rundeck) | `hydra_rundeck` |
 
 They have no connection to the portal, Keep, HolmesGPT or ClickHouse.
@@ -39,12 +39,10 @@ They have no connection to the portal, Keep, HolmesGPT or ClickHouse.
 
 * **Hydra never calls them** ([R4](../MODULES.md#2-rules-that-hold-for-every-module)). An action is always started
   by a person.
-* **What runs commands is kept apart** ([R3](../MODULES.md#2-rules-that-hold-for-every-module)). Jobs and runners
-  connect out through `hydra_jobs`, which has none of the services that trust Authelia's headers (portal, Keep,
-  NetBox, Superset).
-* **Known limit:** Rundeck trusts the identity headers *and* is on `hydra_jobs` together with the StackStorm runners.
-  With both modules on, a StackStorm action could reach Rundeck directly with a forged `Remote-User`. Run only one of
-  the two, or only admin-reviewed StackStorm packs, until this is split (see CHANGELOG, known limits).
+* **What runs commands is kept apart** ([R3](../MODULES.md#2-rules-that-hold-for-every-module)). Rundeck's jobs go
+  out through `hydra_jobs` and StackStorm's runners through `hydra_st2jobs`. Neither network has a service that trusts
+  Authelia's headers (portal, Keep, NetBox, Superset). They are also apart from each other, because Rundeck itself
+  trusts those headers. A security test checks this.
 
 ## Configuration
 

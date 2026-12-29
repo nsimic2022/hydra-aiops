@@ -12,7 +12,8 @@
 #    hydra_automation— internal: true. Only for the optional StackStorm: its
 #                      MongoDB, RabbitMQ and Redis are separated from the rest of Hydra.
 #    hydra_data      — internal: true. Optional local ClickHouse and local LLM.
-#    hydra_jobs      — Rundeck and StackStorm runners (out to devices only); hydra_rundeck — internal.
+#    hydra_jobs      — Rundeck (out to devices only); hydra_rundeck — internal.
+#    hydra_st2jobs   — StackStorm runners (out to devices only), apart from Rundeck, which trusts identity headers.
 #  Profiles (COMPOSE_PROFILES in .env, chosen by install.sh):
 #    localdb      — PostgreSQL container (leave out if the database is on a DB server)
 #    localnetbox  — NetBox container (leave out if you already have a NetBox server)
@@ -822,10 +823,11 @@ services:
       - stackstorm_packs_dev:/opt/stackstorm/packs.dev:rw
       - stackstorm_virtualenvs:/opt/stackstorm/virtualenvs:rw
       - stackstorm_ssh:/home/stanley/.ssh
-    # Runs actions on the infrastructure → needs a way out (hydra_jobs, no shared network with the UIs)
+    # Runs actions on the infrastructure → needs a way out (hydra_st2jobs: no shared network with
+    # the UIs, and not with Rundeck either, which trusts Authelia's identity headers)
     networks:
       - hydra_automation
-      - hydra_jobs
+      - hydra_st2jobs
 
   st2garbagecollector:
     mem_limit: ${MEM_ST2GARBAGECOLLECTOR:-256m}
@@ -863,7 +865,7 @@ services:
       - stackstorm_packs_dev:/opt/stackstorm/packs.dev:ro
     networks:
       - hydra_automation
-      - hydra_jobs
+      - hydra_st2jobs
 
   st2timersengine:
     mem_limit: ${MEM_ST2TIMERSENGINE:-256m}
@@ -1190,15 +1192,23 @@ networks:
     ipam:
       config:
         - subnet: ${HYDRA_DOCKER_NET:-192.168.252}.0/27
-  # Jobs that run commands (Rundeck, StackStorm runners): they may go out to devices,
-  # but they share NO network with services that trust the Remote-User header
-  # (portal, Keep, NetBox, Superset). A job therefore cannot pretend to be a user.
+  # Rundeck jobs: they may go out to devices, but they share NO network with services that
+  # trust the Remote-User header (portal, Keep, NetBox, Superset). A job therefore cannot
+  # pretend to be a user. StackStorm runners have their own network (hydra_st2jobs).
   hydra_jobs:
     name: hydra_jobs
     driver: bridge
     ipam:
       config:
-        - subnet: ${HYDRA_DOCKER_NET:-192.168.252}.32/28
+        - subnet: ${HYDRA_DOCKER_NET:-192.168.252}.32/29
+  # StackStorm runners and sensors: out to devices, like hydra_jobs, but apart from Rundeck
+  # (Rundeck trusts the Remote-User header, so nothing that runs other commands may reach it)
+  hydra_st2jobs:
+    name: hydra_st2jobs
+    driver: bridge
+    ipam:
+      config:
+        - subnet: ${HYDRA_DOCKER_NET:-192.168.252}.40/29
   # Traefik -> Rundeck UI and Rundeck -> PostgreSQL only
   hydra_rundeck:
     name: hydra_rundeck
@@ -1228,8 +1238,8 @@ networks:
     driver: bridge
     ipam:
       config:
-        # hydra loadtest picks a free /28 in the .160-.255 part (another network may already use one)
-        - subnet: ${LOADTEST_SUBNET:-${HYDRA_DOCKER_NET:-192.168.252}.160/28}
+        # hydra loadtest picks a free /28 in .192-.255 (Docker's own pool for other networks), never a fixed one
+        - subnet: ${LOADTEST_SUBNET:-${HYDRA_DOCKER_NET:-192.168.252}.240/28}
   # Local ClickHouse and local LLM (no way out of the host)
   hydra_data:
     name: hydra_data

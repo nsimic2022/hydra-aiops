@@ -20,6 +20,11 @@
   whom, the networks and which container gets which secret.
 - `hydra selftest` fails when a service or a portal file has no module page. A new security test checks that
   whatever runs commands shares no network with the services that trust identity headers.
+- `hydra backup` now saves every Hydra table of a local ClickHouse: also the inventory, the memory vectors,
+  dismissals and the Drain3 log kinds. A static test fails when a new table is not in the backup.
+- StackStorm runners have their own network `hydra_st2jobs`, apart from Rundeck, which trusts identity headers
+  (`hydra_jobs` and `hydra_st2jobs` are two /29s of the old /28; `hydra update` recreates the networks with a
+  short stop when Rundeck or StackStorm was in use).
 - Fixed in the docs: the default noise filter (`LOG_MIN_SEVERITY=info` keeps INFO), the portal's ClickHouse rights,
   and the LOGS tab described as a table. New troubleshooting entries: test email, load test, cloud AI.
 
@@ -64,5 +69,3 @@ First published version of Hydra AIOps: a local, read-only AIOps platform for ai
 | Docker images pinned by tag, not by `sha256` digest | recommendation — the offline bundle already checks `sha256` |
 | Semantic memory threshold `AI_MEMORY_MIN_SIMILARITY` (0.72) | to be checked on real rated cases |
 | Zabbix anomaly trigger recipes ([docs/ZABBIX_ANOMALY_TRIGGERS.md](docs/ZABBIX_ANOMALY_TRIGGERS.md)) | to be checked on a live Zabbix |
-| `hydra backup` (local ClickHouse) saves `ai_reports`, `alert_events`, `ai_ratings`, `log_sources` but not `inventory`, `inventory_imports`, `case_vectors`, `incident_dismissals` | open — after a restore, import the inventory again; vectors are rebuilt from the ratings |
-| With both Rundeck and StackStorm on, the StackStorm runners share `hydra_jobs` with Rundeck, which trusts identity headers | open — run one of the two, or only reviewed StackStorm packs ([automation.md](docs/modules/automation.md)) |

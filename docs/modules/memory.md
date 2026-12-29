@@ -54,7 +54,7 @@ Keep alert ─► portal: memory_for(event, host, name)
 | The AI does not use earlier cases | TROUBLESHOOTING 59: are there ratings of 4–5 or 1–2? is the embedding model loaded? |
 | Stars are not saved | TROUBLESHOOTING 36 (`hydra_rating` account) |
 | Tune | lower `AI_MEMORY_MIN_SIMILARITY` = more cases, more noise; validate it on real ratings |
-| Backup | `ai_ratings` is in `hydra backup` (local ClickHouse); vectors are rebuilt from the ratings |
+| Backup | `ai_ratings` and `case_vectors` are in `hydra backup` (local ClickHouse) |
 
 ## Tests
 
