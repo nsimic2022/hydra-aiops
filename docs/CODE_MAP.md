@@ -36,7 +36,7 @@ Keep ──/internal/ask (API key)──► portal ──► HolmesGPT ──►
 | `server.py` | 75 | Hydra AIOps portal: starts the background loops and the HTTP server (the code is in the files next to this one). | checks, core, http_app, inventory_api, memory, skills_api, unusual, zabbix_sync | — |
 | `http_app.py` | 857 | The HTTP handler: the route tables (GET_ROUTES / POST_ROUTES), role checks (super admin, admin), the Origin check on every POST from the page, the API key for /internal/*, static files and the security headers. | ai_queue, alert_notify, core, holmes, incident_actions, incidents, inventory, inventory_api, llm_relay, loadtest_gate, logs_api, memory, semantic, settings_api, skills_api, skills_store, unusual, users, zabbix_events, zabbix_sync, zammad_tickets | server |
 | `core.py` | 210 | Shared base of the portal: settings from the environment, Docker secrets, TLS with the internal CAs, HTTP/TCP probes, ClickHouse queries (always with {name:Type} parameters), user roles from Authelia's headers, and the status round (read it through snapshot(), never keep a copy). | — | ai_queue, alert_notify, checks, holmes, http_app, incident_actions, incidents, inventory_api, llm_relay, loadtest_gate, logs_api, memory, server, settings_api, unusual, users, zabbix_events, zabbix_sync, zammad_tickets |
-| `checks.py` | 380 | Component checks and the status round every REFRESH_SECONDS: what /api/status answers (map, tiles, WEB cards, incidents). Checks change nothing; checks of other servers run at most once a minute. | core, incidents, inventory_api, llm_relay, unusual, zabbix_sync | server, settings_api |
+| `checks.py` | 372 | Component checks and the status round every REFRESH_SECONDS: what /api/status answers (map, tiles, WEB cards, incidents). Checks change nothing; checks of other servers run at most once a minute. | core, incidents, inventory_api, llm_relay, unusual, zabbix_sync | server, settings_api |
 | `incidents.py` | 318 | Open incidents: the last state of each Zabbix event in hydra.alert_events (7 days), with the saved AI analysis, counts per Zabbix level, silent log sources (Log Source Alert), the 90-day search and saved reports. | core, log_anomaly, unusual | checks, http_app, incident_actions, settings_api, zabbix_sync |
 | `incident_actions.py` | 282 | Manual actions on an incident: Re-analyze (the same question as Keep's), Stop, Dismiss (Hydra only; Zabbix is not changed), and the details the chat commands inc / an show. | ai_queue, core, holmes, incidents, inventory_api, memory, skills_api, zammad_tickets | http_app, settings_api |
 | `ai_queue.py` | 200 | The AI queue: every HolmesGPT question (chat, Keep alert, test, Re-analyze) waits here for one of HOLMES_MAX_PARALLEL slots; it can always be stopped; the outcome per Zabbix event is remembered. | core | holmes, http_app, incident_actions, zabbix_sync |
@@ -52,8 +52,8 @@ Keep ──/internal/ask (API key)──► portal ──► HolmesGPT ──►
 | `logs_api.py` | 131 | LOGS tab: one row per machine (what is suspicious, when, how many) and the details of one machine. Read-only (hydra_ro); typed text only as query parameters. | core, log_anomaly, unusual | http_app |
 | `zabbix_sync.py` | 284 | Zabbix stays the source of truth: a read-only sync (*.get with the hydra-read token) sends Keep what the webhook missed (new, resolved, ACK / suppress changes), at start, on a timer, by a button or hydra zabbix sync. | ai_queue, core, incidents, zabbix_events, zammad_tickets | checks, http_app, server, skills_api |
 | `zabbix_events.py` | 112 | Zabbix problems straight into INCIDENTS, without waiting for Keep. | core, zammad_tickets | http_app, zabbix_sync |
-| `alert_notify.py` | 130 | the report and the email of a Keep alert, once its AI analysis is done. | core, zammad_tickets | http_app |
-| `zammad_tickets.py` | 360 | one Zammad ticket per incident (optional module "zammad"). | core | alert_notify, http_app, incident_actions, zabbix_events, zabbix_sync |
+| `alert_notify.py` | 136 | the report and the email of a Keep alert, once its AI analysis is done. | core, zammad_tickets | http_app |
+| `zammad_tickets.py` | 371 | one Zammad ticket per incident (optional module "zammad"). | core | alert_notify, http_app, incident_actions, zabbix_events, zabbix_sync |
 | `users.py` | 288 | Local accounts (Settings → Users) in Authelia's users.yml: list, add with a one-time password, reset, disable, delete, roles, your own password. Only the part below the marker is written; every value is quoted. | core | http_app |
 | `settings_api.py` | 242 | Settings that are only viewed here (values from .env, no passwords), the backup card, the ready Zabbix media type 'Hydra Keep', and the skill editor card (Settings → Skills). | checks, core, incident_actions, incidents, log_anomaly, skills_api, skills_store | http_app |
 | `loadtest_gate.py` | 73 | during a load test only a few alerts of each alarm kind reach the AI. | core | http_app |
@@ -547,7 +547,7 @@ one Zammad ticket per incident (optional module "zammad").
 | `_alarm_text` | The first internal note: what Zabbix said, where it is, and the links. | — |
 | `customer_summary` | Only the "Summary" part of an AI analysis, without IP addresses ("" when there is none). | — |
 | `_open` | Opens the ticket of a new problem (once per event) and tells a customer with a contract. | — |
-| `_customer_mail` | An email article to the customer contact; Zammad sends it (needs a mailbox under Channels → Email). | — |
+| `_customer_mail` | An email article to the customer contact; Zammad sends it (needs a mailbox under Channels → Email). True when Zammad took it. | — |
 | `_note` | An internal note on the ticket of the event; None when the event has no ticket. | — |
 | `_analysis` | The AI analysis (or its failure) as a note; the summary to a customer who may get it. | — |
 | `_resolved` | Zabbix resolved the problem: a note (people close the ticket). | — |
@@ -692,9 +692,7 @@ Svelte 5 source in `ui/src/`, built into `config/portal/static/ui/hydra-ui.{js,c
 | `config/llm/` | The optional local AI server (vLLM or Ollama) settings |
 | `config/netbox/` | The optional local NetBox settings |
 | `config/portal/` | The Hydra portal (this map, above): Python standard library only, static/ and the built UI |
-| `config/postgres/` | PostgreSQL: databases and users for Keep, NetBox, Superset, Authelia, Rundeck |
-| `config/rundeck/` | The optional Rundeck module: ACL (admins create jobs, L2/L3 run them, no ad-hoc commands) |
-| `config/stackstorm/` | The optional StackStorm module: configuration templates |
+| `config/postgres/` | PostgreSQL: databases and users for Keep, NetBox, Superset, Authelia, Zammad |
 | `config/superset/` | Superset: sign-in through Authelia, the ClickHouse connection and the dashboards |
 | `config/traefik/` | Traefik: the only HTTPS entry, routes, Authelia in front of every tool, security headers, TLS |
 | `config/vector/` | Vector: syslog / JSON in, noise filter, sender allowlist and rate limit, batches into ClickHouse, SIEM copy |

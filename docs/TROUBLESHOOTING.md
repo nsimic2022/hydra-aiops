@@ -22,7 +22,7 @@ Always first: **`hydra diag`**, full diagnostics in one command:
 
 It checks, in order: the system (disk, memory, version, Docker networks, permissions of
 `secrets/`, unencrypted links), all containers (and restarts / memory kills), web tools through
-Traefik (no DNS needed), sign-in (AD or local admin), StackStorm sign-in, Superset (500 errors),
+Traefik (no DNS needed), sign-in (AD or local admin), Superset (500 errors),
 Keep and Zabbix, NetBox, HolmesGPT and the LLM, ClickHouse (accounts, tables, schema), the log
 flow, what the portal sees, and errors in the logs of all containers in the last 15 minutes.
 Each problem comes with a suggestion of what to run. It changes nothing and prints no
@@ -53,7 +53,7 @@ If the server console has no copy/paste, connect over SSH from a machine that ha
 4. ["Start failed" — a container does not run](#4-start-failed--a-container-does-not-run)
 5. [Authelia keeps restarting](#5-authelia-keeps-restarting)
 6. [NetBox "unhealthy" / netbox-worker does not start](#6-netbox-unhealthy--netbox-worker-does-not-start)
-7. [Option 3 reports an error for `st2makesecrets` or `superset-init`](#7-option-3-reports-an-error-for-st2makesecrets-or-superset-init)
+7. [Option 3 reports an error for `superset-init` or `zammad-init`](#7-option-3-reports-an-error-for-superset-init-or-zammad-init)
 
 **Access and sign-in**
 
@@ -67,7 +67,7 @@ If the server console has no copy/paste, connect over SSH from a machine that ha
 
 **Tools**
 
-15. [StackStorm: 401 although the password is right](#15-stackstorm-401-although-the-password-is-right)
+15. [Rundeck and StackStorm are gone after an update](#15-rundeck-and-stackstorm-are-gone-after-an-update)
 16. [Superset: error 500](#16-superset-error-500)
 17. [Keep: "API server not available"](#17-keep-api-server-not-available)
 18. [HolmesGPT, LLM, Vector, ClickHouse do not open a web page](#18-holmesgpt-llm-vector-clickhouse-do-not-open-a-web-page)
@@ -102,8 +102,8 @@ If the server console has no copy/paste, connect over SSH from a machine that ha
 **Hydra server and commands**
 
 37. [A new command runs the old check (e.g. `hydra test links`)](#37-a-new-command-runs-the-old-check-eg-hydra-test-links)
-38. [After `hydra update`: StackStorm "ECONNREFUSED"](#38-after-hydra-update-stackstorm-econnrefused)
-39. [StackStorm does not work after passwords were introduced (RabbitMQ, Redis, MongoDB)](#39-stackstorm-does-not-work-after-passwords-were-introduced-rabbitmq-redis-mongodb)
+38. [(no longer used)](#38-no-longer-used)
+39. [(no longer used)](#39-no-longer-used)
 40. [Settings shows only "General"](#40-settings-shows-only-general)
 41. [`ip a` shows hundreds of interfaces](#41-ip-a-shows-hundreds-of-interfaces)
 42. ["free disk: … less than 10 GB" — growing the disk (vCenter)](#42-free-disk--less-than-10-gb--growing-the-disk-vcenter)
@@ -143,7 +143,7 @@ If the server console has no copy/paste, connect over SSH from a machine that ha
 (e.g. `clickhouse-server`), followed by "Unexpected error at line …".
 
 **Cause:** the offline bundle (option 2) was made before a component was chosen (local
-ClickHouse, local LLM, Rundeck, StackStorm), so its images are not in the bundle.
+ClickHouse, local LLM, Zammad), so its images are not in the bundle.
 
 **Fix:**
 - The current installer downloads images missing from the bundle itself, if the server has
@@ -227,14 +227,15 @@ NetBox gets up to 15 minutes for its first start. If it is still not `healthy`, 
 `hydra errors netbox`. The most common cause is the database (password, or an external DB server
 that is not reachable).
 
-### 7. Option 3 reports an error for `st2makesecrets` or `superset-init`
+### 7. Option 3 reports an error for `superset-init` or `zammad-init`
 
-This is **not an error**. These containers (and `keep-state-init`) do one job (StackStorm key,
-Superset preparation, permissions on the Keep folder) and exit with code 0. Option 3 shows them
+This is **not an error**. These containers (and `keep-state-init`, `zammad-hydra-setup`) do one job
+(Superset preparation, Zammad's database and starter settings, permissions on the Keep folder) and
+exit with code 0. Option 3 shows them
 as "finished". It is a real error only if the code is not 0:
 
 ```bash
-sudo docker compose ps -a --format '{{.Service}} {{.State}} {{.ExitCode}}' | grep -E 'st2makesecrets|superset-init|keep-state-init'
+sudo docker compose ps -a --format '{{.Service}} {{.State}} {{.ExitCode}}' | grep -E 'superset-init|keep-state-init|zammad-init|zammad-hydra-setup'
 ```
 
 ---
@@ -274,7 +275,7 @@ On the machine with the browser add one line (with your IP and domain):
 
 - Linux / Mac:
   ```bash
-  echo "<HYDRA-SERVER-IP>  portal.hydra.example.lan auth.hydra.example.lan keep.hydra.example.lan keep-api.hydra.example.lan superset.hydra.example.lan netbox.hydra.example.lan rundeck.hydra.example.lan st2.hydra.example.lan" | sudo tee -a /etc/hosts
+  echo "<HYDRA-SERVER-IP>  portal.hydra.example.lan auth.hydra.example.lan keep.hydra.example.lan keep-api.hydra.example.lan superset.hydra.example.lan netbox.hydra.example.lan zammad.hydra.example.lan" | sudo tee -a /etc/hosts
   ```
 - Windows: Notepad **as administrator** → `C:\Windows\System32\drivers\etc\hosts` →
   the same line at the end → save.
@@ -314,7 +315,7 @@ The certificate is issued by Hydra's own CA, which the browser does not know.
 |---|---|---|
 | AD not connected (skipped) | `admin` (or `HYDRA_ADMIN_USER` from `.env`) | `sudo cat /opt/hydra/secrets/authelia_local_admin_password; echo` |
 | AD connected | your AD account (sAMAccountName) | your AD password |
-| StackStorm (second sign-in) | `st2admin` | `sudo cat /opt/hydra/secrets/st2_admin_password; echo` |
+| Zammad (second sign-in, admin) | `admin@<HYDRA_DOMAIN>` | `sudo cat /opt/hydra/secrets/zammad_admin_password; echo` |
 
 **Option 4** (`hydra setup`) shows the same.
 
@@ -351,14 +352,6 @@ sudo ./install.sh 1          # Enter to the end — the script recreates the acc
 hydra restart authelia
 ```
 
-**StackStorm (`st2admin`):**
-```bash
-cd /opt/hydra
-printf '%s' 'NewPassword123' | sudo tee secrets/st2_admin_password >/dev/null
-sudo sh -c 'printf "st2admin:%s\n" "$(openssl passwd -apr1 -stdin < secrets/st2_admin_password)" > runtime/stackstorm/htpasswd'
-hydra restart st2auth
-```
-
 Write the password between **single quotes**. Before production go back to long passwords:
 delete the file and run option 1, which creates a new random one.
 
@@ -366,19 +359,17 @@ delete the file and run option 1, which creates a new random one.
 
 ## Tools
 
-### 15. StackStorm: 401 although the password is right
+### 15. Rundeck and StackStorm are gone after an update
 
-**Check whether the password really works** (bypasses the browser and the Hydra sign-in):
-```bash
-hydra diag quick       # section "StackStorm" checks st2admin directly
-```
-- OK → the password is fine, the problem is on the way through the browser (see below or [13](#13-the-password-is-right-but-sign-in-fails)).
-- 401 → the password and the `htpasswd` file do not match: repeat the second block of [14](#14-how-to-set-a-shorter-password) with the current password.
+Hydra collects alerts, analyses them and tells the responsible people; people fix. Since 2.0 it has
+no automation tools any more. The first `hydra update` (or option 1) after that change:
 
-**Cause (fixed in the repository):** StackStorm sends its sign-in as the header
-`Authorization: Basic`, and Authelia treated it as its own sign-in and returned 401.
-The current version checks only the Hydra session (endpoint `forward-auth-session`).
-Run `hydra update`, then sign out and sign in to the portal again.
+* takes `rundeck` and `stackstorm` out of `HYDRA_MODULES` / `COMPOSE_PROFILES` and stops their containers;
+* saves their data once as `retired-rundeck-stackstorm-<date>.tar.gz` in `BACKUP_DIR` (only if there was any);
+* deletes their volumes, the PostgreSQL database and account `rundeck`, their Docker networks and images,
+  `runtime/rundeck/`, `runtime/stackstorm/` and their secrets — only items with Hydra's exact names.
+
+Every deleted item is printed. Delete the archive when you no longer need it.
 
 ### 16. Superset: error 500
 
@@ -465,7 +456,7 @@ What it does, in order:
 4. makes a **backup** of the current state (`BACKUP_ON_UPDATE`);
 5. adds to `.env` only the settings the new version needs (existing ones are kept);
    creates only the missing secrets — **passwords, tokens, `.env` and certificates stay the same**;
-6. renders `runtime/` again (Keep workflows, Authelia, Rundeck ACL…);
+6. renders `runtime/` again (Keep workflows, Authelia…);
 7. recreates the Docker networks if their layout changed (short stop, data is kept);
 8. pulls new Docker images from `versions.env` (or loads them from the offline bundle),
    and rebuilds the Superset image only if its Dockerfile changed;
@@ -721,33 +712,13 @@ view `hydra.v_ai_ratings` (latest rating per incident).
 If `hydra test links` or `hydra test zabbix` starts "Hydra AIOps — diagnostics … mode: proba",
 the server still has the **old** version of the `hydra` command. First `hydra update`, then again.
 
-### 38. After `hydra update`: StackStorm "ECONNREFUSED"
+### 38. (no longer used)
 
-`st2scheduler` / `st2workflowengine` logs show `kombu.exceptions.OperationalError: [Errno 111]
-ECONNREFUSED` right after a restart. This is normal: StackStorm starts before RabbitMQ, fails and
-recovers by itself as soon as RabbitMQ works (10–60 s). `hydra update` waits up to 2 minutes
-before it reports a service that does not run. Check: `hydra logs st2scheduler | tail -3` →
-"Connected to amqp://…". Errors from that moment disappear from `hydra errors` after 30 minutes.
+This item was about StackStorm, which is no longer part of Hydra (see [15](#15-rundeck-and-stackstorm-are-gone-after-an-update)).
 
-### 39. StackStorm does not work after passwords were introduced (RabbitMQ, Redis, MongoDB)
+### 39. (no longer used)
 
-StackStorm's RabbitMQ (user `hydra`, no `guest`), Redis and MongoDB (user `st2`) have generated
-passwords (`secrets/st2_*_password`), and `runtime/stackstorm/st2.docker.conf` contains them. On
-the first start after the change MongoDB briefly runs an "init" once (log line
-`[hydra] MongoDB: creating/updating user st2`) and then requires the password (`mongod --auth`).
-
-If StackStorm still does not work after 2–3 minutes:
-```bash
-docker compose logs st2-mongo | grep hydra            # "creating/updating user st2"
-docker compose exec st2-mongo cat /proc/1/cmdline | tr '\0' ' '; echo   # must contain --auth
-hydra logs st2scheduler | tail -5                      # Authentication failed / ACCESS_REFUSED?
-```
-"Command … requires authentication" in the st2 logs means the StackStorm services still run with
-the old configuration (without the password) — restart them (`hydra restart st2scheduler` etc.,
-or simply `hydra update`, which now also applies whatever an interrupted update skipped).
-
-Note: `hydra logs` shows only the last 100 lines and MongoDB writes a lot; use `docker compose logs`
-with `grep` as above.
+This item was about StackStorm, which is no longer part of Hydra (see [15](#15-rundeck-and-stackstorm-are-gone-after-an-update)).
 
 ### 40. Settings shows only "General"
 
@@ -794,8 +765,8 @@ hydra backup list          # list (newest first)
 hydra restore <file>       # restore: asks first, backs up the CURRENT state, stops Hydra briefly
 ```
 It contains: `.env`, `secrets/`, `certs/`, `runtime/`, PostgreSQL (Keep, NetBox, Authelia with the
-2FA phones, Superset, Rundeck), the StackStorm database, small Docker volumes (Keep keys, NetBox
-files, Rundeck, StackStorm keys) and the local ClickHouse without the logs table
+2FA phones, Superset, Zammad), small Docker volumes (Keep keys, NetBox files, Zammad attachments)
+and the local ClickHouse without the logs table
 (`BACKUP_CLICKHOUSE_LOGS=true` to include it). Folder: `BACKUP_DIR` (default
 `/var/backups/hydra`, root only); the newest `BACKUP_KEEP` are kept. The state is shown in the
 portal: **Settings → Backups**.
@@ -809,7 +780,7 @@ If an update says "Backup failed — the update continues": `hydra backup` shows
 
 ### 44. Two-factor sign-in: registering a phone, lost phone
 
-Enable it in `.env`: `HYDRA_2FA=admin` (Settings, StackStorm, Rundeck) or `all`, then
+Enable it in `.env`: `HYDRA_2FA=admin` (Settings) or `all` (everything, Zammad too), then
 `hydra update`. It works without internet (Google/Microsoft Authenticator, FreeOTP…), but the
 server clock must be correct.
 

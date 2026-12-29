@@ -208,7 +208,7 @@ if [[ -z "$dnet" ]]; then
   warn "HYDRA_DOCKER_NET is not set → Docker uses 172.17–172.31 (hosts in those ranges are unreachable) → hydra update"
 else
   net_bad=""
-  for e in hydra_edge:0/27 hydra_jobs:32/28 hydra_rundeck:48/28 hydra_internal:64/27 hydra_automation:96/27 hydra_data:128/27; do
+  for e in hydra_edge:0/27 hydra_internal:64/27 hydra_data:128/27; do
     cur="$(docker network inspect -f '{{range .IPAM.Config}}{{.Subnet}}{{end}}' "${e%%:*}" 2>/dev/null)"
     [[ -n "$cur" && "$cur" != "${dnet}.${e#*:}" ]] && net_bad+=" ${e%%:*}=${cur}"
   done
@@ -237,7 +237,7 @@ while IFS='|' read -r svc state health code; do
   if [[ "$(docker inspect --format '{{.State.OOMKilled}}' "$cid" 2>/dev/null)" == "true" ]]; then
     warn "$svc: was stopped for using too much memory (memory limit) → raise MEM_$(printf '%s' "$svc" | tr 'a-z-' 'A-Z_') in .env, then hydra update"
   fi
-  if [[ "$svc" == "superset-init" || "$svc" == "st2makesecrets" || "$svc" == "keep-state-init" ]]; then
+  if [[ "$svc" == "superset-init" || "$svc" == "keep-state-init" || "$svc" == "zammad-init" || "$svc" == "zammad-hydra-setup" ]]; then
     if [[ "$state" == "exited" && "$code" == "0" ]]; then ok "$svc: finished (one-shot, as expected)"
     elif [[ "$state" == "exited" ]]; then bad "$svc: finished with an error (exit $code) → sudo docker compose logs $svc"
     else info "$svc: $state"; fi
@@ -271,8 +271,7 @@ else
   else bad "auth.${DOMAIN}: HTTP ${code:-000} → sudo docker compose logs authelia --tail 30"; fi
   check_route portal; check_route keep; check_route superset
   if has_profile localnetbox; then check_route netbox; fi
-  if has_module rundeck; then check_route rundeck; fi
-  if has_module stackstorm; then check_route st2; fi
+  if has_module zammad; then check_route zammad; fi
   info "(on other computers: hosts file or DNS for *.${DOMAIN} → $(env_get HYDRA_SERVER_IP))"
 fi
 
@@ -286,33 +285,18 @@ else
   bad "AD not connected and no local admin account exists → sudo ./install.sh 1"
 fi
 if grep -q "forward-auth-session" config/traefik/dynamic.yml 2>/dev/null; then
-  ok "Traefik checks only the Hydra session (StackStorm and API tokens pass through)"
+  ok "Traefik checks only the Hydra session (API tokens pass through)"
 else
-  warn "old Authelia/Traefik link (StackStorm 401) → hydra update"
+  warn "old Authelia/Traefik link (API tokens get 401) → hydra update"
 fi
 if dc logs authelia --since 15m 2>&1 | grep -q 'level=fatal'; then
   bad "Authelia: configuration error in the last 15 min → sudo docker compose logs authelia --tail 30"
 fi
 
 # -----------------------------------------------------------------------------
-if has_module stackstorm; then
-  step "5. StackStorm"
-  if running st2api && running st2auth; then
-    # shellcheck disable=SC2016  # $(cat) runs inside the container (password from stdin)
-    code="$(dc exec -T st2api sh -c 'printf "user = \"st2admin:%s\"\n" "$(cat)" | curl -s -o /dev/null -w "%{http_code}" -K - -X POST http://st2auth:9100/tokens' \
-            < secrets/st2_admin_password 2>/dev/null)"
-    case "$code" in
-      201) ok "st2admin login works (password: sudo cat secrets/st2_admin_password)" ;;
-      401) bad "st2admin password does not match runtime/stackstorm/htpasswd → docs/TROUBLESHOOTING.md item 14" ;;
-      *)   bad "st2auth is not responding (HTTP ${code:-000})" ;;
-    esac
-  else
-    bad "st2api/st2auth are not running"
-  fi
-fi
 
 # -----------------------------------------------------------------------------
-step "6. Superset"
+step "5. Superset"
 if running superset; then
   code="$(dc exec -T superset curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8088/health 2>/dev/null)"
   if [[ "$code" == "200" ]]; then ok "Superset running"; else bad "Superset /health: HTTP ${code:-000}"; fi
@@ -333,7 +317,7 @@ else
 fi
 
 # -----------------------------------------------------------------------------
-step "7. Keep and Zabbix"
+step "6. Keep and Zabbix"
 if running keep-api; then
   code="$(dc exec -T keep-api python3 -c 'import urllib.request; print(urllib.request.urlopen("http://127.0.0.1:8080/", timeout=5).status)' 2>/dev/null | tr -dc 0-9)"
   if [[ "$code" == "200" ]]; then ok "keep-api running"; else bad "keep-api is not responding → sudo docker compose logs keep-api --tail 40"; fi
@@ -348,14 +332,14 @@ if [[ -n "$(env_get SMTP_HOST)" ]]; then ok "SMTP: $(env_get SMTP_HOST):$(env_ge
 
 # -----------------------------------------------------------------------------
 if has_profile localnetbox; then
-  step "8. NetBox"
+  step "7. NetBox"
   st="$(dc ps --format '{{.Health}}' netbox 2>/dev/null | head -n 1)"
   if [[ "$st" == "healthy" ]]; then ok "NetBox running"; else bad "NetBox: ${st:-not running} (first start takes 5–10 min)"; fi
   if secret_set netbox_ro_token; then ok "NetBox token for HolmesGPT is set"; else warn "NetBox token for HolmesGPT is not set → hydra setup"; fi
 fi
 
 # -----------------------------------------------------------------------------
-step "9. HolmesGPT and LLM (${AI_ENGINE:-vllm}, ${AI_MODE:-external})"
+step "8. HolmesGPT and LLM (${AI_ENGINE:-vllm}, ${AI_MODE:-external})"
 if running holmes; then
   if dc exec -T holmes python3 -c 'import urllib.request; urllib.request.urlopen("http://127.0.0.1:5050/healthz", timeout=5)' >/dev/null 2>&1; then
     ok "HolmesGPT running"
@@ -404,7 +388,7 @@ else
 fi
 
 # -----------------------------------------------------------------------------
-step "10. ClickHouse"
+step "9. ClickHouse"
 if [[ "$CH_MODE" != "local" && -z "$CH_HOST" ]]; then
   warn "ClickHouse is not configured — logs wait in the Vector buffer (option 1)"
 else
@@ -461,7 +445,7 @@ fi   # MODE != logs
 # =============================================================================
 if [[ "$MODE" != "quick" ]]; then
 # =============================================================================
-step "11. Log flow test: syslog → Vector → ClickHouse"
+step "10. Log flow test: syslog → Vector → ClickHouse"
 before="$(num "$(ch_sql hydra_ro "$RO_PW" "SELECT count() FROM hydra.logs")")"
 if running vector; then
   target="clickhouse"; [[ "$CH_MODE" != "local" ]] && target="${CH_HOST:-127.0.0.1}"
@@ -495,7 +479,7 @@ if [[ -n "$errs" ]]; then warn "Vector — latest errors (10 min):"; printf '%s\
 fi
 
 # =============================================================================
-step "12. Portal (what the portal sees)"
+step "11. Portal (what the portal sees)"
 # =============================================================================
 if running portal; then
   dc exec -T portal python -c '
@@ -515,7 +499,7 @@ fi
 
 # =============================================================================
 if [[ "$MODE" != "logs" ]]; then
-  step "13. Errors in container logs (last 15 min)"
+  step "12. Errors in container logs (last 15 min)"
   # Known harmless messages that are not counted as errors:
   #  - Vector E620 (VRL compiler warning)
   #  - Keep "Unsupported authentication scheme: Bearer": the Keep UI always sends an empty

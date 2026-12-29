@@ -16,7 +16,7 @@ server:
     authz:
       # Traefik checks ONLY the Hydra session (cookie). The "Authorization" header
       # is NOT treated as an Authelia sign-in but passes through to the tool — needed for
-      # StackStorm (Basic auth on /auth/tokens), Rundeck/NetBox API tokens etc.
+      # API tokens of the tools (NetBox, Zammad, …).
       forward-auth-session:
         implementation: 'ForwardAuth'
         authn_strategies:
@@ -115,18 +115,13 @@ access_control:
         - 'group:{{ env "LDAP_ADMINS_GROUP" }}'
         - 'group:{{ env "HYDRA_SUPERADMINS_GROUP" }}'
       policy: '{{ if eq (env "HYDRA_2FA") "all" }}two_factor{{ else }}one_factor{{ end }}'
-    # Optional — Rundeck: L2/L3 run jobs, admins create them (ACL in Rundeck)
-    - domain: 'rundeck.{{ env "HYDRA_DOMAIN" }}'
+    # Optional — Zammad helpdesk: the NOC and L1-L3 (Hydra users); Zammad's own account comes next
+    - domain: 'zammad.{{ env "HYDRA_DOMAIN" }}'
       subject:
         - 'group:{{ env "LDAP_USERS_GROUP" }}'
         - 'group:{{ env "LDAP_ADMINS_GROUP" }}'
         - 'group:{{ env "HYDRA_SUPERADMINS_GROUP" }}'
-      policy: '{{ if or (eq (env "HYDRA_2FA") "admin") (eq (env "HYDRA_2FA") "all") }}two_factor{{ else }}one_factor{{ end }}'
-    # Optional — StackStorm: can change the infrastructure → ADMINISTRATORS ONLY
-    - domain: 'st2.{{ env "HYDRA_DOMAIN" }}'
-      subject:
-        - 'group:{{ env "LDAP_ADMINS_GROUP" }}'
-      policy: '{{ if or (eq (env "HYDRA_2FA") "admin") (eq (env "HYDRA_2FA") "all") }}two_factor{{ else }}one_factor{{ end }}'
+      policy: '{{ if eq (env "HYDRA_2FA") "all" }}two_factor{{ else }}one_factor{{ end }}'
 
 # -----------------------------------------------------------------------------
 # Sessions (the cookie is valid for all subdomains of HYDRA_DOMAIN)

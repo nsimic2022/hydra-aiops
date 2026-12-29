@@ -37,14 +37,13 @@ portal, see [CODE_MAP.md](CODE_MAP.md), which is generated from the code.
 | Model | [llm.md](modules/llm.md) | AI server, `vllm` / `ollama` / `ollama-cpu`, or cloud relay | The LLM HolmesGPT thinks with, the embedding model for the memory |
 | Logs | [vector.md](modules/vector.md) | `vector` | Syslog / JSON in, guard, noise filter, batches into ClickHouse; Keep's reports in |
 | Data | [clickhouse.md](modules/clickhouse.md) | Storage server or `clickhouse` | Logs, alert history, AI reports, ratings, inventory, vectors; one account per role |
-| Application databases | [postgres-redis.md](modules/postgres-redis.md) | `postgres`, `redis` | Keep, Authelia, NetBox, Superset, Rundeck state; sessions and caches |
+| Application databases | [postgres-redis.md](modules/postgres-redis.md) | `postgres`, `redis` | Keep, Authelia, NetBox, Superset, Zammad state; sessions and caches |
 | Zabbix integration | [zabbix.md](modules/zabbix.md) | external + `zabbix_sync.py`, `zabbix_events.py` | Webhook straight into INCIDENTS and into Keep, read-only token for HolmesGPT and the 1-minute sync, ready media type |
 | Unusual logs | [unusual-logs.md](modules/unusual-logs.md) | inside `portal` | Drain3 log kinds per device; new kind, surge, stopped kind, silent source; no AI |
 | Memory of earlier cases | [memory.md](modules/memory.md) | inside `portal` | Stars and notes on AI reports become hints for the next alert of the same kind or meaning |
 | Inventory | [inventory.md](modules/inventory.md) | inside `portal` | RVTools / CSV device lists: where a host is, what it runs; added to cards and AI questions |
 | NetBox | [netbox.md](modules/netbox.md) | `netbox`, `netbox-worker` or external | Source of truth for devices and IPs (optional; read-only for HolmesGPT) |
 | Reports | [superset.md](modules/superset.md) | `superset`, `superset-init` | Dashboards over ClickHouse (MTTR, AI reports, logs), read-only |
-| Automation | [automation.md](modules/automation.md) | `rundeck`, `st2*` (optional) | Runbooks that people start on purpose; Hydra never calls them |
 | Helpdesk | [zammad.md](modules/zammad.md) | `zammad-*` (optional) + `zammad_tickets.py` | Zammad for NOC, L1–L3 and customers: one ticket per incident, the AI analysis as an internal note, SLAs |
 | Operations | [operations.md](modules/operations.md) | `install.sh`, `hydra`, `backup.sh`, `diag.sh`, `testlinks.sh` | Install, update, status, backup/restore, diagnostics, `hydra paste` |
 | Tests | [tests.md](modules/tests.md) | `tests/` | `hydra selftest`: static, security, logic, load test, UI, integration, golden, browser |
@@ -59,13 +58,13 @@ of them are checked by `hydra selftest` (see [tests.md](modules/tests.md)).
 | # | Rule | How it is enforced |
 |---|---|---|
 | R1 | **One web entry.** Only Traefik publishes 80/443; only Vector publishes 514 and 8687 (logs). No other port is published. | compose file; security test |
-| R2 | **Identity comes only from Authelia.** Traefik removes `Remote-*` headers sent by a client. The portal, Keep, NetBox, Superset and Rundeck trust the headers Authelia adds. | Traefik middleware `strip-identity-headers`; networks (R8) |
-| R3 | **What runs commands never shares a network with what trusts identity headers.** Rundeck jobs use `hydra_jobs`, StackStorm runners `hydra_st2jobs`, the load test uses `hydra_loadtest`; neither can reach the portal or Keep directly. | compose networks; security test |
-| R4 | **Hydra does not change the infrastructure.** HolmesGPT and Keep have no write access to devices, servers, Kubernetes or Zabbix. Zabbix is read with a `*.get`-only token. The AI recommends; a person acts. | tokens and roles ([holmesgpt.md](modules/holmesgpt.md#rules)); toolsets `bash`/`internet` off |
+| R2 | **Identity comes only from Authelia.** Traefik removes `Remote-*` headers sent by a client. The portal, Keep, NetBox and Superset trust the headers Authelia adds. | Traefik middleware `strip-identity-headers`; networks (R8) |
+| R3 | **Nothing that writes elsewhere shares a network with what trusts identity headers.** The only such part is the load test (`hydra_loadtest`, test Zabbix only); it cannot reach the portal or Keep directly. | compose networks; security test |
+| R4 | **Hydra does not change the infrastructure.** HolmesGPT and Keep have no write access to devices, servers, Kubernetes or Zabbix. Zabbix is read with a `*.get`-only token. The AI recommends; a person acts. Hydra has no automation tool (no Rundeck, StackStorm or similar). | tokens and roles ([holmesgpt.md](modules/holmesgpt.md#rules)); toolsets `bash`/`internet` off; security test |
 | R5 | **Every internal API needs a key.** Portal `/internal/*` and HolmesGPT need `holmes_api_key`. The Zabbix webhooks (Keep, and the portal's `/webhook/zabbix`) need `keep_zabbix_api_key` and the Zabbix IP allowlist. Vector 8688/8689 need `vector_ingest_password`. | code; Authelia also blocks `/internal/*` from browsers; security test |
 | R6 | **ClickHouse: one account per role.** `hydra_ro` reads only, `hydra_writer` only INSERTs into 4 tables (Vector), `hydra_rating` only INSERTs into 5 tables (portal), and the admin account is used only by the installer and `hydra`. Keep has no account. | `init_schema.sql`; integration test |
 | R7 | **Typed text reaches ClickHouse only as query parameters** (`{name:Type}`), never inside the SQL text. | security test (SQL allowlist) |
-| R8 | **Databases have no way out.** `hydra_internal`, `hydra_data`, `hydra_automation` and `hydra_rundeck` are `internal: true`. | compose; security test |
+| R8 | **Databases have no way out.** `hydra_internal` and `hydra_data` are `internal: true`. | compose; security test |
 | R9 | **Secrets are files, never values.** Passwords and keys are generated into `secrets/` and mounted as Docker secrets. Each container gets only the ones it needs (section 5). Nothing secret goes into `.env`, the repository or a log. | `.gitignore`; static test |
 | R10 | **The portal only looks.** Checks change nothing, and a check of another server runs at most once a minute. The portal writes only what the page owns: ratings, dismissals, inventory, skills, local users, Drain3 settings. | code; golden test |
 | R11 | **One AI queue.** Every question (chat, Keep alert, Re-analyze, test) waits in the portal's queue. A host is investigated once at a time. Every investigation stops after `AI_MAX_RUN_MINUTES`. | `ai_queue.py`, `holmes.py`; logic tests |
@@ -81,7 +80,7 @@ Direction = who opens the connection. Everything not in this table does not happ
 |---|---|---|---|---|
 | Browser | Traefik | HTTPS 443 | — | every page |
 | Traefik | Authelia | HTTP 9091, forward-auth | — | "is this request signed in, which groups?" |
-| Traefik | portal, keep-ui, netbox, superset, rundeck, st2web, zammad-nginx | HTTP | identity headers from Authelia | the pages |
+| Traefik | portal, keep-ui, netbox, superset, zammad-nginx | HTTP | identity headers from Authelia | the pages |
 | Zabbix | Traefik → keep-api | HTTPS 443 `/alerts/event/zabbix` | Zabbix IP allowlist + `X-API-KEY` | alert webhook |
 | Authelia | Active Directory | LDAPS 636 (or StartTLS) | service account | sign-in, groups |
 | Authelia | postgres, redis | TCP | passwords | 2FA phones, sessions |
@@ -109,7 +108,7 @@ Direction = who opens the connection. Everything not in this table does not happ
 | devices, servers | vector | syslog 514 UDP/TCP, JSON 8687 | sender allowlist + rate limit | logs |
 | vector | ClickHouse | HTTP INSERT | `hydra_writer` | logs, reports, alert states, log sources |
 | superset | ClickHouse | HTTP SELECT | `hydra_ro` | dashboards |
-| superset, netbox, rundeck | postgres, redis | TCP | their own passwords | their state |
+| superset, netbox | postgres, redis | TCP | their own passwords | their state |
 | loadtest *(test only)* | test Zabbix | HTTPS JSON-RPC | `loadtest_zabbix_token` (only group `Hydra loadtest`) | test hosts and values |
 | loadtest *(test only)* | vector (host port 514) | syslog TCP | sender allowlist | test logs |
 | `hydra` commands | portal, holmes, ClickHouse, Zabbix | `docker compose exec`, HTTP | the same keys as above | status, diag, tests, sync |
@@ -118,13 +117,9 @@ Direction = who opens the connection. Everything not in this table does not happ
 
 | Network | Way out? | Who is on it | Why |
 |---|---|---|---|
-| `hydra_edge` | yes | traefik, authelia, portal, keep-api, keep-ui, holmes, netbox, superset, vector, st2web, Zammad's app parts | the web services and their outgoing calls (Zabbix, AD, AI server, Storage server, SMTP) |
+| `hydra_edge` | yes | traefik, authelia, portal, keep-api, keep-ui, holmes, netbox, superset, vector, Zammad's app parts | the web services and their outgoing calls (Zabbix, AD, AI server, Storage server, SMTP) |
 | `hydra_internal` | **no** | postgres, redis, authelia, keep-api, netbox, superset, Zammad (with its search and cache) | application databases |
 | `hydra_data` | **no** | portal, holmes, vector, superset, local `clickhouse`, local `llm` | local ClickHouse and local model, never reachable from outside |
-| `hydra_jobs` | yes | rundeck | Rundeck's jobs go out to devices, apart from everything that trusts identity headers |
-| `hydra_st2jobs` | yes | StackStorm runner and sensors | the same for StackStorm, and apart from Rundeck (which trusts identity headers) |
-| `hydra_rundeck` | **no** | traefik, rundeck, postgres | Rundeck's page and database |
-| `hydra_automation` | **no** | StackStorm services, its MongoDB, RabbitMQ, Redis | StackStorm inside |
 | `hydra_loadtest` | yes | loadtest *(only while it runs)* | the test Zabbix and Hydra's syslog port, nothing else |
 
 All networks are inside `HYDRA_DOCKER_NET.0/24` (default `192.168.252.0/24`), so they never overlap the data
@@ -154,7 +149,6 @@ center's own networks (see TROUBLESHOOTING "Hosts in 172.17–172.31 are unreach
 | `redis_password` | redis, authelia, netbox, superset, Zammad |
 | `netbox_secret_key`, `netbox_api_token_pepper` | netbox, netbox-worker |
 | `superset_secret_key` | superset, superset-init |
-| `st2_*` | StackStorm services |
 
 Generated secrets are 32 bytes of randomness, created by `install.sh` when they do not exist. The full list is in
 [CONFIGURATION.md](CONFIGURATION.md#4-secrets--all-secrets).

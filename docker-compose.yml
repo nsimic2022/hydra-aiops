@@ -9,16 +9,11 @@
 #                      Storage server, Zabbix, AD, SMTP and the K8s API.
 #    hydra_internal  — internal: true (NO way out of the host). Only PostgreSQL,
 #                      Redis and the applications that use them.
-#    hydra_automation— internal: true. Only for the optional StackStorm: its
-#                      MongoDB, RabbitMQ and Redis are separated from the rest of Hydra.
 #    hydra_data      — internal: true. Optional local ClickHouse and local LLM.
-#    hydra_jobs      — Rundeck (out to devices only); hydra_rundeck — internal.
-#    hydra_st2jobs   — StackStorm runners (out to devices only), apart from Rundeck, which trusts identity headers.
 #  Profiles (COMPOSE_PROFILES in .env, chosen by install.sh):
 #    localdb      — PostgreSQL container (leave out if the database is on a DB server)
 #    localnetbox  — NetBox container (leave out if you already have a NetBox server)
-#    stackstorm   — OPTIONAL: StackStorm (event-driven automation)
-#    rundeck      — OPTIONAL: Rundeck (push-button runbooks with approval)
+#    zammad       — OPTIONAL: Zammad helpdesk (tickets for NOC, L1-L3, customers)
 #    localch      — OPTIONAL: ClickHouse on the Hydra server (instead of a Storage server)
 #    localvllm / localollama / localollamacpu — OPTIONAL: LLM on the Hydra server
 #
@@ -213,28 +208,6 @@ x-superset: &superset-base
     - hydra_internal
     - hydra_data
 
-# StackStorm services share configuration and network (profile "stackstorm")
-x-st2: &st2-base
-  <<: *hardening
-  profiles: ["stackstorm"]
-  environment:
-    TZ: ${TZ:-UTC}
-    ST2_AUTH_URL: http://st2auth:9100/
-    ST2_API_URL: http://st2api:9101/
-    ST2_STREAM_URL: http://st2stream:9102/
-  depends_on:
-    st2-mongo:
-      condition: service_healthy
-    st2-rabbitmq:
-      condition: service_healthy
-    st2-redis:
-      condition: service_healthy
-  volumes:
-    - ./runtime/stackstorm/st2.docker.conf:/etc/st2/st2.docker.conf:ro
-    - ./config/stackstorm/st2.user.conf:/etc/st2/st2.user.conf:ro
-  networks:
-    - hydra_automation
-
 # Memory limits: a runaway service is stopped/restarted alone instead of taking
 # the whole server down. Override any of them in .env, e.g. MEM_CLICKHOUSE=8g.
 services:
@@ -260,7 +233,7 @@ services:
       ZABBIX_SOURCE_CIDRS: ${ZABBIX_SOURCE_CIDRS}
       # "local" = Traefik creates the route netbox.<domain>; "external" = no route
       NETBOX_MODE: ${NETBOX_MODE:-local}
-      # Optional modules (stackstorm, rundeck) → routes st2.<domain> and rundeck.<domain>
+      # Optional modules (zammad) → the route zammad.<domain>
       HYDRA_MODULES: ${HYDRA_MODULES:-}
     ports:
       - "80:80"
@@ -276,7 +249,6 @@ services:
       retries: 3
     networks:
       - hydra_edge
-      - hydra_rundeck
 
   # ===========================================================================
   #  SSO: Authelia (Active Directory / LDAP, optional 2FA)
@@ -778,292 +750,6 @@ services:
       - hydra_loadtest
 
   # ===========================================================================
-  #  OPTIONAL — AUTOMATION: StackStorm (profile "stackstorm")
-  # ===========================================================================
-  #  Event-driven automation (rules, workflows, packs). Hydra does
-  #  NOT call it automatically — actions on the infrastructure are started by an engineer or
-  #  a workflow with human approval (StackStorm "Inquiry").
-  #  Web: https://st2.<HYDRA_DOMAIN> (Authelia SSO, administrators group only)
-  #  + StackStorm sign-in (user st2admin, password in secrets/st2_admin_password).
-  st2makesecrets:
-    mem_limit: ${MEM_ST2MAKESECRETS:-256m}
-    <<: *st2-base
-    image: ${ST2_IMAGE_PREFIX}st2actionrunner:${ST2_VERSION}
-    restart: "no"
-    user: root
-    command: ["/bin/bash", "/hydra/makesecrets.sh"]
-    volumes:
-      - ./config/stackstorm/makesecrets.sh:/hydra/makesecrets.sh:ro
-      - stackstorm_keys:/etc/st2/keys:rw
-
-  st2api:
-    mem_limit: ${MEM_ST2API:-512m}
-    <<: *st2-base
-    image: ${ST2_IMAGE_PREFIX}st2api:${ST2_VERSION}
-    depends_on:
-      st2-mongo:
-        condition: service_healthy
-      st2-rabbitmq:
-        condition: service_healthy
-      st2-redis:
-        condition: service_healthy
-      st2makesecrets:
-        condition: service_completed_successfully
-    volumes:
-      - ./runtime/stackstorm/st2.docker.conf:/etc/st2/st2.docker.conf:ro
-      - ./config/stackstorm/st2.user.conf:/etc/st2/st2.user.conf:ro
-      - stackstorm_keys:/etc/st2/keys:ro
-      - stackstorm_packs_configs:/opt/stackstorm/configs:rw
-      - stackstorm_packs:/opt/stackstorm/packs:rw
-      - stackstorm_packs_dev:/opt/stackstorm/packs.dev:rw
-
-  st2auth:
-    mem_limit: ${MEM_ST2AUTH:-256m}
-    <<: *st2-base
-    image: ${ST2_IMAGE_PREFIX}st2auth:${ST2_VERSION}
-    depends_on:
-      - st2api
-    volumes:
-      - ./runtime/stackstorm/st2.docker.conf:/etc/st2/st2.docker.conf:ro
-      - ./config/stackstorm/st2.user.conf:/etc/st2/st2.user.conf:ro
-      # Rendered by install.sh (only the bcrypt/apr1 hash of the password, not the password)
-      - ./runtime/stackstorm/htpasswd:/etc/st2/htpasswd:ro
-
-  st2stream:
-    mem_limit: ${MEM_ST2STREAM:-256m}
-    <<: *st2-base
-    image: ${ST2_IMAGE_PREFIX}st2stream:${ST2_VERSION}
-    depends_on:
-      - st2api
-
-  st2scheduler:
-    mem_limit: ${MEM_ST2SCHEDULER:-512m}
-    <<: *st2-base
-    image: ${ST2_IMAGE_PREFIX}st2scheduler:${ST2_VERSION}
-    depends_on:
-      - st2api
-
-  st2workflowengine:
-    mem_limit: ${MEM_ST2WORKFLOWENGINE:-512m}
-    <<: *st2-base
-    image: ${ST2_IMAGE_PREFIX}st2workflowengine:${ST2_VERSION}
-    depends_on:
-      - st2api
-    volumes:
-      - ./runtime/stackstorm/st2.docker.conf:/etc/st2/st2.docker.conf:ro
-      - ./config/stackstorm/st2.user.conf:/etc/st2/st2.user.conf:ro
-      - stackstorm_keys:/etc/st2/keys:ro
-
-  st2actionrunner:
-    mem_limit: ${MEM_ST2ACTIONRUNNER:-1g}
-    <<: *st2-base
-    image: ${ST2_IMAGE_PREFIX}st2actionrunner:${ST2_VERSION}
-    depends_on:
-      - st2api
-    volumes:
-      - ./runtime/stackstorm/st2.docker.conf:/etc/st2/st2.docker.conf:ro
-      - ./config/stackstorm/st2.user.conf:/etc/st2/st2.user.conf:ro
-      - stackstorm_keys:/etc/st2/keys:ro
-      - stackstorm_packs_configs:/opt/stackstorm/configs:rw
-      - stackstorm_packs:/opt/stackstorm/packs:rw
-      - stackstorm_packs_dev:/opt/stackstorm/packs.dev:rw
-      - stackstorm_virtualenvs:/opt/stackstorm/virtualenvs:rw
-      - stackstorm_ssh:/home/stanley/.ssh
-    # Runs actions on the infrastructure → needs a way out (hydra_st2jobs: no shared network with
-    # the UIs, and not with Rundeck either, which trusts Authelia's identity headers)
-    networks:
-      - hydra_automation
-      - hydra_st2jobs
-
-  st2garbagecollector:
-    mem_limit: ${MEM_ST2GARBAGECOLLECTOR:-256m}
-    <<: *st2-base
-    image: ${ST2_IMAGE_PREFIX}st2garbagecollector:${ST2_VERSION}
-    depends_on:
-      - st2api
-
-  st2notifier:
-    mem_limit: ${MEM_ST2NOTIFIER:-256m}
-    <<: *st2-base
-    image: ${ST2_IMAGE_PREFIX}st2notifier:${ST2_VERSION}
-    depends_on:
-      - st2api
-
-  st2rulesengine:
-    mem_limit: ${MEM_ST2RULESENGINE:-512m}
-    <<: *st2-base
-    image: ${ST2_IMAGE_PREFIX}st2rulesengine:${ST2_VERSION}
-    depends_on:
-      - st2api
-
-  st2sensorcontainer:
-    mem_limit: ${MEM_ST2SENSORCONTAINER:-512m}
-    <<: *st2-base
-    image: ${ST2_IMAGE_PREFIX}st2sensorcontainer:${ST2_VERSION}
-    depends_on:
-      - st2api
-    volumes:
-      - ./runtime/stackstorm/st2.docker.conf:/etc/st2/st2.docker.conf:ro
-      - ./config/stackstorm/st2.user.conf:/etc/st2/st2.user.conf:ro
-      - stackstorm_virtualenvs:/opt/stackstorm/virtualenvs:ro
-      - stackstorm_packs:/opt/stackstorm/packs:ro
-      - stackstorm_packs_configs:/opt/stackstorm/configs:ro
-      - stackstorm_packs_dev:/opt/stackstorm/packs.dev:ro
-    networks:
-      - hydra_automation
-      - hydra_st2jobs
-
-  st2timersengine:
-    mem_limit: ${MEM_ST2TIMERSENGINE:-256m}
-    <<: *st2-base
-    image: ${ST2_IMAGE_PREFIX}st2timersengine:${ST2_VERSION}
-    depends_on:
-      - st2api
-
-  st2web:
-    mem_limit: ${MEM_ST2WEB:-256m}
-    <<: *st2-base
-    image: ${ST2_IMAGE_PREFIX}st2web:${ST2_VERSION}
-    depends_on:
-      - st2api
-      - st2auth
-      - st2stream
-    environment:
-      TZ: ${TZ:-UTC}
-      ST2_AUTH_URL: http://st2auth:9100/
-      ST2_API_URL: http://st2api:9101/
-      ST2_STREAM_URL: http://st2stream:9102/
-      ST2WEB_HTTPS: "0"
-    volumes: []
-    # Traefik reaches it through hydra_edge; the st2 services through hydra_automation
-    networks:
-      - hydra_automation
-      - hydra_edge
-
-  st2-mongo:
-    mem_limit: ${MEM_ST2_MONGO:-1g}
-    <<: *hardening
-    image: ${ST2_MONGO_IMAGE}
-    profiles: ["stackstorm"]
-    # Password sign-in (user st2); added once, also on existing data
-    entrypoint: ["/bin/bash", "/hydra/mongo-entrypoint.sh"]
-    secrets:
-      - st2_mongo_password
-    volumes:
-      - stackstorm_mongodb:/data/db
-      - ./config/stackstorm/mongo-entrypoint.sh:/hydra/mongo-entrypoint.sh:ro
-    healthcheck:
-      test: ["CMD", "mongosh", "--quiet", "--eval", "db.adminCommand('ping').ok"]
-      interval: 15s
-      timeout: 10s
-      retries: 10
-      start_period: 30s
-    networks:
-      - hydra_automation
-
-  st2-rabbitmq:
-    mem_limit: ${MEM_ST2_RABBITMQ:-512m}
-    <<: *hardening
-    image: ${ST2_RABBITMQ_IMAGE}
-    profiles: ["stackstorm"]
-    # Fixed node name (rabbit@st2-rabbitmq) — data and user stay after recreation
-    hostname: st2-rabbitmq
-    # User "hydra" with a generated password instead of the default "guest"
-    entrypoint: ["/bin/sh", "/hydra/rabbitmq-entrypoint.sh"]
-    secrets:
-      - st2_rabbitmq_password
-    volumes:
-      - stackstorm_rabbitmq:/var/lib/rabbitmq
-      - ./config/stackstorm/rabbitmq-entrypoint.sh:/hydra/rabbitmq-entrypoint.sh:ro
-    healthcheck:
-      test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
-      interval: 20s
-      timeout: 10s
-      retries: 10
-      start_period: 30s
-    networks:
-      - hydra_automation
-
-  st2-redis:
-    mem_limit: ${MEM_ST2_REDIS:-256m}
-    <<: *hardening
-    image: ${REDIS_IMAGE}
-    profiles: ["stackstorm"]
-    # The password is written to a temporary config file (not visible in "ps")
-    command:
-      - /bin/sh
-      - -c
-      - |
-        umask 077
-        printf 'requirepass %s\ndir /data\n' "$$(cat /run/secrets/st2_redis_password)" > /tmp/redis.conf
-        exec redis-server /tmp/redis.conf
-    secrets:
-      - st2_redis_password
-    volumes:
-      - stackstorm_redis:/data
-    healthcheck:
-      test: ["CMD-SHELL", "REDISCLI_AUTH=\"$$(cat /run/secrets/st2_redis_password)\" redis-cli ping | grep -q PONG"]
-      interval: 10s
-      timeout: 5s
-      retries: 10
-    networks:
-      - hydra_automation
-
-  # ===========================================================================
-  #  OPTIONAL — AUTOMATION: Rundeck (profile "rundeck")
-  # ===========================================================================
-  #  Push-button runbooks: an administrator creates a job (e.g. collect
-  #  diagnostics, restart a service), L2/L3 run it on purpose, everything is logged.
-  #  Web: https://rundeck.<HYDRA_DOMAIN> — sign-in through Authelia SSO
-  #  (preauthenticated mode: the user and the AD groups come in headers).
-  rundeck:
-    mem_limit: ${MEM_RUNDECK:-2g}
-    <<: *hardening
-    image: ${RUNDECK_IMAGE}
-    profiles: ["rundeck"]
-    depends_on:
-      <<: *pg-dependency
-    # The database password is read from Docker Secrets only at start
-    entrypoint:
-      - /tini
-      - --
-      - /bin/bash
-      - -c
-      - 'RUNDECK_DATABASE_PASSWORD="$$(cat /run/secrets/pg_rundeck_password)"; export RUNDECK_DATABASE_PASSWORD; exec /home/rundeck/docker-lib/entry.sh'
-    environment:
-      TZ: ${TZ:-UTC}
-      RUNDECK_GRAILS_URL: https://rundeck.${HYDRA_DOMAIN}
-      RUNDECK_SERVER_FORWARDED: "true"
-      RUNDECK_DATABASE_DRIVER: org.postgresql.Driver
-      RUNDECK_DATABASE_URL: jdbc:postgresql://${PG_HOST:-postgres}:${PG_PORT:-5432}/rundeck
-      RUNDECK_DATABASE_USERNAME: rundeck
-      # SSO: Authelia → Traefik → headers Remote-User / Remote-Groups
-      RUNDECK_PREAUTH_ENABLED: "true"
-      RUNDECK_PREAUTH_USERNAME_HEADER: Remote-User
-      RUNDECK_PREAUTH_ROLES_HEADER: Remote-Groups
-      RUNDECK_PREAUTH_DELIMITER: ","
-      RUNDECK_PREAUTH_REDIRECT_LOGOUT: "true"
-      RUNDECK_PREAUTH_REDIRECT_URL: https://auth.${HYDRA_DOMAIN}/logout
-      JVM_MAX_RAM_PERCENTAGE: "60"
-    secrets:
-      - pg_rundeck_password
-    volumes:
-      # ACL: who may do what (rendered by install.sh from config/rundeck/hydra.aclpolicy.tpl)
-      - ./runtime/rundeck/hydra.aclpolicy:/home/rundeck/etc/hydra.aclpolicy:ro
-      - rundeck_data:/home/rundeck/server/data
-      - rundeck_logs:/home/rundeck/var/logs
-      - rundeck_projects:/home/rundeck/projects
-    healthcheck:
-      test: ["CMD-SHELL", "curl -fsS -o /dev/null http://127.0.0.1:4440/ || exit 1"]
-      interval: 30s
-      timeout: 10s
-      retries: 10
-      start_period: 180s
-    networks:
-      - hydra_rundeck
-      - hydra_jobs
-
-  # ===========================================================================
   #  OPTIONAL MODULE: Zammad (profile "zammad") — helpdesk for NOC, L1, L2, L3
   # ===========================================================================
   #  Every part waits by itself (as in Zammad's own entrypoint), so "docker compose up" never
@@ -1326,7 +1012,6 @@ services:
       - pg_keep_password
       - pg_superset_password
       - pg_authelia_password
-      - pg_rundeck_password
       - pg_zammad_password
     volumes:
       - pg_data:/var/lib/postgresql/data
@@ -1339,7 +1024,6 @@ services:
       start_period: 30s
     networks:
       - hydra_internal
-      - hydra_rundeck
 
   redis:
     mem_limit: ${MEM_REDIS:-512m}
@@ -1370,7 +1054,7 @@ services:
 # -----------------------------------------------------------------------------
 # Fixed ranges (HYDRA_DOCKER_NET = first three octets of one FREE /24 in your company), so the
 # Docker networks do not overlap with the company network (the default Docker 172.17–172.31 is often taken):
-#   .0/27 edge | .32/28 jobs | .48/28 rundeck | .64/27 internal | .96/27 automation | .128/27 data
+#   .0/27 edge | .64/27 internal | .128/27 data (.32-.63 and .96-.127 are free)
 #   .160/27 docker0 and .192/26 other Docker networks → /etc/docker/daemon.json (install.sh)
 networks:
   hydra_edge:
@@ -1379,31 +1063,6 @@ networks:
     ipam:
       config:
         - subnet: ${HYDRA_DOCKER_NET:-192.168.252}.0/27
-  # Rundeck jobs: they may go out to devices, but they share NO network with services that
-  # trust the Remote-User header (portal, Keep, NetBox, Superset). A job therefore cannot
-  # pretend to be a user. StackStorm runners have their own network (hydra_st2jobs).
-  hydra_jobs:
-    name: hydra_jobs
-    driver: bridge
-    ipam:
-      config:
-        - subnet: ${HYDRA_DOCKER_NET:-192.168.252}.32/29
-  # StackStorm runners and sensors: out to devices, like hydra_jobs, but apart from Rundeck
-  # (Rundeck trusts the Remote-User header, so nothing that runs other commands may reach it)
-  hydra_st2jobs:
-    name: hydra_st2jobs
-    driver: bridge
-    ipam:
-      config:
-        - subnet: ${HYDRA_DOCKER_NET:-192.168.252}.40/29
-  # Traefik -> Rundeck UI and Rundeck -> PostgreSQL only
-  hydra_rundeck:
-    name: hydra_rundeck
-    driver: bridge
-    internal: true
-    ipam:
-      config:
-        - subnet: ${HYDRA_DOCKER_NET:-192.168.252}.48/28
   hydra_internal:
     name: hydra_internal
     driver: bridge
@@ -1411,13 +1070,6 @@ networks:
     ipam:
       config:
         - subnet: ${HYDRA_DOCKER_NET:-192.168.252}.64/27
-  hydra_automation:
-    name: hydra_automation
-    driver: bridge
-    internal: true
-    ipam:
-      config:
-        - subnet: ${HYDRA_DOCKER_NET:-192.168.252}.96/27
   # Load test generator only (profile "loadtest"): out to the test Zabbix and Hydra's syslog port.
   # Inside HYDRA_DOCKER_NET.0/24, so Vector's sender allowlist accepts its syslog.
   hydra_loadtest:
@@ -1453,20 +1105,6 @@ volumes:
   # Optional local: ClickHouse
   clickhouse_data:
   clickhouse_logs:
-  # Optional: StackStorm
-  stackstorm_keys:
-  stackstorm_packs:
-  stackstorm_packs_configs:
-  stackstorm_packs_dev:
-  stackstorm_virtualenvs:
-  stackstorm_ssh:
-  stackstorm_mongodb:
-  stackstorm_rabbitmq:
-  stackstorm_redis:
-  # Optional: Rundeck
-  rundeck_data:
-  rundeck_logs:
-  rundeck_projects:
 
 # -----------------------------------------------------------------------------
 # Docker Secrets — the files are generated by install.sh (32 bytes of entropy).
@@ -1492,8 +1130,6 @@ secrets:
     file: ./secrets/pg_superset_password
   pg_authelia_password:
     file: ./secrets/pg_authelia_password
-  pg_rundeck_password:
-    file: ./secrets/pg_rundeck_password
   # Redis
   redis_password:
     file: ./secrets/redis_password
@@ -1528,13 +1164,6 @@ secrets:
   # Keep -> Vector internal inputs (AI reports, alert states)
   vector_ingest_password:
     file: ./secrets/vector_ingest_password
-  # StackStorm internal services (MongoDB, RabbitMQ, Redis) — generated automatically
-  st2_rabbitmq_password:
-    file: ./secrets/st2_rabbitmq_password
-  st2_redis_password:
-    file: ./secrets/st2_redis_password
-  st2_mongo_password:
-    file: ./secrets/st2_mongo_password
   # Portal, Keep and diag → HolmesGPT (X-API-Key); generated automatically
   holmes_api_key:
     file: ./secrets/holmes_api_key

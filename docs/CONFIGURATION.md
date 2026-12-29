@@ -28,12 +28,11 @@ secrets, profiles and the settings of each component. For the step-by-step insta
 13. [NetBox](#13-netbox)
 14. [Superset (reports)](#14-superset-reports)
 15. [Portal](#15-portal)
-16. [Rundeck](#16-rundeck)
-17. [StackStorm](#17-stackstorm)
-18. [PostgreSQL and Redis](#18-postgresql-and-redis)
-19. [Backups](#19-backups)
-20. [What needs a restart](#20-what-needs-a-restart)
-21. [Troubleshooting](#21-troubleshooting)
+16. [Zammad helpdesk](#16-zammad-helpdesk)
+17. [PostgreSQL and Redis](#17-postgresql-and-redis)
+18. [Backups](#18-backups)
+19. [What needs a restart](#19-what-needs-a-restart)
+20. [Troubleshooting](#20-troubleshooting)
 
 ---
 
@@ -56,9 +55,9 @@ hydra/                      (default /opt/hydra)
 ├── config/                 # source settings and templates (in git)
 │   ├── traefik/  authelia/  portal/  keep/  holmes/  vector/
 │   ├── clickhouse/  netbox/  superset/  postgres/  zabbix/
-│   ├── rundeck/  stackstorm/  llm/
+│   ├── zammad/  llm/
 ├── runtime/                # rendered from templates — do not edit by hand
-│   ├── keep/workflows/  rundeck/  stackstorm/  authelia/  backup/status.json
+│   ├── keep/workflows/  authelia/  backup/status.json
 │   ├── portal/             # portal-written settings: log_anomaly.json (Settings → Unusual logs)
 │   ├── skills/             # skills edited in Settings → Skills (versions kept)
 ├── out/                    # SQL for other servers (contains passwords!)
@@ -187,9 +186,9 @@ Check with `hydra test email`.
 | `LDAP_BASE_DN` | `DC=example,DC=lan` | |
 | `LDAP_BIND_USER` | `CN=svc-hydra,OU=…` | service account |
 | `LDAP_USERS_GROUP` | `Hydra-Users` | access to Hydra |
-| `LDAP_ADMINS_GROUP` | `Hydra-Admins` | administrators (portal Settings, NetBox superuser, StackStorm, Rundeck admin) |
+| `LDAP_ADMINS_GROUP` | `Hydra-Admins` | administrators (portal Settings, NetBox superuser) |
 | `HYDRA_ADMIN_USER` | `john.smith` | first Superset admin; local admin name without AD |
-| `HYDRA_2FA` | `off` | two-factor sign-in (TOTP app, works offline): `off`, `admin` (Settings, StackStorm, Rundeck), `all` (everything) |
+| `HYDRA_2FA` | `off` | two-factor sign-in (TOTP app, works offline): `off`, `admin` (Settings), `all` (everything, Zammad too) |
 
 ### NetBox
 | Variable | Example | Description |
@@ -202,8 +201,8 @@ Check with `hydra test email`.
 ### Modules, databases, Kubernetes
 | Variable | Example | Description |
 |---|---|---|
-| `HYDRA_MODULES` | `rundeck,stackstorm,zammad` | enabled optional modules (routes, portal) |
-| `COMPOSE_PROFILES` | `localdb,localnetbox,rundeck` | which Compose profiles run (see §5) |
+| `HYDRA_MODULES` | `zammad` | enabled optional modules (routes, portal) |
+| `COMPOSE_PROFILES` | `localdb,localnetbox,zammad` | which Compose profiles run (see §5) |
 | `PG_HOST` / `PG_PORT` | `postgres` / `5432` | `postgres` = container; otherwise the DB server address |
 | `K8S_ENABLED` | `true` / `false` | HolmesGPT Kubernetes tools (needs `secrets/kubeconfig`) |
 
@@ -261,7 +260,7 @@ copies are dropped — the main flow (ClickHouse) never waits for the SIEM.
 ### Docker networks
 | Variable | Default | Description |
 |---|---|---|
-| `HYDRA_DOCKER_NET` | `192.168.252` | first three octets of one **free /24** in your company. From it: `.0/27` hydra_edge, `.32/29` hydra_jobs, `.40/29` hydra_st2jobs, `.48/28` hydra_rundeck, `.64/27` hydra_internal, `.96/27` hydra_automation, `.128/27` hydra_data, `.160/27` docker0, `.192/26` other Docker networks (`/etc/docker/daemon.json`). Without it Docker takes 172.17–172.31 and hosts in those ranges become unreachable from Hydra. Change → `hydra update` (short stop, data is kept). |
+| `HYDRA_DOCKER_NET` | `192.168.252` | first three octets of one **free /24** in your company. From it: `.0/27` hydra_edge, `.64/27` hydra_internal, `.128/27` hydra_data (`.32`–`.63` and `.96`–`.127` are free), `.160/27` docker0, `.192/26` other Docker networks (`/etc/docker/daemon.json`). Without it Docker takes 172.17–172.31 and hosts in those ranges become unreachable from Hydra. Change → `hydra update` (short stop, data is kept). |
 
 ---
 
@@ -282,9 +281,7 @@ All versions are fixed (no `latest`). Changed **manually**, followed by `hydra u
 | `VECTOR_IMAGE` | `timberio/vector:0.63.0-debian` | |
 | `POSTGRES_IMAGE` | `postgres:16-alpine` | |
 | `REDIS_IMAGE` | `redis:7.2-alpine` | 7.2 on purpose: BSD license |
-| `ST2_IMAGE_PREFIX` / `ST2_VERSION` | `docker.io/stackstorm/` / `3.9.0` | x86_64 only |
-| `ST2_MONGO_IMAGE` / `ST2_RABBITMQ_IMAGE` | `mongo:7.0` / `rabbitmq:3.13-alpine` | |
-| `RUNDECK_IMAGE` | `rundeck/rundeck:5.20.1` | |
+| `ZAMMAD_IMAGE` / `ZAMMAD_ES_IMAGE` / `ZAMMAD_MEMCACHED_IMAGE` | `ghcr.io/zammad/zammad:7.3.1-0066` / `elasticsearch:9.6.0` / `memcached:1.6.47-alpine` | Zammad module only |
 | `CLICKHOUSE_IMAGE` | `clickhouse/clickhouse-server:26.8` | local ClickHouse only |
 | `VLLM_IMAGE` | `vllm/vllm-openai:v0.32.0` | local vLLM only (~10 GB, x86_64 + NVIDIA) |
 | `OLLAMA_IMAGE` | `ollama/ollama:0.40.19` | local Ollama only |
@@ -306,7 +303,7 @@ All versions are fixed (no `latest`). Changed **manually**, followed by `hydra u
 | Secret | Used by | Note |
 |---|---|---|
 | `pg_superuser_password` | postgres | local PostgreSQL only |
-| `pg_netbox_password`, `pg_keep_password`, `pg_superset_password`, `pg_authelia_password`, `pg_rundeck_password`, `pg_zammad_password` | the matching application | one DB account per application |
+| `pg_netbox_password`, `pg_keep_password`, `pg_superset_password`, `pg_authelia_password`, `pg_zammad_password` | the matching application | one DB account per application |
 | `zammad_admin_password` | zammad-hydra-setup | the first Zammad admin `admin@<domain>` (only used when it is created) |
 | `zammad_hydra_password` | zammad-hydra-setup, portal | Hydra's Zammad account `hydra@<domain>` (kept in step at every start) |
 | `redis_password` | redis, netbox, superset, authelia | |
@@ -316,12 +313,10 @@ All versions are fixed (no `latest`). Changed **manually**, followed by `hydra u
 | `keep_zabbix_api_key` | keep-api, Zabbix media type | the key in the `keepApiKey` parameter |
 | `holmes_api_key` | holmes, portal, Keep workflow, diag | HolmesGPT answers only with this key (`X-API-Key`); the portal's `/internal/ask` requires it too |
 | `vector_ingest_password` | vector, Keep workflows, portal | password of Vector's internal inputs 8688/8689 |
-| `st2_rabbitmq_password`, `st2_redis_password`, `st2_mongo_password` | StackStorm services | internal RabbitMQ (user `hydra`, no `guest`), Redis and MongoDB (user `st2`); written into `runtime/stackstorm/st2.docker.conf` |
 | `authelia_jwt_secret`, `authelia_session_secret`, `authelia_storage_encryption_key` | authelia | changing the storage key deletes the TOTP registrations |
 | `ch_ro_password` | holmes, superset, portal | ClickHouse `hydra_ro` |
 | `ch_writer_password` | vector | ClickHouse `hydra_writer` |
 | `ch_rating_password` | portal | ClickHouse `hydra_rating` (INSERT only into `hydra.ai_ratings`) |
-| `st2_admin_password` | — | goes only as a hash into `runtime/stackstorm/htpasswd` |
 | `authelia_local_admin_password` | authelia (hash only in `runtime/authelia/users.yml`) | local admin until AD is connected |
 | `ch_admin_password` | clickhouse (local) | administrator `default` of the local ClickHouse; used only by install.sh and backup.sh |
 
@@ -355,8 +350,6 @@ All versions are fixed (no `latest`). Changed **manually**, followed by `hydra u
 | *(no profile)* | traefik, authelia, portal, keep-api, keep-ui, holmes, superset(-init), vector, redis | always |
 | `localdb` | postgres | PostgreSQL in a container |
 | `localnetbox` | netbox, netbox-worker | NetBox in a container |
-| `rundeck` | rundeck | Rundeck module |
-| `stackstorm` | st2* (13 containers), st2-mongo, st2-rabbitmq, st2-redis | StackStorm module |
 | `zammad` | zammad-init, zammad-hydra-setup, zammad-railsserver, zammad-scheduler, zammad-websocket, zammad-nginx, zammad-elasticsearch, zammad-memcached | Zammad helpdesk module |
 | `localch` | clickhouse | ClickHouse on the Hydra server |
 | `localvllm` | vllm | LLM on the Hydra server, vLLM + NVIDIA GPU |
@@ -381,12 +374,8 @@ a machine with internet (option 2). A disabled module is stopped
 
 | Network | Type | Who is in it |
 |---|---|---|
-| `hydra_edge` | bridge (outbound allowed) | Traefik and services that talk to other servers (portal, Keep, HolmesGPT, Vector, Authelia, NetBox, Superset, st2web) |
-| `hydra_jobs` | bridge (outbound allowed) | Rundeck: its jobs go out to devices. It shares **no network** with any service that trusts the `Remote-User` header (portal, Keep, NetBox, Superset), so a job cannot pretend to be a user |
-| `hydra_st2jobs` | bridge (outbound allowed) | the StackStorm runner and sensors: out to devices, and apart from Rundeck too, because Rundeck trusts the `Remote-User` header |
-| `hydra_rundeck` | **internal** | Traefik → Rundeck web and Rundeck → PostgreSQL |
-| `hydra_internal` | **internal** (no way out) | PostgreSQL, Redis and the applications that use them |
-| `hydra_automation` | **internal** | StackStorm MongoDB, RabbitMQ, Redis and the st2 services |
+| `hydra_edge` | bridge (outbound allowed) | Traefik and services that talk to other servers (portal, Keep, HolmesGPT, Vector, Authelia, NetBox, Superset, the Zammad app parts) |
+| `hydra_internal` | **internal** (no way out) | PostgreSQL, Redis, Zammad's search and cache, and the applications that use them |
 | `hydra_data` | **internal** | local ClickHouse and local LLM (`llm`) + Vector, HolmesGPT, Superset, portal |
 
 Ports open on the Hydra server:
@@ -419,8 +408,7 @@ It runs without Linux capabilities except binding the low ports.
 | `keep-api.HYDRA_DOMAIN` + `POST /alerts/event/zabbix` | keep-api | **ipAllowList** `ZABBIX_SOURCE_CIDRS` + API key + rate limit |
 | `superset.HYDRA_DOMAIN` | superset | Authelia |
 | `netbox.HYDRA_DOMAIN` | netbox (only `NETBOX_MODE=local`) | Authelia |
-| `rundeck.HYDRA_DOMAIN` | rundeck:4440 (if the module is enabled) | Authelia |
-| `st2.HYDRA_DOMAIN` | st2web:80 (if the module is enabled) | Authelia, admins only |
+| `zammad.HYDRA_DOMAIN` | zammad-nginx:8080 (if the module is enabled) | Authelia, then Zammad's own account |
 
 Shared middleware:
 - `strip-identity-headers` removes `Remote-User`/`Remote-Groups` sent by the client,
@@ -450,11 +438,10 @@ File: `config/authelia/configuration.yml` (a template: values from the environme
   - `portal.` `/internal/*` → denied for everyone (only Keep inside Docker uses it);
   - `portal.` `/settings*`, `/api/settings*`, `/downloads/*` → `Hydra-Admins` only;
   - all Hydra domains → `Hydra-Users` and `Hydra-Admins`;
-  - `rundeck.` → both groups (rights inside Rundeck are set by its ACL, §16);
-  - `st2.` → `Hydra-Admins` **only**.
+  - `zammad.` → both groups (rights inside Zammad are its own roles and groups, §16).
 - **Session:** a cookie for `HYDRA_DOMAIN`, so one sign-in works for all tools.
 - **Identity:** after sign-in Authelia passes `Remote-User`, `Remote-Groups`, `Remote-Email`
-  to the applications. Keep, NetBox, Superset, Rundeck and the portal sign the user in
+  to the applications. Keep, NetBox, Superset and the portal sign the user in
   from them without a second password.
 
 ### Two-factor sign-in (TOTP)
@@ -901,7 +888,7 @@ Too many cards? Put routine words into `LOG_ANOMALY_IGNORE` (or the chips in Set
 |---|---|
 | `overall` | `ok` / `warn` / `down` |
 | `problems` | number of components that are not OK |
-| `services.<id>` | `state`, `latency_ms`, `detail` for: zabbix, keep, holmes, vllm, netbox, vector, clickhouse, superset, authelia, email, ad, rundeck, stackstorm, k8s, devices, siem |
+| `services.<id>` | `state`, `latency_ms`, `detail` for: zabbix, keep, holmes, vllm, netbox, vector, clickhouse, superset, authelia, email, ad, zammad, k8s, devices, siem |
 | `metrics` | `logs_per_min`, `logs_total`, `alerts_15m`, `alerts_active`, `alerts_firing_total`, `alerts_high_total`, `ai_reports_today`, `ai_reports_total`, `last_ai_report_ts`, `last_high_alert_ts` |
 | `urls` | links for clicking the tiles |
 | `modules`, `k8s_enabled`, `netbox_mode` | what is enabled (grey tiles for disabled) |
@@ -962,80 +949,33 @@ useful for presentations.
 
 ---
 
-## 16. Rundeck
+## 16. Zammad helpdesk
 
-Module `rundeck` (profile `rundeck`), `https://rundeck.HYDRA_DOMAIN`.
+Module `zammad` (profile `zammad`), `https://zammad.HYDRA_DOMAIN`. Everything about it: what Hydra
+prepares, how tickets are opened, customers, mail, maintenance → [modules/zammad.md](modules/zammad.md).
 
 | Setting | Value |
 |---|---|
-| Sign-in | preauthenticated: `RUNDECK_PREAUTH_*` reads `Remote-User` / `Remote-Groups` from Authelia |
-| Database | PostgreSQL `rundeck` (account `rundeck`, `pg_rundeck_password`) |
-| ACL | `runtime/rundeck/hydra.aclpolicy` from the template `config/rundeck/hydra.aclpolicy.tpl` |
-| Networks | `hydra_jobs` (SSH to servers), `hydra_rundeck` (Traefik, database) — no shared network with services that trust identity headers |
-| Data | volumes `rundeck_data`, `rundeck_logs`, `rundeck_projects` |
+| Sign-in | Authelia first, then Zammad's own account (admin `admin@HYDRA_DOMAIN`, agents from LDAP or created in Zammad) |
+| Database | PostgreSQL `zammad` (account `zammad`, `pg_zammad_password`), Redis database 5 |
+| Starter settings | `config/zammad/hydra_setup.rb`, run at every start by `zammad-hydra-setup` (only creates what is missing) |
+| Hydra → Zammad | the portal, as `hydra@HYDRA_DOMAIN` (`zammad_hydra_password`): tickets, tags, notes, customer emails |
+| Data | volumes `zammad_storage` (in the backup), `zammad_es` (search index, rebuilt) |
 
-### Rights (ACL)
-| Group | Can | Cannot |
-|---|---|---|
-| `Hydra-Admins` | everything: projects, jobs, Key Storage, system | — |
-| `Hydra-Users` | see projects and jobs, run and stop them, see the history | change jobs, run arbitrary (ad-hoc) commands, see keys |
-
-Change the ACL in the **template** `config/rundeck/hydra.aclpolicy.tpl` (placeholders
-`__HYDRA_ADMINS_GROUP__` and `__HYDRA_USERS_GROUP__`), then `hydra update`.
-Rundeck loads `.aclpolicy` files without a restart.
-
-> **Read-only principle:** Hydra's AI components (HolmesGPT, Keep) have no access to Rundeck.
-> Only people run jobs, and Rundeck records who ran what.
+> **Read-only principle:** Zammad is for people. Hydra only writes tickets and notes into it; nothing
+> in Hydra changes the infrastructure.
 
 ---
 
-## 17. StackStorm
-
-Module `stackstorm` (profile `stackstorm`), `https://st2.HYDRA_DOMAIN`, `Hydra-Admins` only.
-
-| File | Contents |
-|---|---|
-| `config/stackstorm/st2.docker.conf` | template: auth (`flat_file` → `/etc/st2/htpasswd`, 8 h token), RabbitMQ, MongoDB, Redis coordination (with passwords), secret masking → `runtime/stackstorm/st2.docker.conf` |
-| `config/stackstorm/st2.user.conf` | history retention (garbage collector) |
-| `config/stackstorm/makesecrets.sh` | creates the datastore encryption key once |
-| `config/stackstorm/mongo-entrypoint.sh`, `rabbitmq-entrypoint.sh` | create the MongoDB user `st2` and the RabbitMQ user `hydra` from the secrets |
-| `runtime/stackstorm/htpasswd` | user `st2admin` (hash from `secrets/st2_admin_password`) |
-
-The backend services (MongoDB, RabbitMQ, Redis) are on `hydra_automation`, a network without a
-way out. `st2web` is on `hydra_edge` (Traefik), `st2actionrunner` and `st2sensorcontainer` on
-`hydra_st2jobs` (needed for actions on the infrastructure; apart from Rundeck).
-
-### Changing the `st2admin` password
-
-```bash
-sudo rm secrets/st2_admin_password
-hydra update                 # creates a new password and a new htpasswd
-hydra setup                  # shows the new password
-```
-
-### Additional users — manual
-Add lines to `runtime/stackstorm/htpasswd` (`openssl passwd -apr1` for the hash), then
-`hydra restart st2auth`. Option 1 rewrites that file with `st2admin` only, so keep the extra
-users in a separate file too.
-
-### Important
-- The **datastore key** (volume `stackstorm_keys`) encrypts stored secrets. It is in the Hydra
-  backup; without it the secrets are lost for good.
-- For actions that change the infrastructure use a workflow with a `core.ask` step
-  (human approval). HolmesGPT and Keep have no access to the StackStorm API.
-- Images exist for x86_64 only.
-
----
-
-## 18. PostgreSQL and Redis
+## 17. PostgreSQL and Redis
 
 ### PostgreSQL
 - **Local** (profile `localdb`): `config/postgres/init/10-create-databases.sh` creates on the
-  first start the databases and accounts `netbox`, `keep`, `superset`, `authelia`, `rundeck`,
-  each with its own password from `secrets/`. Rundeck added later: option 1 creates its database
+  first start the databases and accounts `netbox`, `keep`, `superset`, `authelia`, `zammad`,
+  each with its own password from `secrets/`. Zammad added later: option 1 creates its database
   (`ensure_module_databases`).
 - **External:** `out/postgres_external_init.sql` is run by the DBA. `PG_HOST`/`PG_PORT` in `.env`.
-- Networks `hydra_internal` and `hydra_rundeck`, no published port.
+- Network `hydra_internal` only, no published port.
 
 ```bash
 sudo docker compose exec postgres psql -U postgres -c '\l'
@@ -1044,11 +984,11 @@ sudo docker compose exec postgres psql -U postgres -c '\l'
 ### Redis
 - Version 7.2 (BSD license), password `redis_password`, only `hydra_internal`.
 - Used by NetBox (cache and queues), Superset (cache), Authelia (sessions).
-- StackStorm has **its own** Redis (`st2-redis`) on `hydra_automation`.
+- Zammad uses database 5 of the same Redis.
 
 ---
 
-## 19. Backups
+## 18. Backups
 
 `backup.sh` (commands `hydra backup`, `hydra backup list`, `hydra restore <file>`). It runs
 automatically before every `hydra update` (`BACKUP_ON_UPDATE`) and every night at 02:17
@@ -1058,8 +998,7 @@ automatically before every `hydra update` (`BACKUP_ON_UPDATE`) and every night a
 |---|---|
 | `.env`, `secrets/`, `certs/`, `runtime/` | files |
 | PostgreSQL (local) | `pg_dumpall --clean` |
-| StackStorm database | `mongodump` (user `st2`) |
-| `keep_state`, `authelia_data`, `netbox_*`, `rundeck_*`, `stackstorm_keys/packs/ssh` | tar of the Docker volumes |
+| `keep_state`, `authelia_data`, `netbox_*`, `zammad_storage` | tar of the Docker volumes |
 | local ClickHouse | `ai_reports`, `alert_events`, `ai_ratings`, `log_sources` (Native format); `logs` only with `BACKUP_CLICKHOUSE_LOGS=true` |
 
 Not included: an external PostgreSQL or ClickHouse (backed up where they run) and `models/`.
@@ -1093,7 +1032,7 @@ Only **super admins** see Settings (and so the Users page). The installation acc
 
 **Active Directory**: the Users page only shows which AD groups give which role. Add people to the groups in AD. The super admin group is `HYDRA_SUPERADMINS_GROUP` in `.env`.
 
-## 20. What needs a restart
+## 19. What needs a restart
 
 | Change | Command |
 |---|---|
@@ -1111,21 +1050,20 @@ Only **super admins** see Settings (and so the Users page). The installation acc
 | portal (`server.py`, `static/`) | `hydra restart portal` (static files: Ctrl+F5 is enough) |
 | `config/superset/superset_config.py` | `hydra restart superset` |
 | `config/netbox/extra.py` | `hydra restart netbox` and `netbox-worker` |
-| Rundeck ACL template | `hydra update` (no restart) |
-| StackStorm `st2.*.conf` / htpasswd | `hydra update` (restarts the st2 services) |
+| `config/zammad/*` | `hydra update` (runs the starter settings again, restarts the Zammad parts) |
 
 After `git pull` the simplest is always `hydra update`: it restarts only the services whose files changed.
 
 ---
 
-## 21. Troubleshooting
+## 20. Troubleshooting
 
 > More detail, step by step: **[TROUBLESHOOTING.md](TROUBLESHOOTING.md)**.
 
 | Symptom | Cause / fix |
 |---|---|
 | Cannot sign in, AD is not set up | sign in with the local admin: user `HYDRA_ADMIN_USER` (default `admin`), password from option 4 |
-| "403 Forbidden" after sign-in | the user is not in `Hydra-Users`/`Hydra-Admins` (or `st2.`/Settings for a non-admin) |
+| "403 Forbidden" after sign-in | the user is not in `Hydra-Users`/`Hydra-Admins` (or Settings for a non-admin) |
 | Sign-in fails | `hydra logs authelia`: bind DN/password, LDAPS certificate (`certs/trusted/`), `LDAP_TLS_SERVER_NAME` |
 | Zabbix test → 403 | the Zabbix server IP is not in `ZABBIX_SOURCE_CIDRS` |
 | Zabbix test → 401 | wrong `keepApiKey` (download the media type again from Settings) |
@@ -1142,7 +1080,6 @@ After `git pull` the simplest is always `hydra update`: it restarts only the ser
 | No logs in ClickHouse | firewall 514; `LOG_SOURCE_CIDRS`; severity > 5 is dropped; `hydra logs vector` |
 | A service restarts again and again | `hydra diag` → "stopped for using too much memory" → raise `MEM_<SERVICE>` in `.env` |
 | Container "permission denied" on `/run/secrets` | `sudo chmod 700 secrets && sudo chmod 644 secrets/*` |
-| StackStorm does not start on ARM | images exist for x86_64 only |
 
 Useful commands:
 

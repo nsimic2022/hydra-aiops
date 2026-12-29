@@ -68,14 +68,9 @@ GENERATED_SECRETS=(
   authelia_storage_encryption_key
   ch_ro_password
   ch_writer_password
-  pg_rundeck_password
-  st2_admin_password
   ch_admin_password
   authelia_local_admin_password
   holmes_api_key
-  st2_rabbitmq_password
-  st2_redis_password
-  st2_mongo_password
   ch_rating_password
   vector_ingest_password
   pg_zammad_password
@@ -636,11 +631,6 @@ check_prerequisites() {
   [[ "${missing}" -eq 0 ]] || die "Install missing tools and retry."
 }
 
-# StackStorm services (one official image each)
-ST2_SERVICES=(st2api st2auth st2stream st2scheduler st2workflowengine st2actionrunner
-              st2garbagecollector st2notifier st2rulesengine st2sensorcontainer
-              st2timersengine st2web)
-
 # Chosen optional modules: .env (HYDRA_MODULES) → offline-bundle/modules.txt → none
 current_modules() {
   local m=""
@@ -695,18 +685,10 @@ ollama_model_present() {
 list_images() {
   # shellcheck disable=SC1090
   source "${VERSIONS_FILE}"
-  grep -E '^[A-Z_]+_IMAGE=' "${VERSIONS_FILE}" | grep -vE '^(ST2_|RUNDECK_|ZAMMAD_|CLICKHOUSE_|VLLM_|OLLAMA_)' | cut -d= -f2-
+  grep -E '^[A-Z_]+_IMAGE=' "${VERSIONS_FILE}" | grep -vE '^(ZAMMAD_|CLICKHOUSE_|VLLM_|OLLAMA_)' | cut -d= -f2-
   has_local clickhouse && printf '%s\n' "${CLICKHOUSE_IMAGE}"
   has_local vllm && printf '%s\n' "${VLLM_IMAGE}"
   has_local ollama && printf '%s\n' "${OLLAMA_IMAGE}"
-  if has_module stackstorm; then
-    local svc
-    for svc in "${ST2_SERVICES[@]}"; do printf '%s%s:%s\n' "${ST2_IMAGE_PREFIX}" "${svc}" "${ST2_VERSION}"; done
-    printf '%s\n' "${ST2_MONGO_IMAGE}" "${ST2_RABBITMQ_IMAGE}"
-  fi
-  if has_module rundeck; then
-    printf '%s\n' "${RUNDECK_IMAGE}"
-  fi
   if has_module zammad; then
     printf '%s\n' "${ZAMMAD_IMAGE}" "${ZAMMAD_ES_IMAGE}" "${ZAMMAD_MEMCACHED_IMAGE}"
   fi
@@ -716,21 +698,8 @@ list_images() {
 choose_modules() {
   local selected=() cur
   cur="$(current_modules)"
-  section "Automation (optional)"
-  hint "Hydra works without these. Modules can be added later (Option 2 → Option 1)."
-  if confirm "Add Rundeck (push-button runbooks, with SSO and audit log)?" \
-       "$([[ ",${cur}," == *",rundeck,"* ]] && echo yes || echo no)"; then
-    selected+=("rundeck")
-  fi
-  if confirm "Add StackStorm (event-driven automation; ~16 containers, x86_64 only)?" \
-       "$([[ ",${cur}," == *",stackstorm,"* ]] && echo yes || echo no)"; then
-    if [[ "$(uname -m)" != "x86_64" ]]; then
-      warn "StackStorm images exist for x86_64 only — skipping."
-    else
-      selected+=("stackstorm")
-    fi
-  fi
   section "Helpdesk (optional)"
+  hint "Hydra works without it. It can be added later (Option 2 → Option 1)."
   local ram_gb
   ram_gb="$(awk '/^MemTotal:/ {printf "%d", $2/1024/1024 + 0.5}' /proc/meminfo 2>/dev/null || echo 0)"
   hint "Zammad: tickets for NOC, L1, L2, L3 and customers — SLAs, escalation, emails. Needs ~6 GB RAM more (this server: ${ram_gb} GB; 24 GB or more recommended)."
@@ -1290,7 +1259,7 @@ collect_configuration() {
   # Two-factor sign-in: TOTP app on the phone (works offline, needs only a correct server clock)
   choose HYDRA_2FA "Two-factor sign-in (code from a phone app, works offline)" "$(env_get HYDRA_2FA off)" \
     "Off — password only|off" \
-    "Admins and automation: Settings, StackStorm, Rundeck|admin" \
+    "Admins: Settings and the admin tasks|admin" \
     "Everyone, everywhere|all"
 
   section "PostgreSQL"
@@ -1361,8 +1330,6 @@ collect_configuration() {
   local profiles=()
   [[ "${PG_LOCAL}" == "true" ]] && profiles+=("localdb")
   [[ "${NETBOX_MODE}" == "local" ]] && profiles+=("localnetbox")
-  [[ ",${HYDRA_MODULES}," == *",stackstorm,"* ]] && profiles+=("stackstorm")
-  [[ ",${HYDRA_MODULES}," == *",rundeck,"* ]] && profiles+=("rundeck")
   [[ ",${HYDRA_MODULES}," == *",zammad,"* ]] && profiles+=("zammad")
   local locals=()
   if [[ "${CLICKHOUSE_MODE}" == "local" ]]; then profiles+=("localch"); locals+=("clickhouse"); fi
@@ -1618,7 +1585,7 @@ LDAP_ADMINS_GROUP=${LDAP_ADMINS_GROUP}
 # Super admins: Settings and the Users page (the installation admin is always one)
 HYDRA_SUPERADMINS_GROUP=${HYDRA_SUPERADMINS_GROUP}
 HYDRA_ADMIN_USER=${HYDRA_ADMIN_USER}
-# Two-factor sign-in (TOTP): off | admin (Settings, StackStorm, Rundeck) | all
+# Two-factor sign-in (TOTP): off | admin (Settings) | all (everything, Zammad too)
 HYDRA_2FA=${HYDRA_2FA:-off}
 
 # Log senders allowed to send syslog/JSON logs (comma separated IPs/CIDRs; empty = everyone)
@@ -1670,10 +1637,10 @@ NETBOX_URL=${NETBOX_URL}
 NETBOX_WEB_URL=${NETBOX_WEB_URL}
 NETBOX_VERIFY_SSL=${NETBOX_VERIFY_SSL}
 
-# Optional modules: stackstorm, rundeck, zammad (empty = none)
+# Optional modules: zammad (empty = none)
 HYDRA_MODULES=${HYDRA_MODULES}
 
-# Container profiles: localdb, localnetbox, stackstorm, rundeck, zammad,
+# Container profiles: localdb, localnetbox, zammad,
 #                    localch, localvllm, localollama, localollamacpu
 COMPOSE_PROFILES=${COMPOSE_PROFILES}
 
@@ -1738,7 +1705,7 @@ EOF
 }
 
 # Password hash: the existing one if it still matches the password (the same file on every render,
-# so an update does not restart Authelia/StackStorm without need), otherwise a new one.
+# so an update does not restart Authelia without need), otherwise a new one.
 _reuse_hash() {
   local algo="$1" old="$2" pwfile="$3" salt new
   if [[ -n "${old}" ]]; then
@@ -1751,7 +1718,7 @@ _reuse_hash() {
 
 render_templates() {
   title "Rendering configuration templates"
-  mkdir -p "${RUNTIME_DIR}/keep/workflows" "${RUNTIME_DIR}/rundeck" "${RUNTIME_DIR}/stackstorm" "${RUNTIME_DIR}/backup" "${OUT_DIR}"
+  mkdir -p "${RUNTIME_DIR}/keep/workflows" "${RUNTIME_DIR}/backup" "${OUT_DIR}"
   chmod 700 "${OUT_DIR}"
 
   # Email recipients as a YAML list and CSV
@@ -1762,13 +1729,6 @@ render_templates() {
     if [[ "${first}" -eq 1 ]]; then mail_yaml+="\"${addr}\""; first=0; else mail_yaml+=", \"${addr}\""; fi
   done
   mail_yaml+="]"
-
-  # --- Rundeck ACL (used only if the module is enabled; always written) ---
-  sed -e "s|__HYDRA_ADMINS_GROUP__|$(sed_escape "${LDAP_ADMINS_GROUP}")|g" \
-      -e "s|__HYDRA_USERS_GROUP__|$(sed_escape "${LDAP_USERS_GROUP}")|g" \
-      "${SCRIPT_DIR}/config/rundeck/hydra.aclpolicy.tpl" > "${RUNTIME_DIR}/rundeck/hydra.aclpolicy"
-  chmod 644 "${RUNTIME_DIR}/rundeck/hydra.aclpolicy"
-  ok "runtime/rundeck/hydra.aclpolicy"
 
   # --- Authelia: local admin account (used only until AD is set up) ---
   # SHA-512 crypt hash (Authelia "sha2crypt"); the password stays only in secrets/
@@ -1832,24 +1792,6 @@ EOF_USERS
   chown 65534:65534 "${RUNTIME_DIR}/loadtest" 2>/dev/null || true
   chmod 755 "${RUNTIME_DIR}/loadtest"
 
-  # --- StackStorm htpasswd: password hash only (apr1), the password stays in secrets/ ---
-  local st2_hash
-  st2_hash="$(_reuse_hash -apr1 "$(sed -n 's/^st2admin://p' "${RUNTIME_DIR}/stackstorm/htpasswd" 2>/dev/null | head -1 || true)" \
-              "${SECRETS_DIR}/st2_admin_password")"
-  printf 'st2admin:%s\n' "${st2_hash}" > "${RUNTIME_DIR}/stackstorm/htpasswd"
-  chmod 644 "${RUNTIME_DIR}/stackstorm/htpasswd"
-  ok "runtime/stackstorm/htpasswd"
-  # --- StackStorm: internal passwords (MongoDB, RabbitMQ, Redis) from secrets/ into st2.docker.conf ---
-  ( umask 077
-    sed -e "s|__ST2_RABBITMQ_PASSWORD__|$(sed_escape "$(cat "${SECRETS_DIR}/st2_rabbitmq_password" 2>/dev/null || true)")|g" \
-        -e "s|__ST2_REDIS_PASSWORD__|$(sed_escape "$(cat "${SECRETS_DIR}/st2_redis_password" 2>/dev/null || true)")|g" \
-        -e "s|__ST2_MONGO_PASSWORD__|$(sed_escape "$(cat "${SECRETS_DIR}/st2_mongo_password" 2>/dev/null || true)")|g" \
-        "${SCRIPT_DIR}/config/stackstorm/st2.docker.conf" > "${RUNTIME_DIR}/stackstorm/st2.docker.conf" )
-  # The file is read by the StackStorm containers (file bind mount), the folder is closed to other users on the host
-  chmod 644 "${RUNTIME_DIR}/stackstorm/st2.docker.conf"
-  chmod 700 "${RUNTIME_DIR}/stackstorm"
-  ok "runtime/stackstorm/st2.docker.conf"
-
   # --- Keep workflows ---
   # The AI triage workflow is written twice: the real one (environment != "loadtest") and the
   # load test copy (environment == "loadtest", mail to LOADTEST_EMAIL or no mail at all).
@@ -1890,7 +1832,7 @@ EOF_USERS
         echo "--   psql -U postgres -f postgres_external_init.sql"
         echo "-- In pg_hba.conf allow ONLY ${HYDRA_SERVER_IP}/32 (scram-sha-256) for these databases."
         local app
-        for app in netbox keep superset authelia rundeck zammad; do
+        for app in netbox keep superset authelia zammad; do
           echo "CREATE ROLE ${app} WITH LOGIN PASSWORD '$(cat "${SECRETS_DIR}/pg_${app}_password")' NOSUPERUSER NOCREATEDB NOCREATEROLE;"
           echo "CREATE DATABASE ${app} OWNER ${app} ENCODING 'UTF8' TEMPLATE template0;"
           echo "REVOKE ALL ON DATABASE ${app} FROM PUBLIC;"
@@ -2033,14 +1975,12 @@ ensure_embed_model() {
   fi
 }
 
-# The module databases (Rundeck, Zammad) are created automatically only on the FIRST PostgreSQL
+# The Zammad database is created automatically only on the FIRST PostgreSQL
 # start. If a module is enabled later, this function creates its database on the existing one.
 ensure_module_databases() {
   [[ "${PG_LOCAL}" == "true" ]] || return 0   # external DB server: out/postgres_external_init.sql
   local app wanted=()
-  for app in rundeck zammad; do
-    [[ ",${HYDRA_MODULES}," == *",${app},"* ]] && wanted+=("${app}")
-  done
+  [[ ",${HYDRA_MODULES}," == *",zammad,"* ]] && wanted+=("zammad")
   [[ "${#wanted[@]}" -gt 0 ]] || return 0
   # PostgreSQL may not run yet (before the first "up"): start it alone
   docker compose --env-file "${ENV_FILE}" up -d --pull never --no-build postgres >/dev/null 2>&1 || true
@@ -2069,12 +2009,114 @@ EOSQL
          bash -c 'docker compose --env-file "$1" exec -T postgres psql -v ON_ERROR_STOP=1 -U postgres < "$2"' \
            _ "${ENV_FILE}" "${sqlfile}"; then
       case "${app}" in
-        rundeck) docker compose --env-file "${ENV_FILE}" restart rundeck >/dev/null 2>&1 ;;
         zammad)  docker compose --env-file "${ENV_FILE}" up -d --pull never --no-build zammad-init zammad-hydra-setup >/dev/null 2>&1 ;;
       esac
     fi
     rm -f -- "${sqlfile:?}"
   done
+}
+
+# Hydra 2.0 dropped Rundeck and StackStorm (Hydra collects, analyses and notifies; people fix).
+# An older .env may still name them: they are taken out before the containers start, so
+# "up --remove-orphans" stops their containers; retire_automation_leftovers removes the rest.
+retire_automation_modules() {
+  [[ -f "${ENV_FILE}" ]] || return 0
+  local key val new changed=0
+  for key in HYDRA_MODULES COMPOSE_PROFILES; do
+    val="$(grep -E "^${key}=" "${ENV_FILE}" | tail -n 1 | cut -d= -f2- || true)"
+    new="$(tr ',' '\n' <<< "${val}" | grep -vxE 'rundeck|stackstorm' | paste -sd, - || true)"
+    if [[ "${new}" != "${val}" ]]; then
+      sed -i "s|^${key}=.*|${key}=${new}|" "${ENV_FILE}"
+      changed=1
+    fi
+  done
+  if [[ "${changed}" -eq 1 ]]; then
+    HYDRA_MODULES="$(grep -E '^HYDRA_MODULES=' "${ENV_FILE}" | tail -n 1 | cut -d= -f2- || true)"
+    export HYDRA_MODULES
+    warn "Rundeck and StackStorm are no longer part of Hydra: removed from .env (their containers stop)."
+  fi
+}
+
+# Everything Rundeck and StackStorm left behind, removed on the next update or option 1.
+# Only what is provably Hydra's: exact names Hydra created, volumes with this compose project's
+# label, the PostgreSQL role and database "rundeck" (created by Hydra), images by their exact
+# Hydra version, files Hydra generated. Before anything is deleted, the volumes and the database
+# are saved once as one archive in BACKUP_DIR. Every deleted item is printed.
+retire_automation_leftovers() {
+  local project net vol img f removed=0
+  project="$(env_get COMPOSE_PROJECT_NAME hydra-aiops)"
+  local vols=(rundeck_data rundeck_logs rundeck_projects stackstorm_keys stackstorm_packs
+              stackstorm_packs_configs stackstorm_packs_dev stackstorm_virtualenvs stackstorm_ssh
+              stackstorm_mongodb stackstorm_rabbitmq stackstorm_redis)
+  local have=()
+  for vol in "${vols[@]}"; do
+    [[ "$(docker volume inspect -f '{{ index .Labels "com.docker.compose.project" }}/{{ index .Labels "com.docker.compose.volume" }}' \
+           "${project}_${vol}" 2>/dev/null)" == "${project}/${vol}" ]] && have+=("${vol}")
+  done
+  local pg_has=0
+  if [[ "${PG_LOCAL:-true}" == "true" ]] && docker compose --env-file "${ENV_FILE}" exec -T postgres \
+       psql -U postgres -tAc "SELECT 1 FROM pg_database d JOIN pg_roles r ON r.oid = d.datdba WHERE d.datname='rundeck' AND r.rolname='rundeck'" \
+       2>/dev/null | grep -q 1; then
+    pg_has=1
+  fi
+  # --- one last archive (volumes + database), so nothing is lost by mistake ---
+  if [[ "${#have[@]}" -gt 0 || "${pg_has}" -eq 1 ]]; then
+    removed=1
+    local bdir arch work mounts=()
+    bdir="$(env_get BACKUP_DIR /var/backups/hydra)"
+    arch="${bdir}/retired-rundeck-stackstorm-$(date +%Y%m%d-%H%M%S).tar.gz"
+    work="$(mktemp -d)"
+    mkdir -p "${bdir}" && chmod 700 "${bdir}"
+    if [[ "${pg_has}" -eq 1 ]]; then
+      docker compose --env-file "${ENV_FILE}" exec -T postgres pg_dump -U postgres --clean --if-exists rundeck \
+        | gzip > "${work}/rundeck-db.sql.gz" || { rm -rf "${work}"; warn "Could not save the Rundeck database — nothing deleted"; return 0; }
+    fi
+    if [[ "${#have[@]}" -gt 0 ]]; then
+      for vol in "${have[@]}"; do mounts+=(-v "${project}_${vol}:/vol/${vol}:ro"); done
+      docker run --rm --network none "${mounts[@]}" -v "${work}:/out" "$(env_get PORTAL_IMAGE docker.io/library/python:3.13-alpine)" \
+        tar -C /vol -czf /out/volumes.tar.gz "${have[@]}" \
+        || { rm -rf "${work}"; warn "Could not save the Rundeck / StackStorm volumes — nothing deleted"; return 0; }
+    fi
+    ( umask 077; tar -C "${work}" -czf "${arch}" . ) || { rm -rf "${work}"; warn "Could not write ${arch} — nothing deleted"; return 0; }
+    rm -rf "${work}"
+    ok "Last copy of the Rundeck / StackStorm data: ${arch} (delete it when you no longer need it)"
+  fi
+  # --- delete ---
+  if [[ "${pg_has}" -eq 1 ]]; then
+    docker compose --env-file "${ENV_FILE}" exec -T postgres psql -q -U postgres \
+      -c "DROP DATABASE IF EXISTS rundeck" -c "DROP ROLE IF EXISTS rundeck" >/dev/null 2>&1 \
+      && ok "PostgreSQL: database and account rundeck deleted"
+  fi
+  for vol in "${have[@]}"; do
+    docker volume rm "${project}_${vol}" >/dev/null 2>&1 && ok "Docker volume ${project}_${vol} deleted"
+  done
+  for net in hydra_jobs hydra_st2jobs hydra_rundeck hydra_automation; do
+    [[ "$(docker network inspect -f '{{ index .Labels "com.docker.compose.project" }}' "${net}" 2>/dev/null)" == "${project}" ]] || continue
+    docker network rm "${net}" >/dev/null 2>&1 && { ok "Docker network ${net} deleted"; removed=1; }
+  done
+  # images of the exact versions Hydra used (removed only when no container uses them)
+  for img in docker.io/rundeck/rundeck:5.20.1 rundeck/rundeck:5.20.1 docker.io/library/mongo:7.0 mongo:7.0 \
+             docker.io/library/rabbitmq:3.13-alpine rabbitmq:3.13-alpine \
+             $(printf 'docker.io/stackstorm/%s:3.9.0 ' st2api st2auth st2stream st2scheduler st2workflowengine \
+               st2actionrunner st2garbagecollector st2notifier st2rulesengine st2sensorcontainer st2timersengine st2web); do
+    docker image inspect "${img}" >/dev/null 2>&1 || continue
+    docker image rm "${img}" >/dev/null 2>&1 && { ok "Docker image ${img} deleted"; removed=1; }
+  done
+  # files Hydra generated for them
+  for f in runtime/rundeck runtime/stackstorm; do
+    [[ -e "${SCRIPT_DIR}/${f}" ]] || continue
+    rm -rf -- "${SCRIPT_DIR:?}/${f}" && { ok "${f}/ deleted"; removed=1; }
+  done
+  for f in pg_rundeck_password st2_admin_password st2_rabbitmq_password st2_redis_password st2_mongo_password; do
+    [[ -e "${SECRETS_DIR}/${f}" ]] || continue
+    rm -f -- "${SECRETS_DIR:?}/${f}" && { ok "secrets/${f} deleted"; removed=1; }
+  done
+  if [[ -f "${BUNDLE_DIR}/modules.txt" ]] && grep -qE 'rundeck|stackstorm' "${BUNDLE_DIR}/modules.txt"; then
+    sed -i -E 's/(^|,)(rundeck|stackstorm)//g; s/^,//' "${BUNDLE_DIR}/modules.txt"
+    removed=1
+  fi
+  [[ "${removed}" -eq 1 ]] && info "Rundeck and StackStorm are fully removed from this server."
+  return 0
 }
 
 # Zammad's search (Elasticsearch) needs more memory maps than the Linux default
@@ -2091,12 +2133,12 @@ zammad_host_settings() {
 
 # =============================================================================
 #  Docker networks in a fixed range (HYDRA_DOCKER_NET = first three octets of a free /24)
-#    .0/27 hydra_edge | .32/29 hydra_jobs | .40/29 hydra_st2jobs | .48/28 hydra_rundeck | .64/27 hydra_internal | .96/27 hydra_automation | .128/27 hydra_data
+#    .0/27 hydra_edge | .64/27 hydra_internal | .128/27 hydra_data (.32-.63 and .96-.127 free)
 #    .160/27 docker0 (bip) | .192/26 reserve for other Docker networks (default-address-pools)
 #  Without this Docker takes 172.17–172.31, so company hosts in those ranges become
 #  unreachable from Hydra (the route to them leads into a Docker bridge).
 # =============================================================================
-HYDRA_NETS=(hydra_edge:0/27 hydra_jobs:32/29 hydra_st2jobs:40/29 hydra_rundeck:48/28 hydra_internal:64/27 hydra_automation:96/27 hydra_data:128/27)
+HYDRA_NETS=(hydra_edge:0/27 hydra_internal:64/27 hydra_data:128/27)
 DOCKER_DAEMON_JSON="${DOCKER_DAEMON_JSON:-/etc/docker/daemon.json}"
 
 valid_net24() {
@@ -2224,14 +2266,16 @@ option_install() {
   fi
 
   title "Starting Hydra AIOps"
+  retire_automation_modules
   zammad_host_settings
   run_step "Validating docker-compose.yml" \
     docker compose --env-file "${ENV_FILE}" config --quiet \
     || die "docker-compose.yml invalid with this .env."
   run_step "Starting containers (offline)" \
-    docker compose --env-file "${ENV_FILE}" up -d --pull never --no-build --quiet-pull \
+    docker compose --env-file "${ENV_FILE}" up -d --pull never --no-build --quiet-pull --remove-orphans \
     || { show_failed_containers
          die "Start failed (see logs above). After fixing, run Option 1 again."; }
+  retire_automation_leftovers
   ensure_module_databases
   install_cli
 
@@ -2240,7 +2284,7 @@ option_install() {
     "" \
     "1. Wait ~3 minutes (first DB migrations), then Option 3." \
     "$([[ "${AI_MODE}" == "local" ]] && printf '%s' "   The local LLM keeps loading the model for a few more minutes.")" \
-    "2. DNS: portal, auth, keep, keep-api, superset$([[ "${NETBOX_MODE}" == "local" ]] && printf ', netbox')$([[ ",${HYDRA_MODULES}," == *",stackstorm,"* ]] && printf ', st2')$([[ ",${HYDRA_MODULES}," == *",rundeck,"* ]] && printf ', rundeck')$([[ ",${HYDRA_MODULES}," == *",zammad,"* ]] && printf ', zammad')" \
+    "2. DNS: portal, auth, keep, keep-api, superset$([[ "${NETBOX_MODE}" == "local" ]] && printf ', netbox')$([[ ",${HYDRA_MODULES}," == *",zammad,"* ]] && printf ', zammad')" \
     "   .${HYDRA_DOMAIN} → ${HYDRA_SERVER_IP}" \
     "3. Open https://portal.${HYDRA_DOMAIN}" \
     "4. Option 4: NetBox token + Zabbix webhook." \
@@ -2266,10 +2310,6 @@ UPDATE_MAP=(
   "runtime/authelia/|authelia"
   "config/traefik/|traefik"
   "config/superset/|superset"
-  "config/stackstorm/|@st2"
-  "runtime/stackstorm/|@st2"
-  "config/rundeck/|rundeck"
-  "runtime/rundeck/|rundeck"
   "config/zammad/|@zammad"
   "config/netbox/|netbox netbox-worker"
   "config/clickhouse/local-server.xml|clickhouse"
@@ -2438,7 +2478,7 @@ option_update() {
   _env_add_missing LOG_ANOMALY_IGNORE "" "Records containing any of these words are never reported as unusual (comma separated)"
   _env_add_missing ALERT_DEDUP_MINUTES "15" "Alert storms: the same host is investigated at most once in this many minutes"
   _env_add_missing HYDRA_SUPERADMINS_GROUP "Hydra-SuperAdmins" "Super admins: Settings and the Users page (the installation admin is always one)"
-  _env_add_missing HYDRA_2FA "off" "Two-factor sign-in (TOTP): off | admin (Settings, StackStorm, Rundeck) | all"
+  _env_add_missing HYDRA_2FA "off" "Two-factor sign-in (TOTP): off | admin (Settings) | all (everything, Zammad too)"
   _env_add_missing HYDRA_DOCKER_NET "192.168.252" "Docker networks: first three octets of a FREE /24 in your company (otherwise Docker takes 172.17–172.31)"
   if ! _zbx_web_fix; then
     sed -i "s|^ZABBIX_WEB_URL=.*|ZABBIX_WEB_URL=$(sed_escape "${ZABBIX_WEB_URL}")|" "${ENV_FILE}"
@@ -2499,6 +2539,7 @@ option_update() {
 
   # --- 6) Start: compose recreates containers whose definition/image changed ---
   title "Applying changes"
+  retire_automation_modules
   zammad_host_settings
   run_step "Validating docker-compose.yml" \
     docker compose --env-file "${ENV_FILE}" config --quiet \
@@ -2507,6 +2548,7 @@ option_update() {
     docker compose --env-file "${ENV_FILE}" up -d --pull never --no-build --quiet-pull --remove-orphans \
     || { show_failed_containers
          die "Updating containers failed (see logs above)."; }
+  retire_automation_leftovers
   ensure_module_databases
 
   # Services that read changed files (config/, runtime/) only at start → restart
@@ -2518,9 +2560,7 @@ option_update() {
     for f in "${changed[@]}"; do [[ "${f}" == "${prefix}"* ]] && { hit=1; break; }; done
     [[ "${hit}" -eq 1 ]] || continue
     for s in ${svcs}; do
-      if [[ "${s}" == "@st2" ]]; then
-        for r in "${running[@]}"; do [[ "${r}" == st2* ]] && restart+=("${r}"); done
-      elif [[ "${s}" == "@zammad" ]]; then
+      if [[ "${s}" == "@zammad" ]]; then
         # the starter settings run once per start: run them again, then the parts that read them
         for r in "${running[@]}"; do [[ "${r}" == zammad-* ]] && restart+=("${r}"); done
         has_module zammad && docker compose --env-file "${ENV_FILE}" start zammad-hydra-setup >/dev/null 2>&1
@@ -2558,7 +2598,7 @@ option_update() {
     "Check: hydra status   ·   all commands: hydra help"
 }
 
-# After a restart some services (e.g. StackStorm while RabbitMQ is not up yet) fail a few times and
+# After a restart some services (e.g. Zammad while its database migrates) fail a few times and
 # come up again — that is not an error. We wait for them to settle before reporting a problem.
 _count_failing() {
   docker compose --env-file "${ENV_FILE}" ps -a --format '{{.State}}|{{.Health}}|{{.ExitCode}}' 2>/dev/null \
@@ -2638,7 +2678,7 @@ option_healthcheck() {
   while IFS='|' read -r name state health code; do
     [[ -z "${name}" ]] && continue
     # One-shot init containers: they do their job and exit on purpose (exit 0)
-    if [[ "${name}" == *superset-init* || "${name}" == *st2makesecrets* || "${name}" == *keep-state-init* ]]; then
+    if [[ "${name}" == *superset-init* || "${name}" == *keep-state-init* || "${name}" == *zammad-init* || "${name}" == *zammad-hydra-setup* ]]; then
       if [[ "${state}" == "exited" && "${code}" == "0" ]]; then
         hc_ok "${name}: completed"
       elif [[ "${state}" == "exited" ]]; then
@@ -2878,17 +2918,8 @@ option_post_install() {
       "Do not share this key; clear the screen after copying."
   fi
 
-  if [[ ",${HYDRA_MODULES:-}," == *",rundeck,"* ]]; then
-    section "C) Rundeck"
-    box "${GUM_ACCENT}" \
-      "https://rundeck.${HYDRA_DOMAIN}  (AD sign-in)" \
-      "" \
-      "${LDAP_ADMINS_GROUP}: creates projects and jobs (runbooks)" \
-      "${LDAP_USERS_GROUP}: views and runs existing jobs; no ad-hoc commands" \
-      "Every run is logged: who, when, with which parameters."
-  fi
   if [[ ",${HYDRA_MODULES:-}," == *",zammad,"* ]]; then
-    section "C2) Zammad (helpdesk)"
+    section "C) Zammad (helpdesk)"
     box "${GUM_ACCENT}" \
       "https://zammad.${HYDRA_DOMAIN}  (first Hydra sign-in, then Zammad's own)" \
       "" \
@@ -2899,17 +2930,6 @@ option_post_install() {
       "Customers: Organizations → field 'Contract' and 'Customer gets AI summary'." \
       "Replies by email: Channels → Email → add the NOC mailbox (IMAP)." \
       "Guide: docs/modules/zammad.md"
-  fi
-  if [[ ",${HYDRA_MODULES:-}," == *",stackstorm,"* ]]; then
-    section "D) StackStorm"
-    box "${GUM_ACCENT}" \
-      "https://st2.${HYDRA_DOMAIN}  (only ${LDAP_ADMINS_GROUP})" \
-      "Second sign-in (StackStorm): st2admin" \
-      "CLI: docker compose exec st2actionrunner st2 --help"
-    if confirm "Show the st2admin password?"; then
-      box "${GUM_WARNC}" "st2admin = $(cat "${SECRETS_DIR}/st2_admin_password")" \
-        "Clear the screen after copying."
-    fi
   fi
 }
 

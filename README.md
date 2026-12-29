@@ -138,8 +138,6 @@ makes every decision.
 - **Optional helpdesk (Zammad)**: one ticket per incident for NOC, L1, L2, L3, with the AI analysis as an
   internal note, SLAs per customer contract, and a short notice to customers with a contract
   ([docs/modules/zammad.md](docs/modules/zammad.md)).
-- **Optional, manual-only automation**: Rundeck (push-button runbooks) and StackStorm (workflows
-  with human approval). Hydra never starts them by itself.
 
 ---
 
@@ -163,7 +161,7 @@ devices ──syslog :514──► Vector ──► ClickHouse ──► unusual
 | Logs | Vector 0.63, Drain3 (inside the portal) |
 | Context | NetBox 4.7 (local or existing), RVTools / CSV inventory |
 | Reports | Superset 6.1 |
-| Optional | Zammad 7.3 helpdesk, Rundeck 5.20, StackStorm 3.9, a SIEM copy of all logs |
+| Optional | Zammad 7.3 helpdesk, a SIEM copy of all logs |
 
 The complete flows, ports and per-component details are in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)
 and [docs/REFERENCE.md](docs/REFERENCE.md).
@@ -191,7 +189,8 @@ not a fact.
 ## What Hydra does not do
 
 - **It does not change anything** on servers, network devices, Kubernetes or Zabbix. Remediation stays
-  with the engineer: manually, or through Rundeck or StackStorm started by a person.
+  with the engineer. Hydra collects alerts, analyses them and tells the responsible people; it has no
+  automation tool.
 - **It does not replace monitoring.** Zabbix stays the source of alerts and metrics. Unusual metrics come
   from Zabbix's own baseline and anomaly functions ([recipes](docs/ZABBIX_ANOMALY_TRIGGERS.md)).
 - **It does not send data out.** There is no telemetry and no external model. The one exception is the optional
@@ -252,6 +251,6 @@ Active Directory, the Zabbix read-only account and webhook, the offline bundle, 
 
 The code of this repository is licensed under [Apache 2.0](LICENSE) ([NOTICE](NOTICE)). Every component
 runs as its own unmodified Docker image under its own open-source license. A full table is in
-[REFERENCE.md](docs/REFERENCE.md#12-licenses). MongoDB (SSPL) is used only by the optional StackStorm module.
+[REFERENCE.md](docs/REFERENCE.md#12-licenses). The optional Zammad helpdesk and its search (Elasticsearch) are AGPL and run unmodified.
 
 *Screenshots are from the portal's demo mode (`?demo=1`).*

@@ -695,6 +695,14 @@ class AlertNotify(unittest.TestCase):
         self.assertEqual(mails, ["[Hydra AI] High | app-linux-01 | Disk full",
                                  "[Hydra] High | app-linux-01 | Disk full (AI analysis FAILED)"])
 
+    def test_no_email_when_zabbix_closed_the_problem_first(self):
+        arch, mails = [], []
+        with mock.patch.object(self.n, "archive", lambda i, r, lt: arch.append(r)), \
+                mock.patch.object(self.n, "send_email", lambda to, s, t: mails.append(s)), \
+                mock.patch.dict(os.environ, {"MAIL_TO": "l2@example.lan"}):
+            self.n.finish(self.info, 200, {"analysis": "AI analysis stopped: the problem was resolved in Zabbix before it finished."}, False)
+        self.assertEqual((len(arch), mails), (1, []), "the card shows STOPPED, nobody gets an empty email")
+
     def test_smtp_errors_are_logged_not_raised(self):
         def boom(*_a):
             raise OSError("SMTP down")

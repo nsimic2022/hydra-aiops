@@ -10,14 +10,14 @@ export function demoStatus() {
   const svc = (state, detail, latency_ms) => ({ state, detail, latency_ms });
   return {
     overall: "warn", problems: 1, age_s: 2, domain: "hydra.example.lan",
-    modules: ["rundeck", "stackstorm"], k8s_enabled: true, siem_enabled: false, netbox_mode: "local", model: "Qwen/Qwen3.6-35B-A3B",
-    urls: { zabbix: "#", keep: "#", netbox: "#", superset: "#", rundeck: "#", stackstorm: "#" },
+    modules: ["zammad"], k8s_enabled: true, siem_enabled: false, netbox_mode: "local", model: "Qwen/Qwen3.6-35B-A3B",
+    urls: { zabbix: "#", keep: "#", netbox: "#", superset: "#", zammad: "#" },
     services: {
       zabbix: svc("ok", "Zabbix 7.0.2", 18), keep: svc("ok", "API running", 9), holmes: svc("ok", "ready", 4),
       vllm: svc("ok", "Qwen3.6-35B-A3B", 41), email: svc("ok", "SMTP reachable", 3), netbox: svc("ok", "local NetBox", 12),
       k8s: svc("ok", "read-only access"), devices: svc("ok", "340 logs/min"), vector: svc("ok", "receiving logs", 1),
       clickhouse: svc("ok", "22 ms query", 6), superset: svc("ok", "running", 15), authelia: svc("ok", "SSO running", 3),
-      rundeck: svc("warn", "starting", 0), stackstorm: svc("ok", "running", 11), siem: svc("disabled", "not configured (optional)"), inventory: svc("ok", "412 VMs · 18 ESXi · 96 devices · 3 d old"),
+      zammad: svc("ok", "running", 9), siem: svc("disabled", "not configured (optional)"), inventory: svc("ok", "412 VMs · 18 ESXi · 96 devices · 3 d old"),
       drain3: svc("warn", "1 unusual · 24 devices", 84),
     },
     anomaly: { on: true, at: Math.floor(Date.now() / 1000) - 120, findings: 1, error: "", ms: 84, every_min: 10, runs: 3 + Math.floor(demo.t / 6),
@@ -48,7 +48,7 @@ function demoIncidents() {
         "• Zabbix: core-sw-02 Te1/1/7 went down at the same moment → cable or optic problem, not configuration.\n" +
         "• Same trigger fired 12 days ago; it was resolved after SFP replacement (ticket in comment).\n\n" +
         "Suggestion for L2: check the SFP and cable #A-1182 in rack R14; redundant uplink Gi1/0/23 is up, traffic is not interrupted.\n" +
-        "Rundeck job: network/show-interface-detail (read-only) can confirm optic levels." },
+        "Check the optic levels on the switch (show interface transceiver) before replacing the SFP." },
     { id: "48207", ai_status: "analyzing", ai_secs: 245, ai_step: 5, ai_max: 15, ai_phase: "tools", ai_tool: "zabbix_request", ai_idle: 12, trigger_id: "19876", severity: "high", name: "High CPU utilization (over 90% for 10m)", host: "fw-edge-01",
       host_ip: "10.0.0.1", environment: "production", started_ts: now - 95, last_ts: now - 20, occurrences: 1, history: [],
       ai_ts: 0, ai_analysis: "" },

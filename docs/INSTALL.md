@@ -28,7 +28,7 @@ see **[CONFIGURATION.md](CONFIGURATION.md)**, and for diagrams and flows
 12. [Option 3 — health check](#12-option-3--health-check)
 13. [Option 4 — NetBox token and Zabbix webhook](#13-option-4--netbox-token-and-zabbix-webhook)
 14. [Portal — the home page](#14-portal--the-home-page)
-15. [Optional: first steps in Rundeck and StackStorm](#15-optional-first-steps-in-rundeck-and-stackstorm)
+15. [Optional: first steps in Zammad](#15-optional-first-steps-in-zammad)
 16. [End-to-end test](#16-end-to-end-test)
 17. [Isolation (going offline)](#17-isolation-going-offline)
 18. [Moving, reinstalling, upgrading, backup](#18-moving-reinstalling-upgrading-backup)
@@ -67,19 +67,19 @@ them to be finished, but option 3 reports everything that is missing.
 
 ### Hydra server
 
-| | Minimum | Recommended | With StackStorm |
+| | Minimum | Recommended | With Zammad |
 |---|---|---|---|
-| CPU | 4 vCPU | 8 vCPU | 12 vCPU |
-| RAM | 16 GB | 32 GB | 40 GB |
-| Disk | 120 GB SSD | 200 GB SSD | 250 GB SSD |
-| Architecture | x86_64 or arm64 | x86_64 | **x86_64 only** |
+| CPU | 4 vCPU | 8 vCPU | 10 vCPU |
+| RAM | 16 GB | 32 GB | 32 GB (24 GB at least) |
+| Disk | 120 GB SSD | 200 GB SSD | 200 GB SSD |
+| Architecture | x86_64 or arm64 | x86_64 | x86_64 or arm64 |
 
 - Linux: Ubuntu 22.04/24.04, Debian 12, RHEL/Rocky/Alma 9.
 - **Docker Engine 24+** and **Docker Compose v2.24+** (`docker compose version`).
 - Tools: `git`, `curl`, `openssl`, `tar`, `gzip`, `sha256sum` (present on all listed systems).
 - While the server is online: access to Docker Hub, GitHub and us-central1-docker.pkg.dev
   (Keep images); for a local LLM also Hugging Face (vLLM) or registry.ollama.ai (Ollama).
-- The offline bundle is 6–10 GB without optional modules, about 4 GB more with StackStorm,
+- The offline bundle is 6–10 GB without optional modules, about 2 GB more with Zammad,
   about 10 GB more with the vLLM image. Models are separate, in `models/` (Qwen3.6-35B-A3B for vLLM:
   ~70 GB; qwen3.5:4b for local Ollama: ~3.4 GB).
 - Free disk space: at least 10 GB at all times (`hydra diag` checks it). Backups go to
@@ -232,8 +232,8 @@ script generates them with passwords.
 1. **Service account**, e.g. `svc-hydra` in `OU=Service Accounts`: an ordinary user,
    password that does not expire (or per policy, with a change in Hydra), **read-only** access to AD.
 2. **Two groups:**
-   - `Hydra-Users`: L2/L3 engineers (view everything, run Rundeck jobs);
-   - `Hydra-Admins`: Hydra administrators (Settings, NetBox changes, Superset admin, StackStorm).
+   - `Hydra-Users`: L2/L3 engineers (view everything; NOC, L1, L2, L3);
+   - `Hydra-Admins`: Hydra administrators (Settings, NetBox changes, Superset admin).
 3. Note: the domain controller address (`ldaps://dc01.example.lan:636`), the Base DN
    (`DC=example,DC=lan`) and the full DN of the service account.
 4. If AD uses an internal CA, export the **CA certificate** (Base-64 `.cer`/`.crt`).
@@ -247,7 +247,7 @@ One wildcard record is simplest:
 ```
 
 Or one by one: `portal`, `auth`, `keep`, `keep-api`, `superset`, `netbox` (if it is
-local), `rundeck` and `st2` (if the modules are enabled).
+local), `zammad` (if the module is enabled).
 
 ### 4.3 Certificates
 Two possibilities:
@@ -536,7 +536,7 @@ If the model for a local LLM is not in `models/`, the script downloads it before
 |---|---|---|
 | Where does PostgreSQL run? | container / existing DB server | external: the script creates `out/postgres_external_init.sql` |
 | Which NetBox? | new container / existing | existing: URL + certificate verification; the script tests the API right away |
-| Add Rundeck? StackStorm? | Yes / No | enables Compose profiles and the `rundeck.` / `st2.` routes |
+| Add Zammad? | Yes / No | the helpdesk: Compose profile `zammad` and the `zammad.` route (needs ~6 GB RAM more) |
 | Kubernetes read-only? | Yes / No | path to the kubeconfig (chapter 6.3) |
 
 ### What if something does not exist yet
@@ -571,8 +571,6 @@ the Zabbix token and AD password are not asked if that system was skipped):
 2. Certificate: uses `certs/hydra.crt` or offers to create a Hydra CA.
 3. Renders from templates:
    - `runtime/keep/workflows/` (AI triage and alert archive);
-   - `runtime/rundeck/hydra.aclpolicy`;
-   - `runtime/stackstorm/htpasswd` (password hash only) and `st2.docker.conf`;
    - `out/clickhouse_init.sql` (with the ClickHouse account passwords);
    - `out/postgres_external_init.sql` (external PostgreSQL only).
 4. **Docker networks** in `HYDRA_DOCKER_NET` (writes `/etc/docker/daemon.json` and restarts Docker if needed).
@@ -583,7 +581,7 @@ the Zabbix token and AD password are not asked if that system was skipped):
    - local: starts the container, waits for it and applies `out/clickhouse_init.sql` itself;
    - Storage server: checks the accounts. If they do not exist, it shows the commands from chapter 11
      and asks whether to continue (Vector keeps logs in its buffer until the database is ready).
-8. `docker compose up -d --pull never`. With a local PostgreSQL, if Rundeck was added later,
+8. `docker compose up -d --pull never`. With a local PostgreSQL, if Zammad was added later,
    it creates its database.
 9. Installs the `hydra` command and the nightly backup (`/etc/cron.d/hydra-backup`).
 
@@ -607,7 +605,7 @@ When it is needed:
 If the server was online during option 1, the images are already downloaded, so the bundle only
 packs what exists. Steps:
 
-1. **Optional modules:** the questions "Add Rundeck?" and "Add StackStorm?".
+1. **Optional modules:** the question "Add Zammad?".
 2. **Local components:** "Include the ClickHouse container?" and "Local LLM?" (no / vLLM / Ollama).
    Only the images of what is chosen are downloaded.
 3. **Docker images:** all images from `versions.env`, each with its own progress line.
@@ -753,7 +751,7 @@ see TROUBLESHOOTING.md §31.
 | Severity tiles | number of active problems per Zabbix severity (Disaster, High, Average, Warning, Information, Not classified); clicking one filters INCIDENTS, clicking again shows all |
 | INCIDENTS | current incidents with Zabbix severities and colors, repeats in the last 30 days, and the HolmesGPT analysis of each; rate each analysis with 1–5 stars |
 | INVESTIGATION | questions to HolmesGPT (e.g. "Why is switch X Gi1/0/24 down?") with live steps, follow-up questions, FAST/DEEP mode and a STOP button; skills list |
-| WEB | cards for Keep, NetBox, Superset, Zabbix and (if enabled) Rundeck and StackStorm |
+| WEB | cards for Keep, NetBox, Superset, Zabbix and (if enabled) Zammad |
 | PIPELINE | the system map: each tile is a component with a status light; dots move only on real events |
 | SETTINGS | administrators only: all settings (read-only), Zabbix media type download, backups, theme |
 
@@ -766,41 +764,21 @@ How it works and how to change it: [CONFIGURATION.md → Portal](CONFIGURATION.m
 
 ---
 
-## 15. Optional: first steps in Rundeck and StackStorm
+## 15. Optional: first steps in Zammad
 
-### 15.1 Rundeck — the first runbook
-1. As a member of `Hydra-Admins` open `https://rundeck.hydra.example.lan`.
-2. **New Project** → e.g. `noc-runbooks`.
-3. *Project Settings → Edit Nodes*: add a node source (e.g. a YAML/manual list of servers).
-   Put Rundeck's SSH key into *Key Storage*.
-4. **Jobs → New Job**, e.g. "Collect server diagnostics":
-   - Workflow → Command: `uptime; df -h; free -m; systemctl --failed`
-   - Nodes: filter by name or tag
-   - Options: `host` (required, pick from a list)
-5. Save. Members of `Hydra-Users` now see the job and can run it with the button
-   **Run Job Now**, but cannot change it or run arbitrary commands.
-6. History (**Activity**) records who ran the job, when and with which parameters.
+1. Open `https://zammad.hydra.example.lan` (Hydra sign-in first), then sign in as
+   `admin@hydra.example.lan`; the password: `sudo cat secrets/zammad_admin_password; echo`.
+2. *Settings → Integrations → LDAP*: connect Active Directory, or create the agents; put them in the
+   groups **NOC**, **L1**, **L2**, **L3** (prepared by Hydra).
+3. *Organizations*: one per customer, with **Contract** and **Customer gets AI summary**; add the
+   customer's contact person as a user of the organization.
+4. In Zabbix give the customer's hosts the tag `customer=<organization name>` (and `team=L2` etc. if a
+   group other than NOC should get the tickets).
+5. *Channels → Email*: the NOC mailbox, so customers can reply to the ticket emails.
+6. Raise a test High problem in Zabbix: a ticket appears in the overview **Hydra incidents** within
+   seconds, the AI analysis follows as an internal note.
 
-### 15.2 StackStorm — first steps
-1. As a member of `Hydra-Admins` open `https://st2.hydra.example.lan`, then sign in
-   as `st2admin` (option 4 shows the password).
-2. CLI:
-   ```bash
-   docker compose exec st2actionrunner st2 login st2admin
-   docker compose exec st2actionrunner st2 action list --pack=core
-   docker compose exec st2actionrunner st2 run core.local cmd="hostname"
-   ```
-3. **Packs in an air-gapped environment:** `st2 pack install <name>` needs the internet. Offline:
-   on a machine with internet `git clone` the pack repository, transfer it, copy it into the
-   container and install from the local folder:
-   ```bash
-   docker compose cp ./stackstorm-napalm st2actionrunner:/tmp/napalm
-   docker compose exec st2actionrunner st2 pack install file:///tmp/napalm
-   ```
-   A pack's Python dependencies also need the internet (pip). So install packs
-   while the server is still online, or use an internal PyPI mirror.
-4. **Rule for actions on the infrastructure:** use an Orquesta workflow with a
-   `core.ask` step (*Inquiry*). The workflow then waits for a human approval before running.
+Details: [modules/zammad.md](modules/zammad.md).
 
 ---
 
@@ -881,9 +859,8 @@ list: `hydra backup list`; restore: `hydra restore <file>`. Settings: `BACKUP_*`
 | What | In the backup |
 |---|---|
 | Secrets, settings, certificates | `secrets/`, `.env`, `certs/`, `runtime/` |
-| PostgreSQL (Keep, NetBox, Superset, Authelia incl. 2FA phones, Rundeck) | `pg_dumpall` |
-| NetBox files, Keep state, Rundeck, StackStorm keys and packs | small Docker volumes |
-| StackStorm database | `mongodump` |
+| PostgreSQL (Keep, NetBox, Superset, Authelia incl. 2FA phones, Zammad) | `pg_dumpall` |
+| NetBox files, Keep state, Zammad attachments | small Docker volumes |
 | Local ClickHouse | AI reports, alert history, ratings, log sources (`hydra.logs` only with `BACKUP_CLICKHOUSE_LOGS=true`) |
 | ClickHouse on a Storage server | **not included** — `clickhouse-backup` or a disk snapshot there |
 | Local LLM models | **not included** — `models/` (can also be downloaded again while online) |
@@ -896,9 +873,9 @@ to a second place (another disk or server).
 ## 19. Uninstalling
 
 ```bash
-sudo docker compose --profile localdb --profile localnetbox --profile stackstorm --profile rundeck down
+sudo docker compose --profile localdb --profile localnetbox --profile zammad down
 # Also delete the data (IRREVERSIBLE):
-sudo docker compose --profile localdb --profile localnetbox --profile stackstorm --profile rundeck down -v
+sudo docker compose --profile localdb --profile localnetbox --profile zammad down -v
 sudo rm -f /etc/cron.d/hydra-backup /usr/local/bin/hydra
 ```
 

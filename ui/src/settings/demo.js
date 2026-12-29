@@ -10,7 +10,7 @@ export function demoSettings() {
     webhook: { url: "https://keep-api.hydra.example.lan/alerts/event/zabbix", admin: true, key_set: true, script: true },
     groups: [
       g("general", "General", "sudo ./install.sh 1", [["Base domain", "hydra.example.lan"], ["Server IP", "10.0.0.81"],
-        ["Time zone", "Europe/Belgrade"], ["Optional modules", "rundeck,stackstorm"]]),
+        ["Time zone", "Europe/Belgrade"], ["Optional modules", "zammad"]]),
       g("ai", "AI / LLM", "sudo ./install.sh 1", [["Mode (external / local)", "local"], ["Engine (vllm / ollama)", "ollama"],
         ["Model", "qwen3.5:4b"], ["Max context (tokens)", "16384"]]),
       g("zabbix", "Zabbix", "hydra install  (asks the URL and the API token; Enter keeps the rest)", [["Web URL", ""], ["API URL", ""]]),

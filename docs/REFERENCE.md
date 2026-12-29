@@ -26,7 +26,7 @@ step-by-step installation is in [INSTALL.md](INSTALL.md).
 | Server | Role | What runs on it |
 |---|---|---|
 | **AI server** (existing) | AI inference | vLLM + **Qwen3.6-35B-A3B** on NVIDIA H200, OpenAI-compatible API on `:8000/v1`; **Ollama** (`:11434/v1`) also works |
-| **Hydra server** | Hydra AIOps (this repository) | Docker Compose: Traefik, Authelia, portal, Keep, HolmesGPT, NetBox, Superset, Vector, PostgreSQL, Redis; optionally Rundeck and StackStorm |
+| **Hydra server** | Hydra AIOps (this repository) | Docker Compose: Traefik, Authelia, portal, Keep, HolmesGPT, NetBox, Superset, Vector, PostgreSQL, Redis; optionally the Zammad helpdesk |
 | **Storage server** | Archive and analytics | ClickHouse (`:8123` HTTP / `:8443` HTTPS, `:9000` native) on a large HDD |
 | **DB server** (optional) | PostgreSQL | Only if you do not want the database in a container on the Hydra server |
 | **NetBox server** (optional, existing) | Source of Truth | If you already have NetBox, Hydra uses it instead of its own container (read-only via the API) |
@@ -57,9 +57,8 @@ Docker Engine 24+ and Docker Compose v2.24+.
 | 11 | **Traefik 3.8** | Hydra server | **The only way in** (HTTPS :443) |
 | 12 | **Authelia 4.39** | Hydra server | **Sign-in** with one AD password for all tools (optional 2FA) |
 | 13 | **Hydra portal** | Hydra server | **Home page**: interactive system map with live state, incidents, AI chat, logs, inventory, Settings; unusual-log detection (Drain3) and memory of earlier rated cases |
-| 14 | **Rundeck 5.20** *(optional)* | Hydra server | **Push-button runbooks**: an admin creates a job, L2/L3 run it on purpose, everything is logged |
-| 15 | **StackStorm 3.9** *(optional)* | Hydra server | **Event-driven automation**, actions only with human approval |
-| 16 | SMTP, Active Directory | existing | Email and user sign-in |
+| 14 | **Zammad 7.3** *(optional)* | Hydra server | **Helpdesk** for NOC, L1, L2, L3 and customers: one ticket per incident, the AI analysis as an internal note, SLAs per contract |
+| 15 | SMTP, Active Directory | existing | Email and user sign-in |
 
 ## 3. Order of communication
 
@@ -110,7 +109,7 @@ Everything not listed: **DENY**. Direction = who opens the connection.
 The AI server and the Storage server **never open a connection** to the Hydra server.
 
 **DNS (internal):** `portal`, `auth`, `keep`, `keep-api`, `superset` (and `netbox` if it is local,
-`rundeck` and `st2` if those modules are enabled) +
+`zammad` if that module is enabled) +
 `.<HYDRA_DOMAIN>` → the Hydra server IP. The easiest is a wildcard record
 `*.hydra.example.lan`.
 
@@ -161,24 +160,14 @@ If you already have NetBox, the installer (option 1) asks **"Which NetBox does H
 - The portal links directly to your NetBox.
 - Switching local ↔ existing: run option 1 again and choose the other option.
 
-### Automation: Rundeck and StackStorm (optional)
-Options 1 and 2 ask whether to add them. Both modules are **off until you choose them**
-and can always be added later (option 1; without internet the images must be in the offline bundle).
+### Helpdesk: Zammad (optional)
+Option 1 asks whether to add it; it is **off until you choose it**. Hydra opens one ticket per new
+High/Disaster incident, adds the AI analysis as an internal note and tells customers with a contract;
+Zammad's SLAs, escalation and rules decide the rest. Needs about 6 GB RAM more. Everything about it:
+[modules/zammad.md](modules/zammad.md).
 
-| | Rundeck | StackStorm |
-|---|---|---|
-| Purpose | push-button runbooks (collect diagnostics, restart a service…) | event-driven automation (rules, workflows, packs) |
-| Sign-in | **Authelia SSO** (AD), no second sign-in | Authelia SSO **admins only** + StackStorm account `st2admin` |
-| Who may do what | admins create jobs; L2/L3 only run them (no ad-hoc commands) | admins only |
-| Database | the existing PostgreSQL (database `rundeck`) | its own MongoDB, RabbitMQ and Redis on the isolated network `hydra_automation`, all with generated passwords |
-| Size | 1 container, ~1–2 GB RAM | ~16 containers, ~4 GB RAM, **x86_64 only** |
-| Audit | every run: who, when, with which parameters | execution history (90 days) |
-| Network | `hydra_jobs` (Rundeck) and `hydra_st2jobs` (StackStorm runners) — no shared network with the portal, Keep, NetBox, Superset, or each other | Rundeck on `hydra_jobs`, runners on `hydra_st2jobs` |
-
-**Important:** Hydra **never calls them automatically**. The AI still only reads, and an
-action on the infrastructure is always started by an engineer: in Rundeck with a button,
-in StackStorm through a workflow with approval (*Inquiry*). `hydra setup` (option 4)
-shows the `st2admin` password.
+**No automation:** Hydra collects alerts, analyses them and tells the responsible people; people fix.
+Nothing in Hydra changes the infrastructure (`hydra selftest` checks that no automation tool is part of it).
 
 ### Kubernetes (optional)
 A read-only kubeconfig for HolmesGPT:
@@ -290,7 +279,7 @@ The script, in order:
 ```bash
 sudo ./install.sh 2
 ```
-- Asks about optional modules (Rundeck, StackStorm) and local components (ClickHouse, vLLM, Ollama).
+- Asks about the optional module (Zammad) and local components (ClickHouse, vLLM, Ollama).
 - Downloads the images from `versions.env` (fixed versions) and builds the Superset image with the ClickHouse driver.
 - For a local LLM downloads the model into `models/` (vLLM from Hugging Face, Ollama from its registry).
 - Packs the images into `offline-bundle/hydra-aiops-images.tar.gz` (+ `.sha256`).
@@ -360,12 +349,12 @@ see [docs/ZABBIX_ANOMALY_TRIGGERS.md](ZABBIX_ANOMALY_TRIGGERS.md).
 |---|---|
 | Read-only AI | All HolmesGPT accounts are read-only (table in ARCHITECTURE.md §8). HTTP tools allow only the listed hosts, paths and methods. The `bash` and `internet` tools are off. |
 | No hard-coded passwords | All secrets are in `secrets/` (`.gitignore`) and are passed as **Docker Secrets**. The `secrets/` folder is `chmod 700` (root only); files are `644` because Docker Compose mounts them with the same permissions, and some containers (PostgreSQL, NetBox, Superset, portal) do not run as root. For images without `*_FILE` support a small wrapper reads the secret at start. |
-| Network isolation | `hydra_internal` (`internal: true`): PostgreSQL and Redis have no way out. `hydra_data` (`internal: true`): optional local ClickHouse and LLM, no published ports. `hydra_edge`: Traefik and outgoing traffic. `hydra_jobs`: Rundeck and StackStorm runners — no shared network with services that trust the `Remote-User` header. |
+| Network isolation | `hydra_internal` (`internal: true`): PostgreSQL and Redis have no way out. `hydra_data` (`internal: true`): optional local ClickHouse and LLM, no published ports. `hydra_edge`: Traefik and outgoing traffic. Nothing in Hydra runs commands on the infrastructure. |
 | One way in | Only 80/443 (Traefik) and 514, 8687 (logs) are exposed on the host. HolmesGPT and the internal Vector ports have no route; the internal Vector ports require a password. |
 | Portal | Reads only: checks components and reads numbers from ClickHouse with the `hydra_ro` account. Strict CSP (no external resources, no inline scripts), runs as an unprivileged user on a read-only file system. Settings, Users, inventory import and downloads are for super admins only, checked by Authelia and by the portal itself. |
 | Two-factor sign-in | Optional TOTP (`HYDRA_2FA=admin` or `all`); works offline. |
-| Optional automation | StackStorm has its own isolated network for MongoDB/RabbitMQ/Redis (all with passwords) and is admin-only. Rundeck uses SSO and ACLs (L2/L3 without ad-hoc commands). |
-| Identity spoofing | Traefik removes `Remote-*` headers from client requests; only Authelia sets them. Containers that run commands cannot reach the services that trust those headers. |
+| No automation | Hydra has no tool that changes the infrastructure (no Rundeck, StackStorm or similar); a security test keeps it that way. The optional Zammad only holds tickets. |
+| Identity spoofing | Traefik removes `Remote-*` headers from client requests; only Authelia sets them. The load test (test Zabbix only) cannot reach the services that trust those headers. |
 | Webhook | Allowed only from the Zabbix IP, only `POST /alerts/event/zabbix`, with an API key and a rate limit. |
 | Docker socket | Traefik does **not** use the Docker socket (routes are in a file). |
 | Alert storms | Keep deduplication; the portal queue runs one investigation per host (`ALERT_DEDUP_MINUTES`). |
@@ -460,8 +449,7 @@ hydra/                      (default /opt/hydra)
 │   ├── portal/                   ← home page server (Python stdlib): server.py starts it; one file per area
 │   │                               (core, checks, incidents, ai_queue, holmes, zabbix_sync, memory, logs_api,
 │   │                               users, settings_api, http_app …), vendor/drain3, static/ui (built UI)
-│   ├── rundeck/                  ← (optional) ACL: who may create and who may run jobs
-│   ├── stackstorm/               ← (optional) StackStorm configuration
+│   ├── zammad/                   ← (optional) Zammad start wrapper and Hydra's starter settings
 │   ├── keep/
 │   │   ├── keep-api-entrypoint.sh
 │   │   └── workflows/
@@ -509,9 +497,9 @@ All components are free for self-hosting, with no commercial licenses:
 | Zabbix 7 (existing, not part of this repository) | AGPL 3.0 |
 | Qwen3.6 model | Apache 2.0 |
 | gum (TUI for install.sh) | MIT |
-| Rundeck Community, StackStorm *(optional)* | Apache 2.0 |
-| MongoDB 7 *(only with StackStorm)* | SSPL — free for internal self-hosting |
-| RabbitMQ *(only with StackStorm)* | MPL 2.0 |
+| Zammad *(optional)* | AGPL 3.0 (used unmodified, as a separate container) |
+| Elasticsearch *(only with Zammad)* | AGPL 3.0 option (also SSPL / Elastic License) |
+| memcached *(only with Zammad)* | BSD-3 |
 
 **The code of this repository** (install.sh, hydra, diag.sh, portal, configurations, templates,
 documentation) is published under the **Apache 2.0** license — see [`LICENSE`](../LICENSE) and
@@ -520,5 +508,5 @@ documentation) is published under the **Apache 2.0** license — see [`LICENSE`]
 The components in the table above are not modified or distributed as part of this code: they
 run as separate Docker images under their own licenses.
 
-> Enterprise note: MongoDB (SSPL) is used only with the optional StackStorm and only
-> internally; if SSPL is a problem for your organization, do not enable the StackStorm module.
+> Enterprise note: Zammad and Elasticsearch are AGPL and run unmodified in their own containers; Hydra talks
+> to them only through their APIs. If your organization does not allow AGPL software, leave the Zammad module off.

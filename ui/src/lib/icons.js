@@ -17,6 +17,4 @@ export const ICONS = {
   superset: '<path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/>',
   zabbix: '<path d="M3 12h4l3-8 4 16 3-8h4"/>',
   zammad: '<path d="M4 6h16v9H8l-4 4z"/><path d="M8 10h8"/>',
-  rundeck: '<circle cx="12" cy="12" r="9"/><path d="M10 8l6 4-6 4z"/>',
-  stackstorm: '<path d="M13 2L4 14h7l-1 8 9-12h-7z"/>',
 };

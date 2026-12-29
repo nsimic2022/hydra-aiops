@@ -195,6 +195,9 @@ def _placement(p: dict[str, Any]) -> tuple[str, dict[str, Any] | None, int | Non
             u = _user(int(uid))
             if u.get("active", True) and "@" in str(u.get("email") or ""):
                 return group, org, int(uid), str(u["email"])
+    if org and str(org.get("hydra_contract") or "none") != "none":
+        _error(f"organization {org.get('name')} has a contract but no active contact with an email: "
+               "the ticket goes to Internal (add the contact person in Zammad)")
     return group, org or orgs.get("internal"), None, ""
 
 
@@ -263,15 +266,18 @@ def _open(p: dict[str, Any], row: dict[str, str]) -> None:
                        "email.\n\nBest regards,\nNOC\n")
 
 
-def _customer_mail(entry: dict[str, Any], subject: str, text: str) -> None:
-    """An email article to the customer contact; Zammad sends it (needs a mailbox under Channels → Email)."""
+def _customer_mail(entry: dict[str, Any], subject: str, text: str) -> bool:
+    """An email article to the customer contact; Zammad sends it (needs a mailbox under Channels → Email).
+    True when Zammad took it."""
     try:
         _api("POST", "ticket_articles", {"ticket_id": entry["id"], "to": entry["customer"], "subject": subject[:250],
                                          "body": text, "content_type": "text/plain", "type": "email",
                                          "internal": False, "sender": "Agent"})
         STATS["customer_mails"] += 1
+        return True
     except OSError as exc:
         _error(f"customer email for ticket #{entry['number']} not sent (is a mailbox set up under Channels → Email?): {exc}")
+        return False
 
 
 def _note(event: str, subject: str, text: str) -> dict[str, Any] | None:
@@ -290,12 +296,17 @@ def _analysis(event: str, analysis: str, ok: bool) -> None:
     """The AI analysis (or its failure) as a note; the summary to a customer who may get it."""
     if ok:
         entry = _note(event, "Hydra AI analysis", analysis or "(empty answer)")
-        if entry and entry.get("summary") and entry.get("customer"):
+        # the customer gets the summary once: a re-analysis is a note for the team only
+        if entry and entry.get("summary") and entry.get("customer") and not entry.get("summary_sent"):
             summary = customer_summary(analysis)
-            if summary:
-                _customer_mail(entry, f"Update on ticket {entry['number']}",
-                               f"Hello,\n\nan update on your ticket {entry['number']}:\n\n{summary}\n\n"
-                               "Our team continues to work on it.\n\nBest regards,\nNOC\n")
+            if summary and _customer_mail(entry, f"Update on ticket {entry['number']}",
+                                          f"Hello,\n\nan update on your ticket {entry['number']}:\n\n{summary}\n\n"
+                                          "Our team continues to work on it.\n\nBest regards,\nNOC\n"):
+                with _LOCK:
+                    data = _load()
+                    if event in data:
+                        data[event]["summary_sent"] = True
+                        _save(data)
     else:
         _note(event, "Hydra AI analysis failed", f"The AI analysis failed: {analysis[:2000]}\nPlease triage manually.")
 

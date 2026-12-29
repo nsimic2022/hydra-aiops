@@ -3,6 +3,7 @@ links in the docs, files the page loads, API routes the UI calls, skills, docume
 from __future__ import annotations
 
 import json
+import os
 import py_compile
 import re
 import sys
@@ -237,7 +238,7 @@ class ModulesAreDocumented(unittest.TestCase):
     def test_every_compose_service_has_a_module_page(self):
         services = load_yaml("docker-compose.yml")["services"]
         text = self.pages()
-        missing = [s for s in services if f"`{s}`" not in text and not (s.startswith("st2") and "`st2*`" in read("docs/MODULES.md"))]
+        missing = [s for s in services if f"`{s}`" not in text]
         self.assertEqual(missing, [], "add these services to a page in docs/modules/")
 
     def test_every_portal_file_has_a_module_page(self):
@@ -422,3 +423,54 @@ class SettingsAreDocumented(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class RetiredAutomationCleanup(unittest.TestCase):
+    """The one-time cleanup of Rundeck / StackStorm (install.sh) deletes only what is provably Hydra's,
+    and only after the last archive is written. Runs the real function against a fake docker."""
+
+    FAKE_DOCKER = r'''#!/bin/bash
+echo "docker $*" >> "$CALLS"
+case "$1 $2" in
+  "volume inspect") v="${@: -1}"; case "$v" in hydra-aiops_rundeck_data|hydra-aiops_stackstorm_keys) echo "hydra-aiops/${v#hydra-aiops_}";; hydra-aiops_stackstorm_ssh) echo "other/stackstorm_ssh";; *) exit 1;; esac ;;
+  "compose --env-file") shift 3; case "$*" in *"SELECT 1 FROM pg_database"*) echo 1;; *pg_dump*) echo "-- dump";; *) :;; esac ;;
+  "run --rm") out=$(printf '%s\n' "$@" | grep ':/out$' | cut -d: -f1); echo tar > "$out/volumes.tar.gz" ;;
+  "network inspect") case "${@: -1}" in hydra_jobs) echo hydra-aiops;; hydra_rundeck) echo someoneelse;; *) exit 1;; esac ;;
+  "image inspect") case "${@: -1}" in docker.io/rundeck/rundeck:5.20.1) exit 0;; *) exit 1;; esac ;;
+  *) : ;;
+esac
+'''
+
+    def test_cleanup_keeps_what_is_not_hydras_and_archives_first(self):
+        import shutil
+        if not shutil.which("bash"):
+            self.skipTest("bash not available")
+        src = read("install.sh")
+        fn = re.search(r"(?ms)^retire_automation_leftovers\(\) \{.*?^\}", src).group(0)
+        with tempfile.TemporaryDirectory() as t:
+            os.makedirs(f"{t}/bin"); os.makedirs(f"{t}/h/secrets"); os.makedirs(f"{t}/b")
+            for d in ("runtime/rundeck", "runtime/stackstorm", "runtime/keep"):
+                os.makedirs(f"{t}/h/{d}")
+            for f in ("pg_rundeck_password", "st2_admin_password", "zammad_admin_password", "holmes_api_key"):
+                open(f"{t}/h/secrets/{f}", "w").close()
+            with open(f"{t}/bin/docker", "w") as fh:
+                fh.write(self.FAKE_DOCKER)
+            os.chmod(f"{t}/bin/docker", 0o755)
+            script = ('ok(){ echo "OK $*"; }; warn(){ echo "WARN $*"; }; info(){ :; }\n'
+                      f'env_get(){{ case "$1" in BACKUP_DIR) echo {t}/b;; *) echo "${{2:-}}";; esac; }}\n'
+                      f'SCRIPT_DIR={t}/h; SECRETS_DIR={t}/h/secrets; BUNDLE_DIR={t}/h/ob; ENV_FILE={t}/h/.env; PG_LOCAL=true\n'
+                      + fn + "\nretire_automation_leftovers\n")
+            env = dict(os.environ, PATH=f"{t}/bin:" + os.environ.get("PATH", ""), CALLS=f"{t}/calls.log")
+            out = subprocess.run(["bash", "-c", script], capture_output=True, text=True, env=env, timeout=60)
+            self.assertEqual(out.returncode, 0, out.stderr)
+            calls = open(f"{t}/calls.log").read().splitlines()
+            deleted = [c for c in calls if " rm " in f" {c} " or "DROP" in c]
+            first_delete = min(i for i, c in enumerate(calls) if c in deleted)
+            first_archive = min(i for i, c in enumerate(calls) if " run --rm " in c or "pg_dump" in c)
+            self.assertLess(first_archive, first_delete, "the archive is written before anything is deleted")
+            self.assertTrue(os.listdir(f"{t}/b"), "the last archive exists")
+            self.assertIn("docker volume rm hydra-aiops_rundeck_data", deleted)
+            self.assertNotIn("docker volume rm hydra-aiops_stackstorm_ssh", deleted, "a volume of another project stays")
+            self.assertNotIn("docker network rm hydra_rundeck", deleted, "a network of another project stays")
+            self.assertEqual(sorted(os.listdir(f"{t}/h/runtime")), ["keep"])
+            self.assertEqual(sorted(os.listdir(f"{t}/h/secrets")), ["holmes_api_key", "zammad_admin_password"])

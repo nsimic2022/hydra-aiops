@@ -23,8 +23,8 @@ from _common import (
     read,
 )
 
-DB_SERVICES = {"postgres", "redis", "clickhouse", "st2-mongo", "st2-rabbitmq", "st2-redis"}
-INTERNAL_NETS = {"hydra_internal", "hydra_data", "hydra_automation", "hydra_rundeck"}
+DB_SERVICES = {"postgres", "redis", "clickhouse", "zammad-elasticsearch", "zammad-memcached"}
+INTERNAL_NETS = {"hydra_internal", "hydra_data"}
 
 
 @unittest.skipUnless(can_read_compose(), "PyYAML not installed (apt install python3-yaml)")
@@ -46,17 +46,28 @@ class Compose(unittest.TestCase):
                 self.assertLessEqual(nets, INTERNAL_NETS, f"{name} is on {nets - INTERNAL_NETS}")
 
     def test_what_runs_commands_shares_no_network_with_header_trusting_services(self):
-        """R3 (docs/MODULES.md): job runners and the load test never share a network with the services that
-        trust Authelia's identity headers."""
+        """R3 (docs/MODULES.md): the load test (the only thing that writes to a Zabbix, a test one) never shares
+        a network with the services that trust Authelia's identity headers."""
         svc = self.c["services"]
         nets = {n: set(s.get("networks") or []) for n, s in svc.items()}
-        trusting = {"portal", "keep-api", "keep-ui", "netbox", "netbox-worker", "superset", "authelia", "rundeck"}
-        runners = [n for n, ns in nets.items() if ns & {"hydra_jobs", "hydra_st2jobs", "hydra_loadtest"}]
-        self.assertIn("st2actionrunner", runners)
+        trusting = {"portal", "keep-api", "keep-ui", "netbox", "netbox-worker", "superset", "authelia"}
+        runners = [n for n, ns in nets.items() if ns & {"hydra_loadtest"}]
+        self.assertEqual(runners, ["loadtest"])
         for r in runners:
             for t in trusting - {r}:
                 with self.subTest(runner=r, service=t):
                     self.assertEqual(nets[r] & nets[t], set())
+
+    def test_nothing_in_hydra_can_change_the_infrastructure(self):
+        """Hydra collects, analyses and notifies; people fix. No automation tool (Rundeck, StackStorm or
+        alike), no network for jobs that go out to devices."""
+        svc = self.c["services"]
+        for name, s in svc.items():
+            with self.subTest(service=name):
+                image = str(s.get("image") or "")
+                self.assertFalse(any(x in image.lower() for x in ("rundeck", "stackstorm", "ansible", "awx", "saltstack")),
+                                 f"{name} runs an automation tool: {image}")
+        self.assertFalse(set(self.c.get("networks") or {}) & {"hydra_jobs", "hydra_st2jobs", "hydra_rundeck", "hydra_automation"})
 
     def test_no_privileged_no_docker_socket_no_host_network(self):
         for name, s in self.c["services"].items():

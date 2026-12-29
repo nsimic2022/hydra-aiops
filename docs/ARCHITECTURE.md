@@ -17,9 +17,7 @@
 | 🌐 **External service** | Already exists in your network, Hydra only uses it (Zabbix, AD, SMTP, K8s) |
 | 🔒 `hydra_internal` | Docker network **without a way out** of the host (`internal: true`) — databases and the applications that use them |
 | 🔒 `hydra_data` | Docker network **without a way out** — optional local ClickHouse and local LLM |
-| 🔒 `hydra_automation` / `hydra_rundeck` | internal networks of StackStorm and Rundeck |
 | 🔓 `hydra_edge` | Docker network for Traefik and outgoing traffic to the AI server, Storage server, Zabbix, AD, K8s |
-| 🔓 `hydra_jobs` / `hydra_st2jobs` | outgoing networks only for what runs commands (Rundeck / StackStorm runners, kept apart) — no shared network with services that trust identity headers |
 | ➡️ **R/O** | Read-only — no AI component changes the infrastructure |
 
 ---
@@ -65,7 +63,7 @@ flowchart LR
 
         subgraph INT["🔒 network hydra_internal (no way out)"]
             direction TB
-            PG[("🗄️ PostgreSQL 16<br/>:5432<br/>databases: netbox, keep,<br/>superset, authelia, rundeck")]
+            PG[("🗄️ PostgreSQL 16<br/>:5432<br/>databases: netbox, keep,<br/>superset, authelia, zammad")]
             REDIS[("🗄️ Redis 7<br/>:6379<br/>NetBox queue/cache,<br/>Superset cache,<br/>Authelia sessions")]
         end
     end
@@ -220,11 +218,11 @@ By default PostgreSQL and Redis run as containers on the Hydra server, in the is
 ```mermaid
 flowchart LR
     subgraph S2["🖥️ HYDRA SERVER"]
-        APPS["🐳 Keep · NetBox · Superset · Authelia · Rundeck"]
+        APPS["🐳 Keep · NetBox · Superset · Authelia · Zammad"]
         REDIS[("🗄️ Redis 7 :6379<br/>(stays local,<br/>cache/sessions only)")]
     end
     subgraph S4["🖥️ DB SERVER (optional) — PostgreSQL"]
-        PG[("🗄️ PostgreSQL 16 :5432<br/>netbox · keep · superset · authelia · rundeck")]
+        PG[("🗄️ PostgreSQL 16 :5432<br/>netbox · keep · superset · authelia · zammad")]
     end
     APPS -- "TCP :5432 (TLS)" --> PG
     APPS --- REDIS
@@ -282,8 +280,7 @@ flowchart LR
 | Hydra portal | 🐳 container | Hydra server | 8080 | through Traefik (`portal.`) | small: `runtime/portal` (Drain3 settings), `runtime/skills` (edited skills); reads ClickHouse as `hydra_ro`, writes ratings, inventory and case vectors as `hydra_rating` |
 | Drain3 (in the portal) | 🧩 module | inside the portal container | — | ❌ | no (reads `hydra.log_patterns_hourly`) |
 | Embedding model `nomic-embed-text` | 🧠 model in Ollama (or `EMBED_URL`) | where Ollama runs | 11434 | ❌ | vectors in `hydra.case_vectors` |
-| Rundeck *(optional)* | 🐳 container | Hydra server (profile `rundeck`) | 4440 | through Traefik (`rundeck.`) | in PostgreSQL (database `rundeck`) |
-| StackStorm *(optional)* | 🐳 ~16 containers | Hydra server (profile `stackstorm`) | 80 (st2web) | through Traefik (`st2.`), admins only | MongoDB/RabbitMQ/Redis on `hydra_automation` |
+| Zammad *(optional)* | 🐳 8 containers | Hydra server (profile `zammad`) | 8080 (nginx) | through Traefik (`zammad.`) | in PostgreSQL (database `zammad`) + `zammad_storage`, search index |
 | Keep UI | 🐳 container | Hydra server | 3000 | through Traefik (`keep.`) | no |
 | Keep API | 🐳 container | Hydra server | 8080 | through Traefik (`keep-api.`, webhook only) | in PostgreSQL |
 | HolmesGPT | 🐳 container | Hydra server | 5050 | ❌ **never** (internal only, with the API key `holmes_api_key`) | no |
@@ -303,8 +300,7 @@ flowchart LR
 | Address | What it opens | Protection |
 |---|---|---|
 | `https://portal.hydra.local` | Hydra portal: incidents, AI chat, system map | Authelia SSO (Settings: admins only) |
-| `https://rundeck.hydra.local` | Rundeck *(optional)* | Authelia SSO (L2/L3 + admins) |
-| `https://st2.hydra.local` | StackStorm *(optional)* | Authelia SSO (admins only) + `st2admin` |
+| `https://zammad.hydra.local` | Zammad helpdesk *(optional)* | Authelia SSO, then the Zammad account |
 | `https://auth.hydra.local` | Authelia sign-in | — |
 | `https://keep.hydra.local` | Keep UI (alerts, incidents, workflows) | Authelia SSO |
 | `https://keep-api.hydra.local/alerts/event/zabbix` | Receiving the Zabbix webhook | Zabbix IP only + Keep API key (no SSO) |
@@ -389,16 +385,15 @@ flowchart LR
 │              │                 │  └─ R/O SELECT :8123 ──────────────┐          │
 │              │                 └─ ③ :8000 ──────────────┐           │          │
 │                                                         │           │          │
-│   Keep API ── ④ email :587 ──► 🌐 SMTP ──► 📧 L2/L3      │           │          │
-│   Keep API ── ⑤ report :8688 ──┐                         │           │          │
+│   Portal ──── ④ email :587 ──► 🌐 SMTP ──► 📧 L2/L3      │           │          │
+│   Portal ──── ⑤ report :8688 ──┐                         │           │          │
 │                                ▼                         │           │          │
 │   🌐 devices ── syslog :514 ──► Vector ── batch :8123 ───┼───────┐   │          │
 │   🌐 applications ── :8687 ──►  (guard, filter, buffer)  │       │   │          │
 │                                                         │       │   │          │
 │  ── network hydra_internal (internal: true) ───────     │       │   │          │
-│   PostgreSQL 16 :5432 (keep, netbox, superset, authelia, rundeck) │   │          │
+│   PostgreSQL 16 :5432 (keep, netbox, superset, authelia, zammad)  │   │          │
 │   Redis 7 :6379 (cache, queues, sessions)               │       │   │          │
-│  ── networks hydra_jobs (Rundeck), hydra_st2jobs (StackStorm runners) │      │
 │   (optional: PostgreSQL on a 🖥️ DB SERVER :5432)         │       │   │          │
 └─────────────────────────────────────────────────────────┼───────┼───┼──────────┘
                                                           ▼       ▼   ▼
@@ -440,5 +435,6 @@ flowchart LR
 - **Portal:** Homer was replaced by Hydra's own portal (`config/portal/`): a static page without
   a CDN + a small Python service that checks the components every 10 s and reads numbers from
   ClickHouse with the `hydra_ro` account. The animation shows only real events.
-- **Automation (optional):** Rundeck (profile `rundeck`) and StackStorm (profile
-  `stackstorm`). Hydra never calls them automatically; an engineer starts every action.
+- **Helpdesk (optional):** Zammad (profile `zammad`): one ticket per incident, the AI analysis as an
+  internal note, SLAs and customer notices. Hydra has no automation: people fix, nothing in Hydra
+  changes the infrastructure.

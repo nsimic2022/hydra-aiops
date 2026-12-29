@@ -15,9 +15,8 @@
 #
 #  What is in a backup:
 #    - .env, secrets/, certs/, runtime/        (passwords, keys, certificates)
-#    - PostgreSQL (local): Keep, NetBox, Authelia (2FA phones), Superset, Rundeck
-#    - StackStorm MongoDB (local), small Docker volumes (Keep state, NetBox media,
-#      Rundeck, StackStorm keys and packs)
+#    - PostgreSQL (local): Keep, NetBox, Authelia (2FA phones), Superset, Zammad
+#    - small Docker volumes (Keep state, NetBox media, Zammad attachments)
 #    - local ClickHouse: AI reports, alert history, ratings, inventory, memory vectors,
 #      dismissals, log statistics (logs only if asked)
 #  The archive CONTAINS PASSWORDS: it is chmod 600 in a root-only folder.
@@ -48,10 +47,7 @@ BACKUP_DIR="$(env_val BACKUP_DIR)"; BACKUP_DIR="${BACKUP_DIR:-/var/backups/hydra
 BACKUP_KEEP="$(env_val BACKUP_KEEP)"; [[ "${BACKUP_KEEP}" =~ ^[0-9]+$ ]] || BACKUP_KEEP=7
 PROJECT="$(env_val COMPOSE_PROJECT_NAME)"; PROJECT="${PROJECT:-hydra-aiops}"
 # Small volumes with application state (databases are dumped separately)
-VOLUMES=(keep_state authelia_data netbox_media netbox_reports netbox_scripts
-         rundeck_data rundeck_projects stackstorm_keys stackstorm_packs
-         stackstorm_packs_configs stackstorm_packs_dev stackstorm_ssh
-         zammad_storage)
+VOLUMES=(keep_state authelia_data netbox_media netbox_reports netbox_scripts zammad_storage)
 # Everything Hydra keeps that is not the raw logs: reports, alert history, ratings, log sources,
 # the inventory (RVTools / CSV), the vectors of the semantic memory, dismissals, and the Drain3
 # log kinds (only without logs: when the logs are restored, the view rebuilds the kinds from them).
@@ -101,25 +97,14 @@ do_backup() {
   if running postgres; then
     dc exec -T postgres pg_dumpall -U postgres --clean --if-exists | gzip > "${work}/postgres.sql.gz" \
       || die "PostgreSQL dump failed — docker compose logs postgres"
-    ok "PostgreSQL (Keep, NetBox, Authelia, Superset, Rundeck)"
+    ok "PostgreSQL (Keep, NetBox, Authelia, Superset, Zammad)"
   elif [[ "$(env_val PG_HOST)" != "postgres" && -n "$(env_val PG_HOST)" ]]; then
     skipped+=("PostgreSQL is external ($(env_val PG_HOST)) — backed up by its DBA")
   else
     skipped+=("PostgreSQL is not running")
   fi
 
-  # 3) StackStorm MongoDB
-  if running st2-mongo; then
-    # shellcheck disable=SC2016  # runs inside the container; password only in a temp file
-    if dc exec -T st2-mongo sh -c 'command -v mongodump >/dev/null || exit 3; umask 077; f=$(mktemp); printf "password: %s\n" "$(cat /run/secrets/st2_mongo_password)" > "$f"; mongodump --quiet --archive --gzip --db st2 --username st2 --authenticationDatabase admin --config "$f"; rc=$?; rm -f "$f"; exit $rc' \
-         > "${work}/st2-mongo.archive.gz"; then
-      ok "StackStorm database"
-    else
-      rm -f "${work}/st2-mongo.archive.gz"; skipped+=("StackStorm database (mongodump failed or missing)")
-    fi
-  fi
-
-  # 4) Small Docker volumes
+  # 3) Small Docker volumes
   local v full have=()
   for v in "${VOLUMES[@]}"; do
     full="${PROJECT}_${v}"
@@ -216,15 +201,6 @@ do_restore() {
     gunzip -c "${work}/postgres.sql.gz" | dc exec -T postgres psql -q -U postgres -d postgres -v ON_ERROR_STOP=0 >/dev/null \
       || warn "PostgreSQL restore reported errors — check: hydra logs postgres"
     ok "PostgreSQL"
-  fi
-
-  if [[ -f "${work}/st2-mongo.archive.gz" ]]; then
-    dc up -d --pull never --no-build st2-mongo >/dev/null
-    sleep 15
-    # shellcheck disable=SC2016
-    dc exec -T st2-mongo sh -c 'umask 077; f=$(mktemp); printf "password: %s\n" "$(cat /run/secrets/st2_mongo_password)" > "$f"; mongorestore --quiet --archive --gzip --drop --username st2 --authenticationDatabase admin --config "$f"; rc=$?; rm -f "$f"; exit $rc' \
-      < "${work}/st2-mongo.archive.gz" || warn "StackStorm database restore failed"
-    ok "StackStorm database"
   fi
 
   if [[ -d "${work}/clickhouse" ]] && [[ "$(env_val CLICKHOUSE_MODE)" == "local" ]]; then

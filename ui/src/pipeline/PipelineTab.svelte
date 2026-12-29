@@ -18,7 +18,7 @@
   let shownNodes = $derived(NODES.filter((n) => !n.module || visibleNode(n, s)));
   let shownEdges = $derived(EDGES.filter((e) => visibleNode(NODE[e.from], s) && visibleNode(NODE[e.to], s)));
   let height = $derived(Math.round(Math.max(...NODES.filter((n) => visibleNode(n, s)).map((n) => n.y + H / 2)) + 22));
-  let autos = $derived(NODES.filter((n) => n.group === "auto" && visibleNode(n, s)));
+  let autos = $derived(NODES.filter((n) => n.module && visibleNode(n, s)));   // optional modules, framed
   let frame = $derived.by(() => {
     if (!autos.length) return null;
     const ys = autos.map((n) => n.y);
@@ -233,7 +233,7 @@
 
       {#if frame}
         <rect x={C4 - W / 2 - 12} y={frame.top} width={W + 24} height={frame.h} rx="12" class="group-frame" />
-        <text x={C4} y={frame.top + 17} text-anchor="middle" class="group-label">OPTIONAL · MANUAL</text>
+        <text x={C4} y={frame.top + 17} text-anchor="middle" class="group-label">OPTIONAL MODULE</text>
       {/if}
 
       <g>

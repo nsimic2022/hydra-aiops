@@ -28,7 +28,7 @@ os.makedirs(f"{TMP}/secrets")
 with open(f"{TMP}/secrets/zammad_hydra_password", "w", encoding="utf-8") as fh:
     fh.write("hydra-zammad-test-pw")
 os.environ.update(HYDRA_SECRETS_DIR=f"{TMP}/secrets", PORTAL_DATA_DIR=f"{TMP}/pd", HYDRA_DOMAIN="hydra.test",
-                  HYDRA_MODULES="rundeck,zammad", ZABBIX_WEB_URL="https://zabbix.example.lan/zabbix")
+                  HYDRA_MODULES="netbox,zammad", ZABBIX_WEB_URL="https://zabbix.example.lan/zabbix")
 
 import zammad_tickets as zt  # noqa: E402
 
@@ -193,6 +193,16 @@ class Connector(unittest.TestCase):
         self.assertNotIn("10.20.0.7", mail["body"])
         self.assertNotIn("secret internal detail", mail["body"])
 
+    def test_a_re_analysis_never_emails_the_customer_again(self):
+        self.hook(msg(eid="5023", tags=[{"tag": "customer", "value": "Acme"}]))
+        for _ in range(3):
+            zt.on_analysis("5023", "## Summary\nOld logs filled the disk.\n", True)
+        zt._JOBS.join()
+        mails = [a for a in self.posts("/api/v1/ticket_articles") if a["type"] == "email"]
+        notes = [a for a in self.posts("/api/v1/ticket_articles") if a["type"] == "note"]
+        self.assertEqual(len(mails), 2, "the first notice and ONE summary")
+        self.assertEqual(len(notes), 3, "every analysis is a note for the team")
+
     def test_customer_without_ai_summary_permission_gets_only_the_first_notice(self):
         self.hook(msg(eid="5021", tags=[{"tag": "customer", "value": "Beta"}]))   # license only, no summary
         zt.on_analysis("5021", "## Summary\nSomething.\n", True)
@@ -223,13 +233,13 @@ class Connector(unittest.TestCase):
         self.assertIsNone(zt.ticket_for("5040"))
 
     def test_module_off_does_nothing(self):
-        os.environ["HYDRA_MODULES"] = "rundeck"
+        os.environ["HYDRA_MODULES"] = "netbox"
         try:
             self.hook(msg(eid="5050"))
             self.assertIsNone(zt.ticket_for("5050"))
             self.assertEqual(zt.with_tickets([{"id": "1"}]), [{"id": "1"}])
         finally:
-            os.environ["HYDRA_MODULES"] = "rundeck,zammad"
+            os.environ["HYDRA_MODULES"] = "netbox,zammad"
         self.assertEqual(FakeZammad.calls, [])
 
     def test_email_from_hydra_names_the_ticket(self):
@@ -262,7 +272,7 @@ class Wiring(unittest.TestCase):
                 self.assertEqual(s.get("profiles"), ["zammad"])
                 self.assertFalse(s.get("ports"), "no published port: only Traefik reaches Zammad")
                 nets = set(s.get("networks") or [])
-                self.assertFalse(nets & {"hydra_jobs", "hydra_st2jobs", "hydra_rundeck", "hydra_automation"})
+                self.assertLessEqual(nets, {"hydra_internal", "hydra_edge"})
         for name in ("zammad-elasticsearch", "zammad-memcached"):
             self.assertEqual(set(svcs[name]["networks"]), {"hydra_internal"})
         self.assertEqual(set(svcs["zammad-nginx"]["networks"]), {"hydra_edge"})

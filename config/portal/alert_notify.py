@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import base64
 import json
+import re
 import smtplib
 import ssl
 import urllib.request
@@ -20,6 +21,9 @@ from typing import Any
 
 from core import ENV, read_secret
 import zammad_tickets
+
+# The answer Hydra gives when Zabbix closed the problem while the AI was still working (holmes.py)
+_CLOSED = re.compile(r"_?AI analysis (stopped|skipped):")
 
 # The fields Keep's workflow sends with an asynchronous question (flat: Keep renders every value)
 FIELDS = ("name", "host", "ip", "severity", "time", "event", "trigger", "environment", "description", "fingerprint")
@@ -123,6 +127,8 @@ def finish(info: dict[str, str], code: int, result: dict[str, Any], loadtest: bo
         zammad_tickets.on_analysis(info["event"], str(result.get("analysis") or result.get("error") or ""), ok)
     if ok and result.get("mail") == "no":
         return                              # load test: an alarm kind that was already analysed
+    if ok and _CLOSED.match(str(result.get("analysis") or "")):
+        return                              # closed in Zabbix before the AI finished: nothing to tell anyone
     try:
         subject, text = message(info, result if ok else None, loadtest)
         send_email(recipients(loadtest), subject, text)

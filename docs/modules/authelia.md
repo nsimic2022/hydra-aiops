@@ -10,8 +10,8 @@ Users. It knows the user's **groups** and decides who may open what:
 
 | Group (`.env`) | Default | May |
 |---|---|---|
-| `LDAP_USERS_GROUP` | `Hydra-Users` | the portal, Keep, Superset, NetBox; Rundeck (run jobs) |
-| `LDAP_ADMINS_GROUP` | `Hydra-Admins` | the above + StackStorm, Rundeck (create jobs) |
+| `LDAP_USERS_GROUP` | `Hydra-Users` | the portal, Keep, Superset, NetBox, Zammad |
+| `LDAP_ADMINS_GROUP` | `Hydra-Admins` | the above + Settings and the admin tasks |
 | `HYDRA_SUPERADMINS_GROUP` | `Hydra-SuperAdmins` | the above + the portal's Settings, Users, inventory import and downloads (the media type with the API key) |
 
 **Two-factor sign-in** (TOTP, e.g. Google Authenticator) is optional: `HYDRA_2FA` = `off`, `admin` (admin paths) or

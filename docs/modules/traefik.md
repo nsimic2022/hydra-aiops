@@ -7,8 +7,8 @@
 Traefik is the only way into Hydra from the network for web traffic:
 
 * It terminates **TLS** on 443 and redirects 80 to 443.
-* It **routes** by host name: `portal.`, `auth.`, `keep.`, `keep-api.`, `superset.`, and optionally `netbox.`,
-  `rundeck.` and `st2.` under `HYDRA_DOMAIN`.
+* It **routes** by host name: `portal.`, `auth.`, `keep.`, `keep-api.`, `superset.`, and optionally `netbox.`
+  and `zammad.` under `HYDRA_DOMAIN`.
 * It asks **Authelia** for every page whether the user is signed in, and passes on the user and groups
   (forward-auth).
 * It **removes identity headers** (`Remote-*`) that a client sends, so nobody can pretend to be someone else.
@@ -21,7 +21,7 @@ Traefik is the only way into Hydra from the network for web traffic:
 |---|---|
 | Container | `traefik` (image `TRAEFIK_IMAGE`, Traefik v3) |
 | Published ports | **80, 443** |
-| Networks | `hydra_edge`, `hydra_rundeck` (Rundeck's page) |
+| Networks | `hydra_edge` |
 | Files | `config/traefik/traefik.yml` (static: entry points, timeouts, no dashboard, no Docker socket), `config/traefik/dynamic.yml` (routes, middlewares, TLS; Go templates with `env "HYDRA_DOMAIN"`) |
 | Certificates | `certs/` (server certificate and key; `certs/trusted` for internal CAs) |
 
@@ -32,7 +32,7 @@ Traefik is the only way into Hydra from the network for web traffic:
 | in | browsers | HTTPS 443 (80 → redirect) |
 | in | Zabbix | HTTPS 443, `keep-api.<domain>/alerts/event/zabbix` |
 | out | Authelia | `http://authelia:9091/api/authz/forward-auth-session` |
-| out | portal, keep-ui, keep-api, netbox, superset, rundeck, st2web | plain HTTP on internal Docker networks |
+| out | portal, keep-ui, keep-api, netbox, superset, zammad-nginx | plain HTTP on internal Docker networks |
 
 ## Rules
 
@@ -51,7 +51,7 @@ Traefik is the only way into Hydra from the network for web traffic:
 
 ## Configuration
 
-`HYDRA_DOMAIN`, `ZABBIX_SOURCE_CIDRS`, `NETBOX_MODE`, `HYDRA_MODULES` (Rundeck / StackStorm routes), the certificate
+`HYDRA_DOMAIN`, `ZABBIX_SOURCE_CIDRS`, `NETBOX_MODE`, `HYDRA_MODULES` (the Zammad route), the certificate
 in `certs/` ([CONFIGURATION.md](../CONFIGURATION.md#7-traefik-entry-tls)).
 
 ## Maintenance

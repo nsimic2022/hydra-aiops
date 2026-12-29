@@ -6,8 +6,6 @@
 #
 #  Addresses (example HYDRA_DOMAIN=hydra.example.lan):
 #    https://portal.hydra.example.lan    → Hydra portal (incidents, AI chat, system map)
-#    https://st2.hydra.example.lan       → StackStorm (OPTIONAL, HYDRA_MODULES)
-#    https://rundeck.hydra.example.lan   → Rundeck (OPTIONAL, HYDRA_MODULES)
 #    https://zammad.hydra.example.lan    → Zammad helpdesk (OPTIONAL, HYDRA_MODULES)
 #    https://auth.hydra.example.lan      → Authelia (sign-in)
 #    https://keep.hydra.example.lan      → Keep UI
@@ -81,24 +79,6 @@ http:
       tls: {}
 {{- end }}
 
-{{- if contains "stackstorm" (env "HYDRA_MODULES") }}
-    # --- StackStorm (optional) -------------------------------------------------
-    stackstorm:
-      rule: "Host(`st2.{{ $domain }}`)"
-      entryPoints: [websecure]
-      middlewares: [strip-identity-headers, authelia, security-headers]
-      service: stackstorm
-      tls: {}
-{{- end }}
-{{- if contains "rundeck" (env "HYDRA_MODULES") }}
-    # --- Rundeck (optional) ----------------------------------------------------
-    rundeck:
-      rule: "Host(`rundeck.{{ $domain }}`)"
-      entryPoints: [websecure]
-      middlewares: [strip-identity-headers, authelia, security-headers]
-      service: rundeck
-      tls: {}
-{{- end }}
 {{- if contains "zammad" (env "HYDRA_MODULES") }}
     # --- Zammad helpdesk (optional) ---------------------------------------------
     # Hydra sign-in first (Authelia), then Zammad's own account (agents, admins).
@@ -207,18 +187,6 @@ http:
       loadBalancer:
         servers:
           - url: "http://superset:8088"
-{{- if contains "stackstorm" (env "HYDRA_MODULES") }}
-    stackstorm:
-      loadBalancer:
-        servers:
-          - url: "http://st2web:80"
-{{- end }}
-{{- if contains "rundeck" (env "HYDRA_MODULES") }}
-    rundeck:
-      loadBalancer:
-        servers:
-          - url: "http://rundeck:4440"
-{{- end }}
 {{- if contains "zammad" (env "HYDRA_MODULES") }}
     zammad:
       loadBalancer:

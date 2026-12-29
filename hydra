@@ -94,7 +94,7 @@ ${B}Backup${N}  (automatic before every update and every night; settings: BACKUP
   hydra restore <file>      restore a backup (asks first; makes a backup of the current state)
 
 Services: portal, keep-api, keep-ui, holmes, vector, clickhouse, superset, netbox,
-authelia, traefik, ollama-cpu, rundeck, st2api … (list: hydra ps)
+authelia, traefik, ollama-cpu, zammad-railsserver … (list: hydra ps)
 EOF
 }
 
@@ -342,8 +342,7 @@ cmd_urls() {
   say "Keep        https://keep.${d}"
   say "Superset    https://superset.${d}"
   [[ "$(env_val NETBOX_MODE)" == "local" ]] && say "NetBox      https://netbox.${d}"
-  [[ ",${modules}," == *",stackstorm,"* ]] && say "StackStorm  https://st2.${d}"
-  [[ ",${modules}," == *",rundeck,"* ]] && say "Rundeck     https://rundeck.${d}"
+  [[ ",${modules}," == *",zammad,"* ]] && say "Zammad      https://zammad.${d}"
   local z; z="$(env_val ZABBIX_WEB_URL)"; [[ -n "${z}" ]] && say "Zabbix      ${z}"
   say "${D}(DNS or hosts: *.${d} → $(env_val HYDRA_SERVER_IP))${N}"
 }

@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+**Rundeck and StackStorm removed**
+- Hydra collects alerts, analyses them and tells the responsible people; people fix. The optional
+  automation tools are gone, and a security test keeps any such tool out.
+- The next `hydra update` (or option 1) cleans the server: takes them out of `.env`, stops their
+  containers, saves their data once as `retired-rundeck-stackstorm-<date>.tar.gz` in `BACKUP_DIR`, then
+  deletes their volumes, the PostgreSQL database and account `rundeck`, their networks, images, runtime
+  files and secrets. Only items with Hydra's exact names; each one is printed.
+- Zammad takes their place on the system map and the WEB cards. Fixed on the way: the Authelia rule for
+  `zammad.<domain>` (the page was blocked by the default deny).
+
 **Zammad helpdesk (optional module)**
 - `./install.sh` → option 1 → *Add Zammad*: Zammad 7.3 for NOC, L1, L2, L3 and customers, behind the Hydra
   sign-in at `https://zammad.<domain>`, with its own database in Hydra's PostgreSQL and passwords from Docker Secrets.

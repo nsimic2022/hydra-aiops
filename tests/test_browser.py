@@ -150,9 +150,13 @@ class Page(unittest.TestCase):
 
     def test_web_and_pipeline_map(self):
         pg = self.open("web")
-        self.assertEqual(pg.locator("#cards .card").count(), 6)
+        self.assertEqual(pg.locator("#cards .card").count(), 5)
+        self.assertIn("ZAMMAD", pg.locator("#cards").inner_text().upper())
+        self.assertNotIn("RUNDECK", pg.locator("#cards").inner_text().upper())
         pg = self.open("pipeline")
-        self.assertEqual(pg.locator("#map g.node").count(), 16)
+        self.assertEqual(pg.locator("#map g.node").count(), 15)
+        self.assertEqual(pg.locator('#map g.node[data-id="zammad"]').count(), 1)
+        self.assertEqual(pg.locator('#map g.node[data-id="rundeck"], #map g.node[data-id="stackstorm"]').count(), 0)
         self.assertEqual(pg.locator("#map path.edge").count(), 15)
         self.assertGreater(float(pg.locator("#map .edge-label-bg").first.get_attribute("width")), 10)
         pg.locator('#map g.node[data-id="drain3"]').click()
