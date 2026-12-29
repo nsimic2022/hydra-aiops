@@ -1228,7 +1228,8 @@ networks:
     driver: bridge
     ipam:
       config:
-        - subnet: ${HYDRA_DOCKER_NET:-192.168.252}.160/28
+        # hydra loadtest picks a free /28 in the .160-.255 part (another network may already use one)
+        - subnet: ${LOADTEST_SUBNET:-${HYDRA_DOCKER_NET:-192.168.252}.160/28}
   # Local ClickHouse and local LLM (no way out of the host)
   hydra_data:
     name: hydra_data
