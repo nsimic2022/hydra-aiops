@@ -28,7 +28,8 @@ Helpers:
 - `tests/_common.py`: paths, file readers, `portal_code()`;
 - `tests/_clickhouse.py`: a ClickHouse server for a test;
 - `tests/code_map.py`: generates [CODE_MAP.md](../CODE_MAP.md); with `--check`, says whether it is up to date;
-- `tests/bench_queries.py`: an optional benchmark on 20 M rows.
+- `tests/bench_queries.py`: an optional benchmark on 20 M rows;
+- `tests/screenshots.py`: the README pictures (every page in demo mode, the tour GIF, the themes sheet).
 
 The details are in [TESTING.md](../TESTING.md).
 

@@ -67,6 +67,7 @@ None in `.env`. The theme is chosen in Settings → Theme and stored in the brow
 | Change the page | `cd ui && npm ci && npm run build && npm test`, commit `config/portal/static/ui/*` |
 | Page empty / "Loading Hydra…" / old after an update | TROUBLESHOOTING 57 (browser cache, bundle) |
 | Try without data | `https://portal.<domain>/?demo=1` |
+| New README pictures after a UI change | `python3 tests/screenshots.py` (Playwright, Pillow, ffmpeg) writes `docs/img/` |
 
 ## Tests
 

@@ -452,7 +452,7 @@ hydra/                      (default /opt/hydra)
 │   ├── MODULES.md                ← every module, the rules between modules, who talks to whom
 │   ├── modules/                  ← one page per module: what it does, maintenance, communication, tests
 │   ├── LOADTEST.md               ← hydra loadtest user guide
-│   └── img/                      ← portal screenshots (demo mode)
+│   └── img/                      ← portal screenshots and the tour GIF (demo mode; tests/screenshots.py)
 ├── config/
 │   ├── traefik/traefik.yml       ← static configuration (entry :443)
 │   ├── traefik/dynamic.yml       ← routes, SSO, security headers, TLS

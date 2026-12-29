@@ -16,7 +16,69 @@ runs on your own servers, and nothing on the infrastructure is changed by Hydra.
 | **Network** | Runs fully offline; installs from an offline bundle |
 | **License** | Apache 2.0; every component is open source and self-hosted |
 
-![Hydra system map: every component with its live state (demo data)](docs/img/pipeline.png)
+<p align="center">
+  <img src="docs/img/tour.gif" width="100%"
+       alt="A short tour of the portal: system map, incidents, an AI analysis, the AI chat, unusual logs, settings (demo data)">
+</p>
+<p align="center"><sub>A 20-second tour of the portal (demo data). Every page is shown below.</sub></p>
+
+## A look around
+
+<table>
+<tr>
+<td width="50%" valign="top">
+<a href="docs/img/pipeline.png"><img src="docs/img/pipeline.png" alt="PIPELINE: the system map"></a>
+<b>PIPELINE</b>: every component with its live state, and the packets moving along the links.
+</td>
+<td width="50%" valign="top">
+<a href="docs/img/incidents.png"><img src="docs/img/incidents.png" alt="INCIDENTS: the open problems"></a>
+<b>INCIDENTS</b>: every open Zabbix problem with its AI state. Counts per level are on top.
+</td>
+</tr>
+<tr>
+<td valign="top">
+<a href="docs/img/incident-open.png"><img src="docs/img/incident-open.png" alt="An incident with its AI analysis"></a>
+<b>One incident</b>: the cause, the evidence and what to check, with earlier similar cases, stars and the skills used.
+</td>
+<td valign="top">
+<a href="docs/img/investigation.png"><img src="docs/img/investigation.png" alt="INVESTIGATION: the AI chat"></a>
+<b>INVESTIGATION</b>: ask the AI about any alert, host or log. Every step it took is shown.
+</td>
+</tr>
+<tr>
+<td valign="top">
+<a href="docs/img/logs.png"><img src="docs/img/logs.png" alt="LOGS: one row per machine"></a>
+<b>LOGS</b>: one row per machine with unusual logs. It shows what is unusual, since when and how many.
+</td>
+<td valign="top">
+<a href="docs/img/logs-open.png"><img src="docs/img/logs-open.png" alt="LOGS: one machine opened"></a>
+<b>One machine</b>: its most frequent records and what changed against its own last days, with a chat to dig in.
+</td>
+</tr>
+<tr>
+<td valign="top">
+<a href="docs/img/settings.png"><img src="docs/img/settings.png" alt="SETTINGS: users, inventory, skills"></a>
+<b>SETTINGS</b> (admins): users and roles, the inventory, skills, backups, the Zabbix media type.
+</td>
+<td valign="top">
+<a href="docs/img/skills.png"><img src="docs/img/skills.png" alt="Skills editor"></a>
+<b>Skills</b>: the AI's procedure for each kind of alert. Edit, version and turn them on or off, with no restart.
+</td>
+</tr>
+<tr>
+<td valign="top">
+<a href="docs/img/inventory.png"><img src="docs/img/inventory.png" alt="Inventory import"></a>
+<b>Inventory</b>: import an RVTools export or a CSV. Every card and every AI question then knows where the host is.
+</td>
+<td valign="top">
+<a href="docs/img/drain3.png"><img src="docs/img/drain3.png" alt="Unusual logs settings with a dry run"></a>
+<b>Unusual logs</b>: tune Drain3 and try it on any device before you save.
+</td>
+</tr>
+</table>
+
+<a href="docs/img/themes.png"><img src="docs/img/themes.png" width="100%" alt="Six more themes: Graphite, Steel, Ink, Deep ocean, Wallboard and Day"></a>
+<p align="center"><sub>Six more themes besides the default, from a dark NOC to a video wall and a bright room. Readability is checked in all seven.</sub></p>
 
 ---
 
@@ -46,8 +108,6 @@ makes every decision.
   and versioned in the portal, without a restart.
 - If the AI server is down, the engineer still gets the alert by email.
 
-![An incident with the AI analysis and earlier similar cases (demo data)](docs/img/incident.png)
-
 ### Remembers earlier cases
 - Engineers rate each analysis with 1–5 stars and can add a note on what actually fixed it.
 - For a new alert of the same kind, Hydra adds up to 3 well-rated analyses to the AI question as
@@ -66,8 +126,6 @@ makes every decision.
 - All of these appear as incidents without calling the AI. Tuning is in the portal, with a dry run
   on any device.
 
-![LOGS: one row per machine with what is suspicious, when and how many (demo data)](docs/img/logs.png)
-
 ### Gives the team one place to work
 - **Portal**: incidents with the analysis and an AI chat per incident, free investigation, logs per
   device, inventory, the system map, and settings for administrators.
@@ -79,8 +137,6 @@ makes every decision.
   queries, and by which model.
 - **Optional, manual-only automation**: Rundeck (push-button runbooks) and StackStorm (workflows
   with human approval). Hydra never starts them by itself.
-
-![Unusual-log settings with a dry run on a device (demo data)](docs/img/drain3.png)
 
 ---
 
