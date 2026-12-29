@@ -172,9 +172,22 @@ else:
         h = {}
         if env.get("OPENAI_API_KEY") and env.get("OPENAI_API_KEY") != "none":
             h["Authorization"] = "Bearer " + env["OPENAI_API_KEY"]
-        ids = [m.get("id") for m in json.load(urllib.request.urlopen(urllib.request.Request(base + "/models", headers=h), timeout=15)).get("data", [])]
+        # Google lists "models/<name>": compare names without the prefix
+        ids = [str(m.get("id", "")).split("/")[-1] for m in json.load(urllib.request.urlopen(urllib.request.Request(base + "/models", headers=h), timeout=15)).get("data", [])]
+        answers = False
+        if model not in ids:
+            # Not every server lists every model it serves: one short real question decides
+            try:
+                q = json.dumps({"model": model, "max_tokens": 20, "messages": [{"role": "user", "content": "Answer with the word OK."}]}).encode()
+                urllib.request.urlopen(urllib.request.Request(base + "/chat/completions", data=q,
+                                       headers=dict(h, **{"Content-Type": "application/json"})), timeout=60).read(4096)
+                answers = True
+            except Exception:
+                answers = False
         if model in ids:
             out("ok", "HolmesGPT → LLM", "%s is loaded (%s)" % (model, base))
+        elif answers:
+            out("ok", "HolmesGPT → LLM", "%s answers (%s; not in its model list)" % (model, base))
         else:
             out("fail", "HolmesGPT → LLM", "model %s not found; the server has: %s" % (model, ", ".join(map(str, ids))[:120]))
     except Exception as e:
