@@ -234,6 +234,7 @@ After installation everything goes through the **`hydra`** command (works from a
 | `hydra test` | end-to-end proof: coded log → database → HolmesGPT |
 | `hydra selftest` | Hydra's own tests: scripts, configs, docs links, security rules, logic (changes nothing; see [docs/TESTING.md](TESTING.md)) |
 | `hydra test zabbix` | Zabbix: URL, token, hosts, read-only |
+| `hydra test email [address]` | one test email with Hydra's SMTP settings, sent from keep-api (the container that sends the real emails); says whether the sign-in, TLS or the network is the problem |
 | `hydra test links [--ai]` | every link between tools with a real call (HolmesGPT → Zabbix/NetBox through its tool, Keep, portal, Vector, LLM, SMTP, webhook route); `--ai`: does the AI answer correctly |
 | `hydra fix zabbix [user]` | on the Zabbix server (SSH): let Apache pass the API token through |
 | `hydra paste [show]` | run commands prepared on git (shows a description, asks first) |

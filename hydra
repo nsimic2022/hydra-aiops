@@ -85,6 +85,7 @@ ${B}Manage${N}
   hydra version             version (git) and date
   hydra move <folder>       move the installation (e.g. hydra move /opt/hydra) — data is kept
   hydra 2fa [code|reset u]  two-factor sign-in: registration code, reset a lost phone
+  hydra test email [a]      send a test email with Hydra's SMTP settings (default: LOADTEST_EMAIL / MAIL_TO)
   hydra loadtest …          TEST Zabbix only: hundreds of test incidents + syslog (hydra loadtest help)
 
 ${B}Backup${N}  (automatic before every update and every night; settings: BACKUP_* in .env)
@@ -529,6 +530,35 @@ cmd_fix_zabbix() {
   cmd_test_zabbix
 }
 
+# --- hydra test email [address]: one test email with Hydra's SMTP settings (from keep-api) ---
+cmd_test_email() {
+  need_env
+  local to="${1:-}" r host
+  [[ -n "${to}" ]] || to="$(env_val LOADTEST_EMAIL)"
+  [[ -n "${to}" ]] || to="$(env_val MAIL_TO | cut -d, -f1)"
+  [[ "${to}" =~ ^[^[:space:],]+@[^[:space:],]+$ ]] || die "Usage: hydra test email <address>"
+  host="$(env_val SMTP_HOST)"
+  [[ -n "${host}" ]] || die "SMTP is not set up — ./install.sh, option 1 (Email)."
+  say "Sending a test email to ${to} through ${host}:$(env_val SMTP_PORT) ($(env_val SMTP_ENCRYPTION)), user $(env_val SMTP_USER | grep . || echo '—') …"
+  # shellcheck disable=SC2016  # $1 and $(command …) are expanded inside the container
+  r="$(dc exec -T -e HYDRA_MAIL_FROM="$(env_val MAIL_FROM)" keep-api \
+        sh -c 'exec "$(command -v python3 || echo /venv/bin/python)" - "$1"' _ "${to}" \
+        < "${HYDRA_DIR}/lib/smtp_test.py" 2>&1 | tail -n 1)" || true
+  case "${r}" in
+    OK) ok "Sent. Check the inbox (and Spam) of ${to}." ;;
+    AUTH*)
+      warn "The SMTP server refused the sign-in: ${r#AUTH }"
+      if [[ "${host}" == "smtp.gmail.com" ]]; then
+        say "  Gmail: the password must be the 16-letter App Password (myaccount.google.com/apppasswords),"
+        say "  not the normal Gmail password; 2-Step Verification must be on. Enter it again: ./install.sh → 1 → Email."
+      fi ;;
+    NET*) warn "SMTP server not reachable: ${r#NET }"; say "  Firewall / DNS: the server must reach ${host}:$(env_val SMTP_PORT)." ;;
+    TLS*) warn "TLS problem: ${r#TLS }"; say "  Check SMTP_ENCRYPTION (587 = TLS/STARTTLS, 465 = SSL)." ;;
+    "") warn "No answer — is keep-api running? (hydra status)" ;;
+    *) warn "${r#ERR }" ;;
+  esac
+}
+
 # --- hydra paste: runs paste/cmd.sh from git (prepared long commands) ---
 #     Does not move HEAD (git fetch + git show), so "hydra update" still sees all changes.
 cmd_paste() {
@@ -749,6 +779,7 @@ main() {
     selftest)       exec "${HYDRA_DIR}/tests/run.sh" "$@" ;;
     test|proba)     case "${1:-}" in
                       zabbix) cmd_test_zabbix ;;
+                      email|mail) shift; cmd_test_email "$@" ;;
                       links)  shift; need_env; exec bash "${HYDRA_DIR}/testlinks.sh" "$@" ;;
                       *)      exec "${HYDRA_DIR}/diag.sh" proba ;;
                     esac ;;

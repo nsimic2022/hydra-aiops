@@ -1217,11 +1217,30 @@ collect_configuration() {
     "SSL/TLS (port 465)|SSL" \
     "None (port 25, internal relay only)|None"
   ask SMTP_USER "SMTP user (empty = no auth)" "$(env_get SMTP_USER "")"
+  if [[ -n "${SMTP_USER}" ]]; then
+    # Right here, next to the user (it used to come only at the end, in "Passwords and tokens")
+    if [[ "${SMTP_HOST}" == "smtp.gmail.com" ]]; then
+      hint "Gmail: the 16-letter App Password (myaccount.google.com/apppasswords), NOT the normal Gmail password"
+    fi
+    ask_secret smtp_password "SMTP password" 1
+    if [[ "${SMTP_HOST}" == "smtp.gmail.com" && -s "${SECRETS_DIR}/smtp_password" ]]; then
+      # Google shows the App Password in groups of 4 ("abcd efgh ijkl mnop"); it is used without spaces
+      write_secret smtp_password "$(tr -d '[:space:]' < "${SECRETS_DIR}/smtp_password")"
+    fi
+    SMTP_PASSWORD_ASKED=1
   fi
-  ask MAIL_FROM "Sender (From)" "$(env_get MAIL_FROM "hydra-aiops@${HYDRA_DOMAIN#*.}")" '^[^@[:space:]]+@[^@[:space:]]+$'
+  fi
+  local from_default="hydra-aiops@${HYDRA_DOMAIN#*.}"
+  # Gmail sends only as the signed-in account
+  [[ "${SMTP_HOST}" == "smtp.gmail.com" && -n "${SMTP_USER}" ]] && from_default="${SMTP_USER}"
+  ask MAIL_FROM "Sender (From)" "$(env_get MAIL_FROM "${from_default}")" '^[^@[:space:]]+@[^@[:space:]]+$'
+  if [[ "${SMTP_HOST}" == "smtp.gmail.com" && -n "${SMTP_USER}" && "${MAIL_FROM}" != "${SMTP_USER}" ]]; then
+    warn "Gmail replaces the sender with ${SMTP_USER} — use that address as the sender"
+  fi
   ask MAIL_TO "AI report recipients (comma separated)" "$(env_get MAIL_TO)" '?^[^[:space:]]+@[^[:space:]]+$'
   MAIL_TO="${MAIL_TO// /}"
   [[ -z "${MAIL_TO}" ]] && skipped "email recipients"
+  [[ -n "${SMTP_HOST}" ]] && hint "After saving, check it with: hydra test email"
 
   section "Active Directory"
   ask LDAP_URL "Domain controller LDAPS URL (e.g. ldaps://dc01.example.lan:636)" \
@@ -1401,7 +1420,7 @@ collect_manual_secrets() {
   if [[ -n "${LDAP_URL}" ]]; then
     ask_secret ldap_bind_password "AD service account password" 1
   fi
-  if [[ -n "${SMTP_USER}" ]]; then
+  if [[ -n "${SMTP_USER}" && -z "${SMTP_PASSWORD_ASKED:-}" ]]; then
     ask_secret smtp_password "SMTP password" 1
   fi
   ask_secret llm_api_key "vLLM API key (Enter if none)" 1

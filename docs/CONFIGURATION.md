@@ -172,6 +172,11 @@ and the embedding model keep running unchanged.
 | `MAIL_FROM` | `hydra-aiops@example.lan` | sender |
 | `MAIL_TO` | `noc-l2@example.lan,noc-l3@example.lan` | AI report recipients (comma separated) |
 
+Gmail (test phase): `SMTP_HOST=smtp.gmail.com`, `SMTP_PORT=587`, `SMTP_ENCRYPTION=TLS`, `SMTP_USER` = the Gmail
+address, sender (`MAIL_FROM`) = the same address. The password (`secrets/smtp_password`) is the 16-letter **App
+Password** (myaccount.google.com/apppasswords, needs 2-Step Verification), not the normal Gmail password.
+Check with `hydra test email`.
+
 ### Active Directory and sign-in
 | Variable | Example | Description |
 |---|---|---|

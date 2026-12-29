@@ -9,6 +9,9 @@ import io
 import json
 import os
 import time
+import socket
+import sys
+from pathlib import Path
 import tempfile
 import threading
 import unittest
@@ -494,3 +497,77 @@ class CloudRelay(unittest.TestCase):
         with mock.patch.dict(os.environ, {}, clear=False):
             os.environ.pop("AI_CLOUD", None)
             self.assertFalse(self.r.cloud_on())
+
+
+class SmtpTestScript(unittest.TestCase):
+    """lib/smtp_test.py (hydra test email): sign-in refused, success, unreachable — one clear result line."""
+
+    def fake_smtp(self, accept_login: bool):
+        srv = socket.socket()
+        srv.bind(("127.0.0.1", 0))
+        srv.listen()
+        got = {"data": b""}
+
+        def run():
+            c, _ = srv.accept()
+            f = c.makefile("rwb")
+
+            def say(line):
+                f.write(line + b"\r\n")
+                f.flush()
+            say(b"220 fake ESMTP")
+            data = False
+            for raw in f:
+                line = raw.strip()
+                if data:
+                    if line == b".":
+                        data = False
+                        say(b"250 queued")
+                    else:
+                        got["data"] += line + b"\n"
+                    continue
+                cmd = line.split(b" ")[0].upper()
+                if cmd == b"EHLO":
+                    say(b"250-fake")
+                    say(b"250 AUTH PLAIN LOGIN")
+                elif cmd == b"AUTH":
+                    say(b"235 ok" if accept_login else b"535 5.7.8 Username and Password not accepted")
+                elif cmd in (b"MAIL", b"RCPT"):
+                    say(b"250 ok")
+                elif cmd == b"DATA":
+                    data = True
+                    say(b"354 go")
+                elif cmd == b"QUIT":
+                    say(b"221 bye")
+                    break
+            c.close()
+            srv.close()
+        threading.Thread(target=run, daemon=True).start()
+        return srv.getsockname()[1], got
+
+    def run_script(self, env: dict) -> tuple[int, str]:
+        import subprocess
+        with tempfile.TemporaryDirectory() as tmp:
+            code = (ROOT / "lib/smtp_test.py").read_text().replace("/run/secrets/smtp_password", f"{tmp}/pw")
+            Path(tmp, "pw").write_text("abcdefghijklmnop")
+            p = subprocess.run([sys.executable, "-", "to@example.lan"], input=code, capture_output=True, text=True,
+                               env={**os.environ, **env}, timeout=30)
+        return p.returncode, p.stdout.strip()
+
+    def test_refused_sign_in(self):
+        port, _ = self.fake_smtp(False)
+        rc, out = self.run_script({"SMTP_HOST": "127.0.0.1", "SMTP_PORT": str(port), "SMTP_ENCRYPTION": "None",
+                                   "SMTP_USER": "hydra@example.lan"})
+        self.assertEqual((rc, out), (3, "AUTH 535 5.7.8 Username and Password not accepted"))
+
+    def test_sent(self):
+        port, got = self.fake_smtp(True)
+        rc, out = self.run_script({"SMTP_HOST": "127.0.0.1", "SMTP_PORT": str(port), "SMTP_ENCRYPTION": "None",
+                                   "SMTP_USER": "hydra@example.lan", "HYDRA_MAIL_FROM": "hydra@example.lan"})
+        self.assertEqual((rc, out), (0, "OK"))
+        self.assertIn(b"Subject: [Hydra] Test email", got["data"])
+
+    def test_unreachable(self):
+        rc, out = self.run_script({"SMTP_HOST": "127.0.0.1", "SMTP_PORT": "9", "SMTP_ENCRYPTION": "TLS", "SMTP_USER": ""})
+        self.assertEqual(rc, 5)
+        self.assertTrue(out.startswith("NET "), out)
