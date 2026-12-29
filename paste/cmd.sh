@@ -2,58 +2,48 @@
 # =============================================================================
 #  hydra paste — prepared commands from git; the user only runs them
 # =============================================================================
-# DESC: Read-only check during the load test: why INCIDENTS stays empty and SYNC says
-# DESC: "the portal does not answer". Shows the state of portal / Keep / HolmesGPT,
-# DESC: memory, the AI queue, what arrived in ClickHouse and the last errors. Changes nothing.
+# DESC: Read-only check of the cloud AI key: why "hydra ai cloud" says "The cloud did not
+# DESC: answer with models". Asks Google once with the saved key and prints the HTTP code and
+# DESC: Google's own reason. Shows only the key's length, never the key. Changes nothing.
 
 set -uo pipefail
 dir="$(dirname "$(readlink -f "${HYDRA:-/opt/hydra-aiops/hydra}")")"
-cd "${dir}" || exit 1
-dc() { docker compose --project-directory "${dir}" --env-file "${dir}/.env" "$@"; }
+key_file="${dir}/secrets/ai_cloud_key"
+url="$(grep -E '^AI_CLOUD_URL=' "${dir}/.env" 2>/dev/null | tail -n 1 | cut -d= -f2-)"
+url="${url:-https://generativelanguage.googleapis.com/v1beta/openai}"
 
-echo "== 1. Containers (state, restarts, killed for memory)"
-for c in portal keep-api holmes vector clickhouse postgres ollama-cpu; do
-  id="$(dc ps -q "${c}" 2>/dev/null)"
-  [[ -n "${id}" ]] || { printf '  %-11s not running\n' "${c}"; continue; }
-  docker inspect -f '  {{.Name}}  {{.State.Status}}  health={{if .State.Health}}{{.State.Health.Status}}{{end}}  restarts={{.RestartCount}}  oom={{.State.OOMKilled}}  since={{.State.StartedAt}}' "${id}" | sed 's|/hydra-aiops-||'
-done
+echo "== 1. Saved key"
+if [[ -s "${key_file}" ]]; then
+  len="$(tr -d '[:space:]' < "${key_file}" | wc -c)"
+  start="$(head -c 4 "${key_file}")"
+  echo "  length ${len} characters, starts with '${start}…'  (a Google AI Studio key: 39 characters, starts with 'AIza')"
+  [[ "$(wc -c < "${key_file}")" != "${len}" ]] && echo "  note: the file has spaces or a line break around the key"
+else
+  echo "  no key saved (secrets/ai_cloud_key is empty) — paste it again in: hydra ai cloud"
+fi
 
-echo "== 2. CPU / memory now"
-docker stats --no-stream --format '  {{.Name}}\t{{.CPUPerc}}\t{{.MemUsage}}' | grep -E 'portal|keep|holmes|vector|clickhouse|ollama|loadtest' | sed 's/hydra-aiops-//'
+echo "== 2. Can this server reach Google?"
+getent hosts generativelanguage.googleapis.com | head -n 1 | sed 's/^/  DNS: /' || echo "  DNS: the name does not resolve"
+env | grep -iE '^(https?|no)_proxy=' | sed 's/=.*/=(set)/; s/^/  proxy: /' || echo "  proxy: none set"
 
-echo "== 3. AI queue"
-timeout -k 3 15 "${dir}/hydra" ai </dev/null 2>&1 | head -12 | sed 's/^/  /'
-
-echo "== 4. What reached Hydra in the last 30 minutes (ClickHouse)"
-timeout -k 3 30 docker compose --project-directory "${dir}" --env-file "${dir}/.env" exec -T portal python3 -c "
-import sys; sys.path.insert(0,'/app')
-from core import _ch_query
-q=lambda s: _ch_query(s+' FORMAT JSON', {}) or []
-for r in q(\"SELECT if(host LIKE 'lt-%','test hosts','other hosts') AS who, status, count() AS n FROM hydra.alert_events WHERE received_at > now() - INTERVAL 30 MINUTE GROUP BY who, status ORDER BY who, status\"):
-    print('  alerts  %-11s %-13s %s' % (r['who'], r['status'], r['n']))
-for r in q(\"SELECT count() AS n, max(received_at) AS last FROM hydra.alert_events\"):
-    print('  alerts total %s, last received %s' % (r['n'], r['last']))
-for r in q(\"SELECT count() AS n FROM hydra.ai_reports WHERE created_at > now() - INTERVAL 30 MINUTE\"):
-    print('  AI reports in 30 min: %s' % r['n'])
-for r in q(\"SELECT count() AS n FROM hydra.logs WHERE host LIKE 'lt-%' AND timestamp > now() - INTERVAL 30 MINUTE\"):
-    print('  test host log lines in 30 min: %s' % r['n'])
-" </dev/null 2>&1 | tail -15 || echo "  ClickHouse query did not answer"
-
-echo "== 5. Keep: last errors"
-dc logs --no-color --since 30m keep-api 2>&1 | grep -iE 'error|exception|timed? ?out|refused|failed' | grep -viE 'E620' | tail -8 | cut -c1-220 | sed 's/^/  /'
-
-echo "== 6. Portal: last lines"
-dc logs --no-color --tail 12 portal 2>&1 | cut -c1-220 | sed 's/^/  /'
-
-echo "== 7. Load test"
-docker logs --tail 3 hydra-loadtest 2>&1 | sed 's/^/  /' || echo "  not running"
-
-echo "== 8. Does the portal answer inside Docker? (last: it may hang)"
-timeout -k 3 15 docker compose --project-directory "${dir}" --env-file "${dir}/.env" exec -T portal python3 -c "
-import time,urllib.request
-for p in ('/healthz','/api/status'):
-    t=time.time()
-    try: urllib.request.urlopen('http://127.0.0.1:8080'+p, timeout=10).read(); print('  %-12s ok %5.0f ms'%(p,(time.time()-t)*1000))
-    except Exception as e: print('  %-12s FAIL %s'%(p,e))
-" </dev/null 2>&1 || echo "  no answer within 15 s"
-
+echo "== 3. Google's answer with the saved key"
+raw="$(curl -sS --max-time 20 -w '\n%{http_code}' -K - "${url}/models" \
+       <<< "header = \"Authorization: Bearer $(tr -d '[:space:]' < "${key_file}" 2>/dev/null)\"" 2>&1)" || true
+code="$(tail -n 1 <<< "${raw}")"; body="$(sed '$d' <<< "${raw}")"
+echo "  URL ${url}/models → HTTP ${code}"
+python3 - "${body}" <<'PY'
+import json, sys
+raw = sys.argv[1]
+try:
+    d = json.loads(raw)
+except ValueError:
+    print("  answer: " + raw[:300].replace("\n", " "))
+    sys.exit()
+d = d[0] if isinstance(d, list) and d else d
+if isinstance(d, dict) and d.get("data"):
+    ids = sorted({m["id"].split("/")[-1] for m in d["data"]})
+    print("  OK: %d models, e.g. %s" % (len(ids), ", ".join(i for i in ids if "flash" in i)[:200]))
+else:
+    e = d.get("error", {}) if isinstance(d, dict) else {}
+    print("  Google says: %s (%s)" % (e.get("message", "?")[:300], e.get("status", "")))
+PY
