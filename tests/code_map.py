@@ -21,7 +21,7 @@ OUT = ROOT / "docs" / "CODE_MAP.md"
 ORDER = ["server", "http_app", "core", "checks", "incidents", "incident_actions", "ai_queue", "holmes", "light_mode", "memory", "semantic",
          "skills_api", "skills_store", "inventory_api", "inventory", "unusual", "log_anomaly", "logs_api", "zabbix_sync",
          "zabbix_events", "alert_notify", "zammad_tickets",
-         "users", "settings_api", "loadtest_gate", "llm_relay"]
+         "users", "settings_api", "loadtest_gate", "llm_relay", "ai_report"]
 CONFIG = {
     "authelia": "Sign-in (Active Directory or local accounts, optional 2FA) and the access rules per address",
     "clickhouse": "Schema: logs, alerts, AI reports, ratings, inventory, vectors, the pattern view; accounts and grants",

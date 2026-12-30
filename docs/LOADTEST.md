@@ -114,6 +114,9 @@ hydra loadtest report    # what was sent vs. what Hydra received
 
 While it runs, watch the portal: INCIDENTS, the AI queue (`hydra ai`), LOGS and the map.
 
+After the run, `hydra ai report loadtest` writes every AI analysis of the test (tools, answer, verdict, time,
+failures) to `logs/ai-report-loadtest-<time>.txt`; `hydra loadtest report` stays the short overview.
+
 **On a small CPU model** run `hydra ai light on` first: the analyses become short (two lookups at most), so
 the whole flow runs without stalls and without hitting `AI_MAX_RUN_MINUTES`. `hydra ai light off` afterwards
 ([llm.md](modules/llm.md#light-ai-mode-tests-on-a-small-model)).

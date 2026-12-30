@@ -81,6 +81,7 @@ ${B}Manage${N}
   hydra zabbix level <lvl>  lowest Zabbix level shown in Hydra (warning, average, high …)
   hydra admin-reset         admin forgot the password set in the portal → back to secrets/
   hydra ai light [on|off]   light AI mode for tests: short analyses on a small model (off = full)
+  hydra ai report [h|loadtest]  what the AI did, as a text file in logs/ (default: last 24 hours)
   hydra zammad admin        Zammad: new password for admin@<domain> (secrets/zammad_admin_password)
   hydra tunnel              tunnel to the AI server at another site: status and the test of the model
   hydra tunnel client       the script to run once on the AI server (copy it there; it has the password)
@@ -204,7 +205,8 @@ cmd_ai() {
       ok "Cloud AI is off: HolmesGPT uses the local model again ($(env_val AI_LLM_MODEL))."
       say "The cloud key stays in secrets/ai_cloud_key (empty it to remove it)." ;;
     light) cmd_ai_light "${2:-}"; return $? ;;
-    *) die "Usage: hydra ai [stop | cloud | local | light on|off]" ;;
+    report) cmd_ai_report "${2:-}"; return $? ;;
+    *) die "Usage: hydra ai [stop | cloud | local | light on|off | report [hours|loadtest]]" ;;
   esac
   if [[ "$(env_val AI_LIGHT)" == "on" ]]; then
     say "${Y}LIGHT AI mode is on (test): short analyses, $(env_val AI_LIGHT_STEPS) model calls at most. Full analyses: hydra ai light off${N}"
@@ -212,6 +214,20 @@ cmd_ai() {
   if [[ "$(env_val AI_CLOUD)" == "on" ]]; then
     say "${Y}CLOUD AI is on (test only): $(env_val AI_CLOUD_MODEL) — data leaves the data center. Back: hydra ai local${N}"
   fi
+}
+
+# hydra ai report [hours|loadtest] — what the AI did, as a text file in logs/: summary, failures,
+# every analysis with the tools it called and its answer (config/portal/ai_report.py, read-only).
+cmd_ai_report() {
+  local arg="${1:-24}" out
+  [[ "${arg}" == "loadtest" || "${arg}" =~ ^[0-9]+$ ]] || die "Usage: hydra ai report [hours (default 24) | loadtest]"
+  mkdir -p "${HYDRA_DIR}/logs" && chmod 700 "${HYDRA_DIR}/logs"
+  out="${HYDRA_DIR}/logs/ai-report-$([[ "${arg}" == "loadtest" ]] && echo loadtest- || echo "${arg}h-")$(date +%Y%m%d-%H%M).txt"
+  ( umask 077; dc exec -T portal python3 -I /app/ai_report.py "${arg}" > "${out}" ) \
+    || { rm -f "${out}"; die "No report (is the portal running? hydra ps)"; }
+  sed -n '1,/^ANALYSES/p' "${out}" | sed '$d'
+  ok "Saved: ${out}  ($(grep -c '^\[[0-9]' "${out}") analyses, $(wc -l < "${out}") lines)"
+  say "Read it: less ${out}   (q = quit, / = search)"
 }
 
 # hydra ai light [on|off] — light AI mode for tests on a small model: short question with the light
@@ -901,6 +917,7 @@ cmd_loadtest() {
     report)
       dc exec -T portal python3 -I /hydra/loadtest-tools/report.py "${1:-}" \
         || warn "No report (is the portal running? was there a run?)"
+      say "Every AI analysis of this run, as a text file: hydra ai report loadtest"
       say ""
       say "Containers now (CPU, memory):"
       docker stats --no-stream --format '  {{.Name}}\t{{.CPUPerc}}\t{{.MemUsage}}' \

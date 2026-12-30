@@ -231,6 +231,7 @@ After installation everything goes through the **`hydra`** command (works from a
 | `hydra logs <service> [-f]` | log of one service |
 | `hydra restart <service\|all>`, `hydra ps`, `hydra urls` | manage and view |
 | `hydra ai`, `hydra ai stop` | what the AI is doing now; stop all questions and free the model |
+| `hydra ai report`, `hydra ai report 6`, `hydra ai report loadtest` | what the AI did, as a text file `logs/ai-report-<…>.txt`: summary (analyses, verdicts, failures, time, tools), then every analysis with the tools it called and its answer; default the last 24 hours, `loadtest` = the last load test (test hosts only) |
 | `hydra ai light`, `hydra ai light on` / `off` | light AI mode for tests: short analyses on a small model (only Zabbix and ClickHouse, 3 model calls); off = full |
 | chat: `inc 180`, `an 180`, `stop 180`, `help` | in any HolmesGPT chat in the portal: incident details, re-analyze, stop (no AI model needed) |
 | `hydra zabbix sync` | catch up with Zabbix now: missed, resolved, acknowledged, suppressed problems |

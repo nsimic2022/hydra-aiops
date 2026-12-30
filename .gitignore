@@ -40,6 +40,8 @@ models/
 
 # Diagnostics reports (diag.sh)
 diag/
+# AI reports (hydra ai report): alert data and AI answers
+logs/
 .paste_done
 .zabbix_ssh_user
 .update_applied

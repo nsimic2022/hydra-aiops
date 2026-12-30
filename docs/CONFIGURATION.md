@@ -64,6 +64,7 @@ hydra/                      (default /opt/hydra)
 │   ├── clickhouse_init.sql  postgres_external_init.sql
 ├── offline-bundle/         # Docker images (option 2)
 ├── models/                 # local LLM models: hf/ (vLLM), ollama/ (Ollama)
+├── logs/                   # hydra ai report: ai-report-<…>.txt (alert data and AI answers; owner only)
 ├── tools/                  # gum TUI binaries
 ├── ui/                     # portal UI source (Svelte); built files are in config/portal/static/ui/
 ├── tests/                  # Hydra's own tests: hydra selftest (docs/TESTING.md)
@@ -71,7 +72,7 @@ hydra/                      (default /opt/hydra)
 ```
 
 `.gitignore` excludes `.env`, the contents of `secrets/` and `certs/`, `runtime/`, `out/`,
-the bundles in `offline-bundle/`, `tools/`, `models/` and `diag/`.
+the bundles in `offline-bundle/`, `tools/`, `models/`, `diag/` and `logs/`.
 
 ---
 

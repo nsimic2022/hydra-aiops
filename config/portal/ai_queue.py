@@ -162,12 +162,23 @@ _AI_RESULT: dict[str, dict[str, Any]] = {}
 _VERDICT_RE = re.compile(r"(?im)^\W*verdict\W*[:\-]\s*\W*(non[- ]?conclusive|inconclusive|conclusive)")
 
 
-def ai_result(event: str, state: str, msg: str = "", log: list[str] | None = None) -> None:
-    """Remembers how the last analysis of a Zabbix event ended (state, reason, AI log); the last 500 are kept."""
+def ai_result(event: str, state: str, msg: str = "", log: list[str] | None = None, secs: int = 0,
+              what: str = "") -> None:
+    """Remembers how the last analysis of a Zabbix event ended (state, reason, AI log, how long, which host);
+    the last 500 are kept."""
     with _ASK_LOCK:
-        _AI_RESULT[event] = {"state": state, "at": int(time.time()), "msg": msg[:700], "log": list(log or [])[-80:]}
+        _AI_RESULT[event] = {"state": state, "at": int(time.time()), "msg": msg[:700], "log": list(log or [])[-80:],
+                             "secs": int(secs), "what": what[:255]}
         for k in sorted(_AI_RESULT, key=lambda k: _AI_RESULT[k]["at"])[:-500]:
             _AI_RESULT.pop(k, None)
+
+
+def ai_results() -> list[dict[str, Any]]:
+    """How the remembered analyses ended, newest first, without the AI logs (hydra ai report)."""
+    with _ASK_LOCK:
+        rows = [dict(event=k, **{f: v[f] for f in ("state", "at", "msg") if f in v}, secs=v.get("secs", 0),
+                     what=v.get("what", "")) for k, v in _AI_RESULT.items()]
+    return sorted(rows, key=lambda r: r["at"], reverse=True)
 
 
 def verdict_of(text: str) -> str:

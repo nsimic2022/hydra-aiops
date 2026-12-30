@@ -32,6 +32,7 @@ from ai_queue import (
     HOLMES_MAX_PARALLEL,
     _HOLMES_SLOTS,
     _shutdown_resp,
+    ai_results,
     alert_behavior,
     ask_finished,
     ask_register,
@@ -749,7 +750,10 @@ class Handler(BaseHTTPRequestHandler):
         if not self._api_key_ok():
             return
         if not stop:
-            self._json(200, {"investigations": ai_list(), "max_run_minutes": AI_MAX_RUN_S // 60})
+            res: dict[str, Any] = {"investigations": ai_list(), "max_run_minutes": AI_MAX_RUN_S // 60}
+            if _qs(self.path).get("results") == "1":     # hydra ai report: how analyses ended, how long
+                res["results"] = ai_results()
+            self._json(200, res)
             return
         body = self._read_json(8192)
         if body is None:

@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+**AI report as a text file**
+- `hydra ai report [hours|loadtest]` writes `logs/ai-report-<…>.txt` (owner only, not in git): a summary
+  (real analyses, skipped, closed in Zabbix, verdicts, failed or stopped with why, time per analysis,
+  tools used, most analysed hosts), then every analysis with the tools it called and its full answer.
+  `loadtest` = the time of the last load test, test hosts only. Read-only.
+- The portal now remembers how long each analysis took.
+
 **Light AI mode for tests**
 - `hydra ai light on|off`: on a small CPU model the whole flow (alert → INCIDENTS → AI → report, email,
   ticket) runs without stalls; only the analysis is short. HolmesGPT's fixed part drops from about 9000

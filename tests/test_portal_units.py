@@ -806,3 +806,89 @@ class LightHolmes(unittest.TestCase):
         d, out = self.run_block({"HYDRA_AI_LIGHT": "off"})
         self.assertFalse(os.path.exists(f"{d}/etc/config.yaml"))
         self.assertNotIn("PROMPTS=intro", out)
+
+
+class AiReport(unittest.TestCase):
+    """hydra ai report: the text export of what the AI did (ai_report.py, with fake ClickHouse and portal)."""
+
+    def rows(self):
+        import light_mode
+        return [
+            {"ms": 1798621354000, "name": "High CPU", "host": "lt-web-001", "ip": "10.20.0.5", "severity": "high",
+             "event": "5001", "trigger": "77", "model": "qwen3.5:4b",
+             "tools": "zabbix_request — event.get 5001\nhydra_clickhouse_query — logs of lt-web-001\n",
+             "analysis": "## Summary\nCPU busy.\nVerdict: conclusive\n\n" + light_mode.LIGHT_NOTE,
+             "notified": "noc@example.lan"},
+            {"ms": 1798621300000, "name": "Disk full", "host": "lt-db-002", "ip": "", "severity": "warning",
+             "event": "5002", "trigger": "", "model": "qwen3.5:4b", "tools": "",
+             "analysis": "Load test: AI skipped — this alarm kind was already analysed", "notified": ""},
+            {"ms": 1798621200000, "name": "Ping", "host": "lt-sw-003", "ip": "", "severity": "high",
+             "event": "5003", "trigger": "", "model": "m", "tools": "",
+             "analysis": "_AI analysis stopped: the problem was closed in Zabbix_", "notified": ""},
+        ]
+
+    def build(self, rows, results, args=("24",)):
+        import ai_report
+        now = 1798621400
+        res = [dict(r, at=r.get("at", now - 100)) for r in results]
+        with mock.patch.object(ai_report, "_ch_query", return_value=rows) as q, \
+                mock.patch.object(ai_report, "portal_results", return_value=res), \
+                mock.patch.object(ai_report.time, "time", return_value=now), \
+                mock.patch.dict(os.environ, {"AI_LIGHT": "on", "AI_LLM_MODEL": "qwen3.5:4b"}):
+            text = ai_report.build(list(args))
+        return text, q
+
+    def test_summary_failures_and_every_analysis(self):
+        text, q = self.build(self.rows(), [
+            {"event": "5001", "state": "finished", "secs": 95, "what": "lt-web-001"},
+            {"event": "6000", "state": "failed", "secs": 1800, "what": "lt-app-009",
+             "msg": "the time limit was reached (AI_MAX_RUN_MINUTES=30)"}])
+        for part in ("HYDRA AI REPORT", "AI mode: LIGHT (test)", "Saved reports:        3", "real analyses:      1",
+                     "already analysed): 1", "closed in Zabbix first:          1",
+                     "conclusive 1, nonconclusive 0", "Light analyses:       1 of 1", "Failed or stopped:    1  (failed 1)",
+                     "Time per analysis:    median 1 min 35 s", "zabbix_request 1, hydra_clickhouse_query 1",
+                     "event 6000  lt-app-009  FAILED after 30 min 0 s", "why: the time limit was reached",
+                     "[1] ", "HIGH  lt-web-001 (10.20.0.5)  — High CPU", "verdict conclusive, took 1 min 35 s",
+                     "sent to: noc@example.lan", "what the AI looked at (2):", "      - zabbix_request — event.get 5001",
+                     "      CPU busy."):
+            self.assertIn(part, text)
+        self.assertNotIn("[2] ", text, "skipped and closed are counted, not listed as analyses")
+        sql, params = q.call_args[0]
+        self.assertIn("{t0:UInt32}", sql)
+        self.assertEqual(params["test"], 0)
+
+    def test_loadtest_only_test_hosts(self):
+        d = tempfile.mkdtemp(prefix="hydra-air-")
+        with open(f"{d}/run1.jsonl", "w", encoding="utf-8") as fh:
+            fh.write(json.dumps({"a": "start", "t": 1798620000, "run": "run1"}) + "\n")
+            fh.write(json.dumps({"a": "end", "t": 1798621000, "why": "done"}) + "\n")
+        with open(f"{d}/last-run", "w", encoding="utf-8") as fh:
+            fh.write("run1.jsonl\n")
+        import ai_report
+        with mock.patch.object(ai_report, "LOADTEST_DIR", d):
+            text, q = self.build(self.rows(), [], ("loadtest",))
+        self.assertIn("Period:  load test run1:", text)
+        self.assertEqual(q.call_args[0][1]["test"], 1)
+        self.assertIn("host LIKE 'lt-%'", q.call_args[0][0])
+
+    def test_clickhouse_down_and_no_loadtest(self):
+        text, _ = self.build(None, [])
+        self.assertIn("ClickHouse is not readable", text)
+        import ai_report
+        with mock.patch.object(ai_report, "LOADTEST_DIR", "/nonexistent"):
+            text, _ = self.build([], [], ("loadtest",))
+        self.assertIn("No load test journal yet", text)
+
+    def test_results_endpoint_and_cli(self):
+        import ai_queue
+        ai_queue.ai_result("7001", "failed", "why", ["log line"], 42, "lt-x")
+        r = next(x for x in ai_queue.ai_results() if x["event"] == "7001")
+        self.assertEqual((r["state"], r["secs"], r["what"], r["msg"]), ("failed", 42, "lt-x", "why"))
+        self.assertNotIn("log", r, "the AI log stays in the portal")
+        app = (ROOT / "config" / "portal" / "http_app.py").read_text(encoding="utf-8")
+        self.assertIn('_qs(self.path).get("results") == "1"', app)
+        cli = (ROOT / "hydra").read_text(encoding="utf-8")
+        self.assertIn("python3 -I /app/ai_report.py", cli)
+        self.assertIn('"${HYDRA_DIR}/logs/ai-report-', cli)
+        self.assertIn("umask 077", cli)
+        self.assertIn("\nlogs/\n", (ROOT / ".gitignore").read_text(encoding="utf-8"))

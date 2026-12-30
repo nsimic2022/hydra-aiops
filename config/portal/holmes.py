@@ -215,11 +215,12 @@ def ask_for_alert(payload: dict[str, Any], key: str, ctl: dict[str, Any], kind: 
             state = ("failed" if stopped.startswith("time limit") else "stopped") if stopped else \
                 ("finished" if code == 200 else "failed")
             log = (ctl.get("prog") or {}).get("log") or []
+            secs = int(time.time() - ctl["t_run"])
             if state == "finished" or ctl.get("closed"):
-                ai_result(event, state, ctl.get("stopped") or "", log)
+                ai_result(event, state, ctl.get("stopped") or "", log, secs, what or key)
             else:
                 why = diagnose(ctl, str(res.get("error") or ""))
-                ai_result(event, state, why, log)
+                ai_result(event, state, why, log, secs, what or key)
                 print(f"[hydra-portal] AI analysis {state}: {label} — why: {why}", flush=True)
                 threading.Thread(target=_after_failure, args=(event, label), name="model-check", daemon=True).start()
         # Only a real analysis is reused for the same host (not "stopped: resolved in Zabbix")
