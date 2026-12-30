@@ -117,6 +117,10 @@ ${B}Load test${N} (TEST Zabbix only, group "Hydra loadtest")
   hydra ai report loadtest  every AI analysis of the last test, as a text file
   hydra loadtest ai <n> [max]  AI analyses per alarm kind (default 3), at most max in total (60)
   hydra loadtest email <a|off>  where load test emails go
+  hydra loadtest resolve    close every open test problem
+  hydra loadtest clean      delete the test hosts from Zabbix and their rows from Hydra (asks first)
+  hydra loadtest token      save the token of the Zabbix load test user (asked hidden)
+  hydra loadtest check      only the safety checks — changes nothing (plan: what setup would create)
   hydra loadtest help       all load test commands and settings
 EOF
     ;;

@@ -493,3 +493,13 @@ class HelpCoversEveryCommand(unittest.TestCase):
         self.assertLessEqual(len(short.splitlines()), 24, "the short help must fit one screen")
         for t in re.search(r"^HELP_TOPICS=\((.*?)\)", src, re.M).group(1).split():
             self.assertIn(f"\n  {t} ", short)
+
+    def test_every_loadtest_command_in_both_helps(self):
+        src = read("hydra")
+        body = re.search(r"^cmd_loadtest\(\) \{.*?^\}", src, re.S | re.M).group(0)
+        subs = {c for line in re.findall(r"^    ([a-z|*]+)\)", body, re.M) for c in line.split("|")} - {"*", "start", "help"}
+        own = re.search(r"help\|\*\)\n      cat <<EOF\n(.*?)\nEOF", body, re.S).group(1)
+        topic = re.search(r"    loadtest\) cat <<EOF\n(.*?)\nEOF", src, re.S).group(1)
+        for name, text in (("hydra loadtest help", own), ("hydra help loadtest", topic)):
+            missing = sorted(c for c in subs if f"hydra loadtest {c}" not in text and not (c == "plan" and "plan" in text))
+            self.assertEqual(missing, [], f"{name} must list these")
