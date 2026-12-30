@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+**Load test start**
+- `hydra loadtest run` stops at once with a clear message when the test group has no test hosts yet
+  (first `hydra loadtest setup`), and shows a refusal right away instead of only in `watch`.
+
 **AI report as a text file**
 - `hydra ai report [hours|loadtest]` writes `logs/ai-report-<…>.txt` (owner only, not in git): a summary
   (real analyses, skipped, closed in Zabbix, verdicts, failed or stopped with why, time per analysis,
