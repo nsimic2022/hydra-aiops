@@ -105,7 +105,9 @@ In Zammad (as admin):
 
 * **Start / status:** `hydra status` shows Zammad; the first start takes 5–10 minutes (database, search index).
   `docker compose logs zammad-hydra-setup` lists every prepared part as `ok` or `FAILED` with the reason.
-* **Admin password:** `sudo cat secrets/zammad_admin_password; echo`.
+* **Admin password:** `sudo cat secrets/zammad_admin_password; echo`. Lost, forgotten, or the file emptied:
+  `hydra zammad admin` writes a new one to that file and sets it on the account `admin@<domain>`
+  (it also unlocks the account). Passwords that agents set themselves in Zammad are not touched.
 * **Upgrade:** change `ZAMMAD_IMAGE` in `versions.env` → `hydra update` (Zammad migrates by itself in
   `zammad-init`).
 * **Backup:** `hydra backup` includes the `zammad` database, `zammad_storage` and the event → ticket file. The

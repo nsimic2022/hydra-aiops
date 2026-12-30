@@ -80,6 +80,7 @@ ${B}Manage${N}
   hydra zabbix sync         catch up with Zabbix now (missed / resolved / ACK / suppressed)
   hydra zabbix level <lvl>  lowest Zabbix level shown in Hydra (warning, average, high …)
   hydra admin-reset         admin forgot the password set in the portal → back to secrets/
+  hydra zammad admin        Zammad: new password for admin@<domain> (secrets/zammad_admin_password)
   hydra stop                stop everything (asks for confirmation)
   hydra urls                tool web addresses
   hydra version             version (git) and date
@@ -292,6 +293,32 @@ cmd_admin_reset() {
   fi
   say "Now: hydra update   — then sign in with the password from:"
   say "  sudo cat ${HYDRA_DIR}/secrets/authelia_local_admin_password; echo"
+}
+
+# hydra zammad admin — a new password for Zammad's first admin (admin@<domain>), e.g. when it is
+# lost or the file was emptied: written to secrets/zammad_admin_password, then set on the account by
+# the starter settings (zammad-hydra-setup with HYDRA_RESET_ADMIN_PASSWORD=yes). Never printed here.
+cmd_zammad() {
+  need_env
+  case "${1:-}" in
+    admin|password|admin-password) ;;
+    *) die "Usage: hydra zammad admin   (new password for admin@<domain>)" ;;
+  esac
+  grep -qE '^HYDRA_MODULES=.*zammad' "${HYDRA_DIR}/.env" || die "Zammad is not enabled (./install.sh → option 1 → Add Zammad)."
+  local f="${HYDRA_DIR}/secrets/zammad_admin_password"
+  ( umask 077; openssl rand -hex 32 > "${f}.new" ) && chmod 644 "${f}.new" && mv -f "${f}.new" "${f}" \
+    || die "could not write ${f}"
+  ok "New password written to secrets/zammad_admin_password"
+  say "Setting it on the Zammad account (about a minute) …"
+  local out
+  out="$(dc run --rm --no-deps -e HYDRA_RESET_ADMIN_PASSWORD=yes zammad-hydra-setup 2>&1 </dev/null || true)"
+  if grep -q 'admin password reset to secrets' <<< "${out}"; then
+    ok "Done. Sign in to Zammad as admin@$(grep -m1 '^HYDRA_DOMAIN=' "${HYDRA_DIR}/.env" | cut -d= -f2) with:"
+    say "  sudo cat ${f}; echo"
+  else
+    grep -E '\[hydra-setup\]' <<< "${out}" | sed 's/^/  /'
+    die "The password was not set on the account (lines above). The new one is in secrets/ — try again: hydra zammad admin"
+  fi
 }
 
 # hydra zabbix level <level> — the lowest Zabbix level Hydra syncs (keep it equal to the
@@ -854,6 +881,7 @@ main() {
     zabbix)         cmd_zabbix "$@" ;;
     loadtest)       cmd_loadtest "$@" ;;
     admin-reset)    cmd_admin_reset ;;
+    zammad)         cmd_zammad "$@" ;;
     stop|down)      cmd_stop ;;
     urls|url)       cmd_urls ;;
     paste)          cmd_paste "$@" ;;

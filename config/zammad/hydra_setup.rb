@@ -75,12 +75,19 @@ end
 
 hydra_step('first admin') do
   email = "admin@#{DOMAIN}"
-  unless User.find_by(email: email)
+  admin = User.find_by(email: email)
+  if admin.nil? || ENV['HYDRA_RESET_ADMIN_PASSWORD'] == 'yes'
     password = hydra_secret('zammad_admin_password')
     raise 'secrets/zammad_admin_password is empty' if password.empty?
 
-    User.create!(login: email, email: email, firstname: 'Hydra', lastname: 'Admin', password: password,
-                 active: true, roles: Role.where(name: %w[Admin Agent]))
+    if admin.nil?
+      User.create!(login: email, email: email, firstname: 'Hydra', lastname: 'Admin', password: password,
+                   active: true, roles: Role.where(name: %w[Admin Agent]))
+    else
+      # "hydra zammad admin": the password from secrets/ again (also unlocks the account)
+      admin.update!(password: password, active: true, login_failed: 0)
+      hydra_log("  admin password reset to secrets/zammad_admin_password")
+    end
   end
   Setting.set('system_init_done', true)
 end

@@ -297,6 +297,17 @@ class Wiring(unittest.TestCase):
         out = subprocess.run([ruby, "-c", str(ROOT / "config/zammad/hydra_setup.rb")], capture_output=True, text=True, timeout=60)
         self.assertEqual(out.returncode, 0, out.stderr)
 
+    def test_admin_password_reset_command(self):
+        """hydra zammad admin: a new secret, set on the existing admin only when asked (never on a normal start)."""
+        cli = (ROOT / "hydra").read_text(encoding="utf-8")
+        self.assertIn("zammad)         cmd_zammad", cli)
+        body = cli[cli.index("cmd_zammad() {"):]
+        body = body[:body.index("\n}\n")]
+        self.assertIn("HYDRA_RESET_ADMIN_PASSWORD=yes", body)
+        self.assertNotIn("cat \"${f}\"", body, "the password is never printed")
+        rb = (ROOT / "config/zammad/hydra_setup.rb").read_text(encoding="utf-8")
+        self.assertIn("admin.nil? || ENV['HYDRA_RESET_ADMIN_PASSWORD'] == 'yes'", rb)
+
     def test_database_backup_and_secrets(self):
         self.assertIn("zammad", (ROOT / "config/postgres/init/10-create-databases.sh").read_text(encoding="utf-8"))
         self.assertIn("zammad_storage", (ROOT / "backup.sh").read_text(encoding="utf-8"))

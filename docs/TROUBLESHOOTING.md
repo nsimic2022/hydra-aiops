@@ -901,6 +901,7 @@ result size and time, how full the context is, and when HolmesGPT had to shorten
 - **SETTINGS tab is not shown** → only super admins see it. Sign in as the installation `admin` (or a user with the Super admin role).
 - **New user: "Incorrect username or password"** → wait 5 s (Authelia reloads users.yml) and type the password exactly as shown (copy it). Then: `hydra logs authelia | tail -20`.
 - **"users.yml is not writable"** on the Users page → `hydra update` (it sets the file owner), then try again.
+- **Zammad admin password lost** (or `secrets/zammad_admin_password` emptied) → `hydra zammad admin`, then `sudo cat secrets/zammad_admin_password; echo`.
 - **Forgot the admin password** → if it was changed in Settings → Users: `hydra admin-reset`, then `hydra update`. Then: `sudo cat /opt/hydra-aiops/secrets/authelia_local_admin_password; echo`. Portal users get a new one from **Reset** (Password column).
 
 ### 55. Inventory: import fails, or the AI does not know where the host is
