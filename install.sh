@@ -685,13 +685,15 @@ ollama_model_present() {
 list_images() {
   # shellcheck disable=SC1090
   source "${VERSIONS_FILE}"
-  grep -E '^[A-Z_]+_IMAGE=' "${VERSIONS_FILE}" | grep -vE '^(ZAMMAD_|CLICKHOUSE_|VLLM_|OLLAMA_)' | cut -d= -f2-
+  grep -E '^[A-Z_]+_IMAGE=' "${VERSIONS_FILE}" | grep -vE '^(ZAMMAD_|LLM_TUNNEL_|CLICKHOUSE_|VLLM_|OLLAMA_)' | cut -d= -f2-
   has_local clickhouse && printf '%s\n' "${CLICKHOUSE_IMAGE}"
   has_local vllm && printf '%s\n' "${VLLM_IMAGE}"
   has_local ollama && printf '%s\n' "${OLLAMA_IMAGE}"
   if has_module zammad; then
     printf '%s\n' "${ZAMMAD_IMAGE}" "${ZAMMAD_ES_IMAGE}" "${ZAMMAD_MEMCACHED_IMAGE}"
   fi
+  [[ "$(env_get LLM_TUNNEL "${LLM_TUNNEL:-off}")" == "on" ]] && printf '%s\n' "${LLM_TUNNEL_IMAGE}"
+  return 0
 }
 
 # Choice of optional modules (used in option 2 and option 1)
@@ -1026,12 +1028,18 @@ collect_configuration() {
   section "AI model (LLM)"
   local ai_choice ai_default
   ai_default="$(env_get AI_MODE external)-$(env_get AI_ENGINE vllm)"
+  [[ "$(env_get LLM_TUNNEL off)" == "on" ]] && ai_default="tunnel-vllm"
   choose ai_choice "Where does the LLM run?" "${ai_default}" \
     "Separate AI server — vLLM (recommended)|external-vllm" \
+    "Separate AI server at another site (no route) — vLLM through a tunnel|tunnel-vllm" \
     "Separate AI server — Ollama|external-ollama" \
     "Locally on the Hydra server — vLLM container (NVIDIA GPU)|local-vllm" \
     "Locally on the Hydra server — Ollama container (GPU or CPU)|local-ollama"
   AI_MODE="${ai_choice%%-*}"; AI_ENGINE="${ai_choice#*-}"
+  LLM_TUNNEL=off
+  LLM_TUNNEL_PUBLIC_HOST="$(env_get LLM_TUNNEL_PUBLIC_HOST "")"
+  LLM_TUNNEL_PORT="$(env_get LLM_TUNNEL_PORT 2222)"
+  LLM_TUNNEL_TARGET="$(env_get LLM_TUNNEL_TARGET 127.0.0.1:8000)"
   VLLM_HF_REPO="$(env_get VLLM_HF_REPO Qwen/Qwen3.6-35B-A3B)"
   VLLM_MODEL_DIR="$(hf_dir_name "${VLLM_HF_REPO}")"
   OLLAMA_MODEL="$(env_get OLLAMA_MODEL "${OLLAMA_LOCAL_DEFAULT}")"
@@ -1040,7 +1048,22 @@ collect_configuration() {
   VLLM_REASONING_PARSER="$(env_get VLLM_REASONING_PARSER qwen3)"
   VLLM_EXTRA_ARGS="$(env_get VLLM_EXTRA_ARGS "")"
 
-  if [[ "${AI_MODE}" == "external" ]]; then
+  if [[ "${AI_MODE}" == "tunnel" ]]; then
+    # The AI server connects OUT to Hydra (chisel); Hydra sees its model as llm-tunnel:18000.
+    # Everything that depends on where Hydra runs is asked here, so a move only means option 1 again.
+    AI_MODE="external"; AI_ENGINE="vllm"; LLM_TUNNEL=on
+    hint "The AI server connects to Hydra; its site's firewall needs nothing. Hydra's site: one port to this server (docs/modules/llm-tunnel.md)."
+    ask LLM_TUNNEL_PUBLIC_HOST "Address the AI server reaches Hydra at (public IP or name of Hydra's site)" \
+      "${LLM_TUNNEL_PUBLIC_HOST}" '^[A-Za-z0-9.-]+$'
+    ask LLM_TUNNEL_PORT "Port on that address, forwarded to this server (TCP)" "${LLM_TUNNEL_PORT}" "${re_port}"
+    ask LLM_TUNNEL_TARGET "The model on the AI server, as seen there (host:port)" "${LLM_TUNNEL_TARGET}" \
+      '^[A-Za-z0-9.-]+:[0-9]+$'
+    AI_LLM_BASE_URL="http://llm-tunnel:18000/v1"
+    local prev_model; prev_model="$(env_get AI_LLM_MODEL "")"
+    [[ "$(env_get LLM_TUNNEL off)" == "on" ]] || prev_model=""
+    hint "The model list is not reachable before the tunnel is up: type the name as the AI server's /v1/models shows it."
+    ask AI_LLM_MODEL "Model name" "${prev_model}" '^[^[:space:]]+$'
+  elif [[ "${AI_MODE}" == "external" ]]; then
     local ai_ip ai_port ai_port_default=8000
     [[ "${AI_ENGINE}" == "ollama" ]] && ai_port_default=11434
     ai_ip="$(env_get AI_LLM_BASE_URL "" | sed -E 's#^https?://([^:/]+).*#\1#')"
@@ -1339,6 +1362,7 @@ collect_configuration() {
     elif [[ "${OLLAMA_GPU}" == "true" ]]; then profiles+=("localollama")
     else profiles+=("localollamacpu"); fi
   fi
+  [[ "${LLM_TUNNEL:-off}" == "on" ]] && profiles+=("llmtunnel")
   COMPOSE_PROFILES="$(IFS=,; printf '%s' "${profiles[*]}")"
   HYDRA_LOCAL="$(IFS=,; printf '%s' "${locals[*]}")"
   export HYDRA_LOCAL
@@ -1521,6 +1545,13 @@ AI_LLM_BASE_URL=${AI_LLM_BASE_URL}
 AI_LLM_MODEL=${AI_LLM_MODEL}
 AI_MAX_CONTEXT=${AI_MAX_CONTEXT}
 AI_MAX_OUTPUT=${ai_max_output}
+# Tunnel to an AI server at another site (on = the AI server's chisel client connects to this
+# server; HolmesGPT uses http://llm-tunnel:18000/v1). Change these after a move, then run
+# "hydra tunnel client" again and the new script on the AI server.
+LLM_TUNNEL=${LLM_TUNNEL:-off}
+LLM_TUNNEL_PUBLIC_HOST=${LLM_TUNNEL_PUBLIC_HOST:-}
+LLM_TUNNEL_PORT=${LLM_TUNNEL_PORT:-2222}
+LLM_TUNNEL_TARGET=${LLM_TUNNEL_TARGET:-127.0.0.1:8000}
 # Local vLLM: model in models/hf/\${VLLM_MODEL_DIR}/ (Hugging Face format)
 VLLM_HF_REPO=${VLLM_HF_REPO}
 VLLM_MODEL_DIR=${VLLM_MODEL_DIR}
@@ -2119,6 +2150,24 @@ retire_automation_leftovers() {
   return 0
 }
 
+# The tunnel's chisel key (EC P-256, PEM) and its one account (users.json: may open only
+# 0.0.0.0:18000 in llm-tunnel). Created always (Compose needs the files), used only with LLM_TUNNEL=on.
+ensure_llm_tunnel_secrets() {
+  local key="${SECRETS_DIR}/llm_tunnel_key" users="${SECRETS_DIR}/llm_tunnel_users"
+  if [[ ! -s "${key}" ]]; then
+    ( umask 077; openssl ecparam -name prime256v1 -genkey -noout -out "${key}" 2>/dev/null ) \
+      || die "could not create ${key} (openssl)"
+    ok "Generated: llm_tunnel_key"
+  fi
+  if [[ ! -s "${users}" ]]; then
+    # %s is the password; the regex is passed as an argument so printf does not touch its backslashes
+    ( umask 077; printf '{"llm:%s": ["%s"]}\n' "$(openssl rand -hex 32)" '^R:0\\.0\\.0\\.0:18000$' > "${users}" ) \
+      || die "could not create ${users}"
+    ok "Generated: llm_tunnel_users"
+  fi
+  chmod 644 "${key}" "${users}"
+}
+
 # Zammad's search (Elasticsearch) needs more memory maps than the Linux default
 zammad_host_settings() {
   [[ ",${HYDRA_MODULES}," == *",zammad,"* ]] || return 0
@@ -2222,6 +2271,7 @@ option_install() {
   title "Option 1: Install and start"
   check_prerequisites
   generate_secrets
+  ensure_llm_tunnel_secrets
   HYDRA_EDIT_PASS=0
   while true; do
     collect_configuration
@@ -2463,6 +2513,10 @@ option_update() {
   _env_add_missing ZAMMAD_CUSTOMER_TAG "customer" "Zammad: Zabbix tag whose value is the organization (customer) of the host"
   _env_add_missing ZAMMAD_TEAM_TAG "team" "Zammad: Zabbix tag whose value is the group of the host"
   _env_add_missing ZAMMAD_TIMEZONE "Europe/Belgrade" "Zammad: time zone of the calendars (business hours, SLAs)"
+  _env_add_missing LLM_TUNNEL "off" "Tunnel to an AI server at another site: on | off (./install.sh → option 1 → AI model)"
+  _env_add_missing LLM_TUNNEL_PUBLIC_HOST "" "Tunnel: address the AI server reaches Hydra at (public IP of Hydra's site)"
+  _env_add_missing LLM_TUNNEL_PORT "2222" "Tunnel: TCP port on that address, forwarded to this server"
+  _env_add_missing LLM_TUNNEL_TARGET "127.0.0.1:8000" "Tunnel: the model on the AI server, as seen there"
   # 2.0 → the sync is the safety net of the direct webhook: the old default 5 becomes 1 (other values stay)
   if grep -qE '^ZABBIX_SYNC_MINUTES=5$' "${ENV_FILE}"; then
     sed -i 's/^ZABBIX_SYNC_MINUTES=5$/ZABBIX_SYNC_MINUTES=1/' "${ENV_FILE}"
@@ -2492,6 +2546,7 @@ option_update() {
   mkdir -p "${RUNTIME_DIR}"
   before_rt="$(find "${RUNTIME_DIR}" -type f -exec sha256sum {} + 2>/dev/null | sort || true)"
   generate_secrets
+  ensure_llm_tunnel_secrets
   render_templates
   after_rt="$(find "${RUNTIME_DIR}" -type f -exec sha256sum {} + 2>/dev/null | sort || true)"
   if [[ "${before_rt}" != "${after_rt}" ]]; then

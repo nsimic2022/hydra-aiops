@@ -18,6 +18,8 @@ where it is started. A level that needs a tool that is not there prints "skipped
 | security | `tests/test_security.py` | Python | networks, published ports, secrets, Traefik and Authelia rules, CSP, SQL parameters, read-only Zabbix and HolmesGPT tools, ClickHouse grants; a live portal for roles, Origin and keys |
 | logic | `tests/test_portal_units.py` | Python | units of the portal: Drain3, memory, vectors, skills, inventory, attacks, cloud relay, SMTP test |
 | loadtest | `tests/test_loadtest.py` | Python | the load test generator against a fake Zabbix; the portal's per-kind AI limit |
+| zammad | `tests/test_zammad.py` | Python | the Zammad connector against a fake Zammad: tickets, notes, customer rules, the admin reset |
+| tunnel | `tests/test_llm_tunnel.py` | Python (+ `HYDRA_TEST_CHISEL` for the real tunnel) | the AI-server tunnel: locked-down service, key and one-listener account, the AI server's script |
 | ui | `ui/tests/*.test.js` | Node | the page's logic: Markdown safety, incidents, chat, LOGS rows |
 | integration | `tests/test_integration.py` | `HYDRA_TEST_CLICKHOUSE` | schema, accounts, unusual logs, memory, the portal end to end on a real ClickHouse |
 | golden | `tests/test_golden.py` | `HYDRA_TEST_CLICKHOUSE` | every portal route with fake upstreams; the answers must stay identical to `tests/golden/portal_api.json` |

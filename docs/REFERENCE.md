@@ -239,6 +239,9 @@ After installation everything goes through the **`hydra`** command (works from a
 | `hydra 2fa code` / `hydra 2fa reset <user>` | two-factor sign-in: phone registration code, lost phone |
 | `hydra admin-reset` | the installation admin forgot the password set in the portal → back to the one in `secrets/` |
 | `hydra zammad admin` | Zammad: new password for `admin@<domain>` (lost, forgotten or the file emptied) |
+| `hydra tunnel` | tunnel to the AI server at another site: settings, fingerprint, connected or not, model test ([llm-tunnel.md](modules/llm-tunnel.md)) |
+| `hydra tunnel client` | the script to run once as root on the AI server (holds the tunnel password: copy it only there) |
+| `hydra tunnel client --save` | the same script into `~/hydra-tunnel.sh` (owner only), to copy to the AI server as a file (`scp`) |
 | `hydra loadtest …` | test Zabbix only: test hosts, random incidents and syslog, report, clean ([LOADTEST.md](LOADTEST.md)) |
 
 ### Menu

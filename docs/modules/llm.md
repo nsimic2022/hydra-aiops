@@ -14,6 +14,7 @@ the final report. Hydra talks to it only through the **OpenAI-compatible API** (
 | Local vLLM | `local` / `vllm` | container `vllm` (profile `localvllm`, NVIDIA GPU) | a Hydra server with a GPU |
 | Local Ollama, GPU | `local` / `ollama` | container `ollama` (profile `localollama`) | a Hydra server with a GPU |
 | Local Ollama, CPU | `local` / `ollama`, `OLLAMA_GPU=false` | container `ollama-cpu` (profile `localollamacpu`) | test; works, but several times slower |
+| AI server at another site, no route | `external` / `vllm`, `LLM_TUNNEL=on` | a separate server; it connects out to Hydra (`llm-tunnel`) | sites that cannot see each other, see [llm-tunnel.md](llm-tunnel.md) |
 | Cloud *(test phase only)* | `AI_CLOUD=on` on top of any of the above | through the portal relay | see [cloud-ai.md](cloud-ai.md) |
 
 The **embedding model** (`EMBED_MODEL`, default `nomic-embed-text`, about 270 MB, CPU is enough) turns rated

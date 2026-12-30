@@ -133,6 +133,7 @@ If the server console has no copy/paste, connect over SSH from a machine that ha
 63. [Load test: `hydra loadtest` refuses, or no LOAD TEST cards arrive](#63-load-test-hydra-loadtest-refuses-or-no-load-test-cards-arrive)
 64. [Cloud AI: `hydra ai cloud` fails, or analyses stop with "limit reached"](#64-cloud-ai-hydra-ai-cloud-fails-or-analyses-stop-with-limit-reached)
 65. [A password is lost: which command helps](#65-a-password-is-lost-which-command-helps)
+66. [Tunnel to the AI server: not connected, or the model does not answer](#66-tunnel-to-the-ai-server-not-connected-or-the-model-does-not-answer)
 
 ---
 
@@ -1044,3 +1045,18 @@ services stop working. There is no simple command for this: the password must al
 database itself ([CONFIGURATION.md §4](CONFIGURATION.md#4-secrets--all-secrets), "Generated DB password").
 Restoring the file from a backup (`hydra backup list`) is the easiest way back.
 
+### 66. Tunnel to the AI server: not connected, or the model does not answer
+
+Start with `hydra tunnel` on Hydra and `journalctl -u hydra-tunnel -n 30 --no-pager` on the AI server
+([llm-tunnel.md](modules/llm-tunnel.md)).
+
+| What you see | Cause | Fix |
+|---|---|---|
+| AI server log: `connection refused` / `i/o timeout` | the forward on Hydra's site firewall is missing, or allows another source | from the AI server: `timeout 10 bash -c '</dev/tcp/<public host>/<port>' && echo OPEN`; ask the network team for `LLM_TUNNEL_PUBLIC_HOST:LLM_TUNNEL_PORT` → this server, same port |
+| `hydra tunnel`: container not created / exited | `LLM_TUNNEL` off, or `hydra update` not run after option 1 | `./install.sh` → option 1 → *AI model* → *through a tunnel*; `hydra logs llm-tunnel` |
+| AI server log: `Invalid fingerprint` | Hydra's key changed (`secrets/llm_tunnel_key` new) or it reached another server | `hydra tunnel client` and run the new script on the AI server |
+| AI server log: `unable to authenticate` | the account changed (`secrets/llm_tunnel_users` new) | the same: a new script from `hydra tunnel client` |
+| Hydra log: `access to 'R:…' denied` | the AI server asks for another listener than `0.0.0.0:18000` (an old or hand-made service) | run the script from `hydra tunnel client` again |
+| Connected, but *Model does not answer* | vLLM is not running, or `LLM_TUNNEL_TARGET` is wrong | on the AI server: `curl -s http://<target>/v1/models`; fix `LLM_TUNNEL_TARGET` with option 1, new script |
+| Model answers, analyses say *model not found* | `AI_LLM_MODEL` differs from the AI server's model id | `hydra tunnel` lists the ids; type the exact one in option 1 |
+| Hydra moved (new IP, new site, other port) | the AI server still connects to the old address | option 1 with the new values, the new forward from the network team, `hydra tunnel client` → new script |

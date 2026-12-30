@@ -81,6 +81,9 @@ ${B}Manage${N}
   hydra zabbix level <lvl>  lowest Zabbix level shown in Hydra (warning, average, high …)
   hydra admin-reset         admin forgot the password set in the portal → back to secrets/
   hydra zammad admin        Zammad: new password for admin@<domain> (secrets/zammad_admin_password)
+  hydra tunnel              tunnel to the AI server at another site: status and the test of the model
+  hydra tunnel client       the script to run once on the AI server (copy it there; it has the password)
+  hydra tunnel client --save  the same script into ~/hydra-tunnel.sh (owner only), to copy as a file
   hydra stop                stop everything (asks for confirmation)
   hydra urls                tool web addresses
   hydra version             version (git) and date
@@ -318,6 +321,70 @@ cmd_zammad() {
   else
     grep -E '\[hydra-setup\]' <<< "${out}" | sed 's/^/  /'
     die "The password was not set on the account (lines above). The new one is in secrets/ — try again: hydra zammad admin"
+  fi
+}
+
+# hydra tunnel [client] — the tunnel to an AI server at another site (LLM_TUNNEL=on). Without an
+# argument: is it on, is llm-tunnel running, is the AI server connected, does the model answer
+# through it. "client": prints the script for the AI server (lib/tunnel_client.py).
+cmd_tunnel() {
+  need_env
+  local envf="${HYDRA_DIR}/.env"
+  v() { grep -E "^$1=" "${envf}" | tail -n 1 | cut -d= -f2-; }
+  if [[ "${1:-}" == "client" && "${2:-}" == "--save" ]]; then
+    # For people without copy-paste: the script goes into a file only its owner can read, and is
+    # copied to the AI server as a file (scp), never typed or shown on the screen.
+    [[ "$(v LLM_TUNNEL)" == "on" ]] || die "The tunnel is off: ./install.sh → option 1 → AI model → 'through a tunnel'."
+    local owner="${SUDO_USER:-$(id -un)}" home out
+    home="$(getent passwd "${owner}" | cut -d: -f6)"; out="${home:-/root}/hydra-tunnel.sh"
+    ( umask 077; python3 "${HYDRA_DIR}/lib/tunnel_client.py" client > "${out}" ) || die "could not make the script"
+    chown "${owner}" "${out}" 2>/dev/null || true
+    ok "Saved: ${out} (only ${owner} can read it; it holds the tunnel password)"
+    say "Copy it to the AI server as a file, e.g. from your laptop: see docs/modules/llm-tunnel.md (First start)."
+    say "Delete it here when done: rm ${out}"
+    return 0
+  fi
+  if [[ "${1:-}" == "client" ]]; then
+    [[ "$(v LLM_TUNNEL)" == "on" ]] || die "The tunnel is off: ./install.sh → option 1 → AI model → 'through a tunnel'."
+    warn "The script holds the tunnel password: copy it only to the AI server, never into a chat or a ticket."
+    say ""
+    python3 "${HYDRA_DIR}/lib/tunnel_client.py" client || die "could not make the script"
+    say ""
+    say "On the AI server, as root: paste it into a file (e.g. nano /root/hydra-tunnel.sh), then: bash /root/hydra-tunnel.sh"
+    return 0
+  fi
+  [[ -z "${1:-}" ]] || die "Usage: hydra tunnel [client [--save]]"
+  say "Tunnel to the AI server"
+  if [[ "$(v LLM_TUNNEL)" != "on" ]]; then
+    say "  off (LLM_TUNNEL=$(v LLM_TUNNEL)). On: ./install.sh → option 1 → AI model → 'through a tunnel'."
+    return 0
+  fi
+  say "  AI server reaches Hydra at: $(v LLM_TUNNEL_PUBLIC_HOST):$(v LLM_TUNNEL_PORT)  (forwarded to this server, TCP $(v LLM_TUNNEL_PORT))"
+  say "  model on the AI server:     $(v LLM_TUNNEL_TARGET)  → here http://llm-tunnel:18000/v1, model $(v AI_LLM_MODEL)"
+  say "  server key fingerprint:     $(python3 "${HYDRA_DIR}/lib/tunnel_client.py" fingerprint 2>&1)"
+  local state
+  state="$(dc ps -a --format '{{.State}} {{.Status}}' llm-tunnel 2>/dev/null </dev/null | head -n 1)"
+  say "  llm-tunnel container:       ${state:-not created (hydra update)}"
+  local sess
+  sess="$(dc logs --no-color --tail 200 llm-tunnel 2>/dev/null </dev/null | grep -E 'session#[0-9]+: (Open|Close)|Login failed|denied' | tail -n 3)"
+  if grep -q 'Open' <<< "$(tail -n 1 <<< "${sess}")"; then
+    ok "AI server connected: $(tail -n 1 <<< "${sess}" | sed -E 's/.*\(user=([^ ]+) addr=([^ ]+).*/user \1 from \2/')"
+  else
+    warn "AI server not connected now. Last events:"
+    say "${sess:-    (none yet — has the AI server run the script from 'hydra tunnel client'? Is the port open?)}" | sed 's/^/    /'
+  fi
+  local models
+  models="$(dc exec -T portal python3 -c "
+import urllib.request, json
+try:
+    d = json.load(urllib.request.urlopen('http://llm-tunnel:18000/v1/models', timeout=10))
+    print('OK ' + ', '.join(m.get('id', '?') for m in d.get('data', [])))
+except Exception as e:
+    print('NO ' + type(e).__name__ + ': ' + str(e)[:120])" 2>/dev/null </dev/null)"
+  if [[ "${models}" == OK* ]]; then
+    ok "Model answers through the tunnel: ${models#OK }"
+  else
+    warn "Model does not answer through the tunnel: ${models#NO }"
   fi
 }
 
@@ -882,6 +949,7 @@ main() {
     loadtest)       cmd_loadtest "$@" ;;
     admin-reset)    cmd_admin_reset ;;
     zammad)         cmd_zammad "$@" ;;
+    tunnel)         cmd_tunnel "$@" ;;
     stop|down)      cmd_stop ;;
     urls|url)       cmd_urls ;;
     paste)          cmd_paste "$@" ;;

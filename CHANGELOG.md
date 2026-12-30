@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+**Tunnel to an AI server at another site (optional)**
+- For an AI server that Hydra cannot reach (no route between the sites, both on the internet): the AI
+  server connects out to Hydra through an encrypted tunnel (chisel 1.12.0, MIT) and Hydra uses its model
+  as `http://llm-tunnel:18000/v1`. One port on Hydra's site firewall; nothing at the AI server's site.
+- `./install.sh` → option 1 → *AI model* → *through a tunnel* asks Hydra's public address, the port, the
+  model's address on the AI server and its name; all of them stay changeable, for when Hydra moves.
+- The server key is pinned on the AI server; the one account may only open the model's listener; the
+  container is read-only and unprivileged. Key and account are created automatically (Docker Secrets).
+- `hydra tunnel` shows the state and tests the model; `hydra tunnel client` prints the script for the AI
+  server (checked download, root-only password file, systemd service that reconnects by itself).
+
 **Rundeck and StackStorm removed**
 - Hydra collects alerts, analyses them and tells the responsible people; people fix. The optional
   automation tools are gone, and a security test keeps any such tool out.

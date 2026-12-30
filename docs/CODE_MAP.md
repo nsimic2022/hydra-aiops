@@ -673,6 +673,7 @@ Svelte 5 source in `ui/src/`, built into `config/portal/static/ui/hydra-ui.{js,c
 | `install.sh` | HYDRA AIOps — installer for the Hydra server |
 | `hydra` | hydra — commands for daily work with Hydra AIOps |
 | `lib/common.sh` | Hydra AIOps — helpers shared by install.sh, diag.sh, testlinks.sh, backup.sh, hydra |
+| `lib/tunnel_client.py` | Hydra AIOps — the tunnel to an AI server at another site: the key fingerprint and the AI server's script (hydra tunnel) |
 | `diag.sh` | Hydra AIOps — diagnostics of the whole system |
 | `testlinks.sh` | hydra test links [--ai] |
 | `backup.sh` | Hydra AIOps — backup and restore |
@@ -713,6 +714,7 @@ See [TESTING.md](TESTING.md).
 | `tests/test_browser.py` | The page in a real browser (Chromium via Playwright), demo mode, every tab: what is shown, what the buttons do, and that the browser reports no error (a CSP violation is reported as an error). Skipped when Playwright is not installed (pip install playwright && playwright install chromium). |
 | `tests/test_golden.py` | Golden test: what every portal route answers today, and what the portal sends to Zabbix, HolmesGPT, Keep and Vector. Recorded once (HYDRA_GOLDEN_UPDATE=1); every later run must give the same answers, so a cleanup or a split of the code cannot silently change or switch off a function. |
 | `tests/test_integration.py` | Against a REAL ClickHouse (started here in a temp folder) and a real portal process: schema (twice), account rights, the pattern view filled by Vector's insert-only account, unusual-log detection, memory of earlier cases, semantic vectors (with a small fake embedding server), and the portal APIs on top of it. |
+| `tests/test_llm_tunnel.py` | Hydra AIOps — the tunnel to an AI server at another site (service llm-tunnel, lib/tunnel_client.py). |
 | `tests/test_loadtest.py` | Load test generator (loadtest/) against a fake Zabbix: the safety gates refuse every unsafe token or group, only lt- hosts are ever touched, setup is repeatable, the scenario covers every alarm kind, starts small and closes everything on stop; plus the portal's per-kind AI limit. |
 | `tests/test_portal_units.py` | Portal logic without servers: unusual-log detection and its settings, Drain3 grouping, semantic memory client, memory of earlier cases, skill rules, inventory parsing. Fake ClickHouse answers are given per query; the code under test is the real code. |
 | `tests/test_security.py` | Security as agreed: read-only AI, secrets only as Docker secrets, isolated networks, SSO in front of everything, a strict CSP, typed SQL parameters, least-privilege ClickHouse accounts — checked in the files AND against a running portal (a real HTTP server on a free port, no ClickHouse needed). |

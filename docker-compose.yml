@@ -750,6 +750,35 @@ services:
       - hydra_loadtest
 
   # ===========================================================================
+  #  OPTIONAL MODULE: tunnel to the AI server at another site (profile "llmtunnel")
+  # ===========================================================================
+  #  The AI server (another site, no route between the networks) runs the chisel CLIENT and
+  #  connects OUT to this port; through that encrypted connection (SSH inside, server key pinned
+  #  by fingerprint) it offers its own port 8000 here as llm-tunnel:18000. HolmesGPT then uses
+  #  http://llm-tunnel:18000/v1. The account may open exactly that one listener (users.json).
+  llm-tunnel:
+    <<: *hardening
+    image: ${LLM_TUNNEL_IMAGE:-docker.io/jpillora/chisel:1.12.0}
+    profiles: ["llmtunnel"]
+    user: "65534:65534"
+    read_only: true
+    cap_drop: [ALL]
+    mem_limit: ${MEM_LLM_TUNNEL:-128m}
+    command: ["server", "--port", "2222", "--reverse", "--authfile", "/run/secrets/llm_tunnel_users",
+              "--keepalive", "25s"]
+    environment:
+      # a path, not the key: the key itself is a Docker secret
+      CHISEL_KEY_FILE: /run/secrets/llm_tunnel_key
+    secrets:
+      - llm_tunnel_key
+      - llm_tunnel_users
+    ports:
+      # the only port the AI server's site reaches; the firewall should let only its address in
+      - "${LLM_TUNNEL_PORT:-2222}:2222"
+    networks:
+      - hydra_edge
+
+  # ===========================================================================
   #  OPTIONAL MODULE: Zammad (profile "zammad") — helpdesk for NOC, L1, L2, L3
   # ===========================================================================
   #  Every part waits by itself (as in Zammad's own entrypoint), so "docker compose up" never
@@ -1120,6 +1149,11 @@ secrets:
   # Zammad: the first admin (admin@<domain>) and Hydra's own account (hydra@<domain>, API)
   zammad_admin_password:
     file: ./secrets/zammad_admin_password
+  # Tunnel to the remote AI server: the chisel server key and the one account (users.json)
+  llm_tunnel_key:
+    file: ./secrets/llm_tunnel_key
+  llm_tunnel_users:
+    file: ./secrets/llm_tunnel_users
   zammad_hydra_password:
     file: ./secrets/zammad_hydra_password
   pg_netbox_password:

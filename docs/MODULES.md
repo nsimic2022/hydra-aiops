@@ -44,6 +44,7 @@ portal, see [CODE_MAP.md](CODE_MAP.md), which is generated from the code.
 | Inventory | [inventory.md](modules/inventory.md) | inside `portal` | RVTools / CSV device lists: where a host is, what it runs; added to cards and AI questions |
 | NetBox | [netbox.md](modules/netbox.md) | `netbox`, `netbox-worker` or external | Source of truth for devices and IPs (optional; read-only for HolmesGPT) |
 | Reports | [superset.md](modules/superset.md) | `superset`, `superset-init` | Dashboards over ClickHouse (MTTR, AI reports, logs), read-only |
+| LLM tunnel | [llm-tunnel.md](modules/llm-tunnel.md) | `llm-tunnel` (optional) | AI server at another site with no route: it connects out to Hydra (chisel, pinned key, one-port account) |
 | Helpdesk | [zammad.md](modules/zammad.md) | `zammad-*` (optional) + `zammad_tickets.py` | Zammad for NOC, L1–L3 and customers: one ticket per incident, the AI analysis as an internal note, SLAs |
 | Operations | [operations.md](modules/operations.md) | `install.sh`, `hydra`, `backup.sh`, `diag.sh`, `testlinks.sh` | Install, update, status, backup/restore, diagnostics, `hydra paste` |
 | Tests | [tests.md](modules/tests.md) | `tests/` | `hydra selftest`: static, security, logic, load test, UI, integration, golden, browser |
@@ -57,7 +58,7 @@ of them are checked by `hydra selftest` (see [tests.md](modules/tests.md)).
 
 | # | Rule | How it is enforced |
 |---|---|---|
-| R1 | **One web entry.** Only Traefik publishes 80/443; only Vector publishes 514 and 8687 (logs). No other port is published. | compose file; security test |
+| R1 | **One web entry.** Only Traefik publishes 80/443; only Vector publishes 514 and 8687 (logs); with the optional tunnel, `llm-tunnel` publishes `LLM_TUNNEL_PORT` for the AI server. No other port is published. | compose file; security test |
 | R2 | **Identity comes only from Authelia.** Traefik removes `Remote-*` headers sent by a client. The portal, Keep, NetBox and Superset trust the headers Authelia adds. | Traefik middleware `strip-identity-headers`; networks (R8) |
 | R3 | **Nothing that writes elsewhere shares a network with what trusts identity headers.** The only such part is the load test (`hydra_loadtest`, test Zabbix only); it cannot reach the portal or Keep directly. | compose networks; security test |
 | R4 | **Hydra does not change the infrastructure.** HolmesGPT and Keep have no write access to devices, servers, Kubernetes or Zabbix. Zabbix is read with a `*.get`-only token. The AI recommends; a person acts. Hydra has no automation tool (no Rundeck, StackStorm or similar). | tokens and roles ([holmesgpt.md](modules/holmesgpt.md#rules)); toolsets `bash`/`internet` off; security test |
@@ -97,6 +98,8 @@ Direction = who opens the connection. Everything not in this table does not happ
 | portal | Keep | HTTP `/alerts/event/zabbix` | `keep_zabbix_api_key` | the sync sends Keep what the webhook missed |
 | portal | embedding model | HTTP | — | vectors for the memory |
 | portal | zammad-nginx *(optional)* | HTTP 8080 `/api/v1/` | `hydra@<domain>` + `zammad_hydra_password` | tickets, notes, customer emails |
+| holmes, portal | llm-tunnel *(optional)* | HTTP 18000 `/v1` | `llm_api_key` (if the AI server wants one) | the model of the AI server at another site |
+| AI server (other site) | llm-tunnel *(optional)* | TCP `LLM_TUNNEL_PORT` (in, through Hydra's firewall) | pinned server key + `llm_tunnel_users` | the encrypted tunnel; may open only `0.0.0.0:18000` |
 | zammad-* *(optional)* | postgres, redis, SMTP / IMAP | TCP | `pg_zammad_password`, `redis_password`, mail account | Zammad's state and mail |
 | portal | cloud LLM *(test only)* | HTTPS | `ai_cloud_key` | the cloud AI relay forwards HolmesGPT's calls |
 | portal | every component | HTTP / TCP probes | — | the map and the tiles (read-only) |
@@ -144,6 +147,7 @@ center's own networks (see TROUBLESHOOTING "Hosts in 172.17–172.31 are unreach
 | `kubeconfig` | holmes |
 | `smtp_password` | keep-api, portal, zammad-hydra-setup |
 | `zammad_admin_password`, `zammad_hydra_password` *(optional)* | zammad-hydra-setup; `zammad_hydra_password` also portal |
+| `llm_tunnel_key`, `llm_tunnel_users` *(optional)* | llm-tunnel |
 | `ldap_bind_password`, `authelia_*`, `pg_authelia_password` | authelia |
 | `pg_*_password`, `pg_superuser_password` | postgres and the one application each |
 | `redis_password` | redis, authelia, netbox, superset, Zammad |

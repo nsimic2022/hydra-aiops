@@ -37,7 +37,7 @@ CONFIG = {
     "vector": "Vector: syslog / JSON in, noise filter, sender allowlist and rate limit, batches into ClickHouse, SIEM copy",
     "zabbix": "The Zabbix webhook script for the 'Hydra Keep' media type",
 }
-SCRIPTS = ["install.sh", "hydra", "lib/common.sh", "diag.sh", "testlinks.sh", "backup.sh", "paste/cmd.sh", "tests/run.sh"]
+SCRIPTS = ["install.sh", "hydra", "lib/common.sh", "lib/tunnel_client.py", "diag.sh", "testlinks.sh", "backup.sh", "paste/cmd.sh", "tests/run.sh"]
 NONE = "(no description)"
 
 

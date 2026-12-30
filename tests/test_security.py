@@ -81,8 +81,10 @@ class Compose(unittest.TestCase):
 
     def test_only_the_edge_publishes_ports(self):
         published = {n: s.get("ports") for n, s in self.c["services"].items() if s.get("ports")}
-        self.assertEqual(set(published), {"traefik", "vector"})
+        self.assertEqual(set(published), {"traefik", "vector", "llm-tunnel"})
         self.assertEqual(sorted(published["traefik"]), ["443:443", "80:80"])
+        # the tunnel (optional, profile llmtunnel): one port, on which the AI server's client connects in
+        self.assertEqual(published["llm-tunnel"], ["${LLM_TUNNEL_PORT:-2222}:2222"])
         self.assertEqual(sorted(published["vector"]), ["514:514/tcp", "514:514/udp", "8687:8687/tcp"])
 
     def test_secrets_are_files_from_secrets_dir(self):

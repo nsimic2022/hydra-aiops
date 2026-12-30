@@ -118,6 +118,10 @@ when option 1 rewrites the file. After editing `.env` by hand: `hydra update`.
 | `AI_ALERT_MODE` | *(empty)* | automatic and manual alert analyses: `fast` (no planning phase — fewer, shorter steps) or `deep`; empty = `fast` on a local CPU model, `deep` otherwise |
 | `AI_MAX_RUN_MINUTES` | `30` | one AI investigation (chat, alert or test) is stopped after this many minutes, so a stuck question never keeps the model busy; `hydra ai` shows what is running |
 | `ALERT_DEDUP_MINUTES` | `15` | during alert storms the same host is investigated at most once in this many minutes (the same analysis is reused) |
+| `LLM_TUNNEL` | `off` | `on` = the AI server is at another site and connects out to Hydra through the tunnel; `AI_LLM_BASE_URL` is then `http://llm-tunnel:18000/v1` ([llm-tunnel.md](modules/llm-tunnel.md)) |
+| `LLM_TUNNEL_PUBLIC_HOST` | *(empty)* | tunnel: address the AI server reaches Hydra at (public IP or name of Hydra's site) |
+| `LLM_TUNNEL_PORT` | `2222` | tunnel: TCP port on that address, forwarded to this server (published here with the same number) |
+| `LLM_TUNNEL_TARGET` | `127.0.0.1:8000` | tunnel: the model on the AI server, as the AI server sees it |
 
 ### Cloud AI (test phase only)
 Set with `hydra ai cloud` and switched back with `hydra ai local`. HolmesGPT then calls the portal at
@@ -285,6 +289,7 @@ All versions are fixed (no `latest`). Changed **manually**, followed by `hydra u
 | `CLICKHOUSE_IMAGE` | `clickhouse/clickhouse-server:26.8` | local ClickHouse only |
 | `VLLM_IMAGE` | `vllm/vllm-openai:v0.32.0` | local vLLM only (~10 GB, x86_64 + NVIDIA) |
 | `OLLAMA_IMAGE` | `ollama/ollama:0.40.19` | local Ollama only |
+| `LLM_TUNNEL_IMAGE` | `docker.io/jpillora/chisel:1.12.0` | tunnel to an AI server at another site only; upgrade together with `CHISEL_VERSION` / `CHISEL_SHA256` in `lib/tunnel_client.py` |
 
 > Read the release notes before upgrading. Keep and HolmesGPT are the most sensitive:
 > API names and configuration formats change.
@@ -320,6 +325,8 @@ All versions are fixed (no `latest`). Changed **manually**, followed by `hydra u
 | `ch_writer_password` | vector | ClickHouse `hydra_writer` |
 | `ch_rating_password` | portal | ClickHouse `hydra_rating` (INSERT only into `hydra.ai_ratings`) |
 | `authelia_local_admin_password` | authelia (hash only in `runtime/authelia/users.yml`) | local admin until AD is connected |
+| `llm_tunnel_key` | llm-tunnel | the tunnel server's key (EC P-256); its fingerprint is pinned in the AI server's service — a new key needs a new `hydra tunnel client` script |
+| `llm_tunnel_users` | llm-tunnel | the tunnel's one account (`llm:<password>`, may open only `0.0.0.0:18000`); copied to the AI server by the `hydra tunnel client` script |
 | `ch_admin_password` | clickhouse (local) | administrator `default` of the local ClickHouse; used only by install.sh and backup.sh |
 
 ### Entered by the user
@@ -357,6 +364,7 @@ All versions are fixed (no `latest`). Changed **manually**, followed by `hydra u
 | `localvllm` | vllm | LLM on the Hydra server, vLLM + NVIDIA GPU |
 | `localollama` | ollama | LLM on the Hydra server, Ollama + NVIDIA GPU |
 | `localollamacpu` | ollama-cpu | LLM on the Hydra server, Ollama without a GPU |
+| `llmtunnel` | llm-tunnel | AI server at another site, through the tunnel (`LLM_TUNNEL=on`) |
 
 At most one of the three LLM profiles is enabled. All of them are on the `hydra_data` network
 under the same name `llm`, so HolmesGPT and the portal do not depend on the choice.
@@ -388,6 +396,7 @@ Ports open on the Hydra server:
 | 443/tcp | Traefik | users, Zabbix (webhook) |
 | 514/udp, 514/tcp | Vector | network devices, servers (syslog) — optional allowlist `LOG_SOURCE_CIDRS` |
 | 8687/tcp | Vector | applications (JSON logs over HTTP) — same allowlist |
+| `LLM_TUNNEL_PORT`/tcp (2222) | llm-tunnel *(only with `LLM_TUNNEL=on`)* | the AI server at another site (allow only its address on the firewall) |
 
 Ports 8688/8689 (Vector) are reachable only inside Docker (Keep → Vector) and require a password
 (`secrets/vector_ingest_password`, written into the Keep workflows).
