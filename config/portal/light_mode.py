@@ -6,9 +6,10 @@ same (alert → INCIDENTS → AI → report, email, ticket); only the analysis i
 
 * HolmesGPT (holmes-entrypoint.sh) keeps only the Zabbix and ClickHouse tools, cuts every tool answer and
   allows at most AI_LIGHT_STEPS model calls;
-* the portal replaces Keep's long question with this short one: the alert facts, one inventory line and
-  the light skill (at most two tool calls, a three-part answer). Memory hints and the skill catalog are
-  left out.
+* the portal replaces Keep's long question with this short one: the alert facts, one inventory line, the
+  host's history in a few lines (host_history.py: repeats, flapping, the earlier conclusion, other hosts
+  at the same time) and the light skill (at most two tool calls, a three-part answer). The skill catalog
+  and the longer memory section are left out.
 
 Off (default) = everything exactly as before. Meant for tests and demos, not for production analyses.
 """
@@ -56,7 +57,7 @@ If a tool fails, do not retry: answer with what you have.
 
 Answer in English, short, exactly in this format:
 ## Summary
-(1-2 sentences)
+(1-2 sentences; with a History section: say if it repeats, flaps or is part of a wider problem)
 ## Most likely cause
 (one line + confidence: high / medium / low)
 ## What to check
@@ -64,8 +65,9 @@ Answer in English, short, exactly in this format:
 Verdict: conclusive or nonconclusive (last line)"""
 
 
-def light_question(fields: dict[str, Any], inventory_line: str = "") -> str:
-    """The short alert question (instead of Keep's long one): the alert facts and the light skill."""
+def light_question(fields: dict[str, Any], inventory_line: str = "", history: str = "") -> str:
+    """The short alert question (instead of Keep's long one): the alert facts, the host's history
+    (host_history.py, compact) and the light skill."""
     host = _clean(fields.get("host"), 255)
     event = _clean(fields.get("event"), 32)
     lines = ["You are an L2/L3 assistant with read-only access. Explain this Zabbix alert briefly.",
@@ -78,7 +80,7 @@ def light_question(fields: dict[str, Any], inventory_line: str = "") -> str:
         lines.append(f"- Zabbix trigger ID: {_clean(fields.get('trigger'), 32)}")
     if inventory_line:
         lines.append(f"- Inventory: {_clean(inventory_line, 300)}")
-    return "\n".join(lines) + "\n\n" + light_skill(host, event)
+    return "\n".join(lines) + ("\n\n" + history if history else "") + "\n\n" + light_skill(host, event)
 
 
 def mark(result: dict[str, Any]) -> dict[str, Any]:

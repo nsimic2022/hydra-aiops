@@ -304,7 +304,14 @@ class PortalGate(unittest.TestCase):
         loadtest_gate._TAKEN.clear()
         loadtest_gate._STATE.update(total=0, last=0.0)
 
+    def test_per_kind_default_three_so_repeats_are_analysed(self):
+        for n in range(3):
+            self.assertTrue(loadtest_gate.take(f"Interface Gi1/0/{n}: Link down", now=90 + n))
+        self.assertFalse(loadtest_gate.take("Interface Gi1/0/9: Link down", now=95))      # 4th of the kind
+
     def test_one_per_kind(self):
+        os.environ["LOADTEST_AI_PER_KIND"] = "1"
+        self.addCleanup(os.environ.pop, "LOADTEST_AI_PER_KIND", None)
         self.assertTrue(loadtest_gate.take("Interface Gi1/0/24: Link down", now=100))
         self.assertFalse(loadtest_gate.take("Interface Gi1/0/7: Link down", now=101))     # same kind
         self.assertTrue(loadtest_gate.take("Service nginx is not running", now=102))
@@ -349,3 +356,32 @@ class Wiring(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class SkippedAnswer(unittest.TestCase):
+    """A skipped load test alert says why, which alerts of its kind the AI analysed, and the host's history."""
+
+    def setUp(self):
+        loadtest_gate._TAKEN.clear()
+        loadtest_gate._WHO.clear()
+        loadtest_gate._STATE.update(total=0, last=0.0)
+
+    def test_names_the_analysed_alarms_and_same_host(self):
+        with mock.patch.dict(os.environ, {"LOADTEST_AI_PER_KIND": "2"}):
+            self.assertTrue(loadtest_gate.take("Kubernetes node is NotReady", now=1000, event="11", host="lt-k8s-0001"))
+            self.assertTrue(loadtest_gate.take("Kubernetes node is NotReady", now=1060, event="12", host="lt-k8s-0011"))
+            self.assertFalse(loadtest_gate.take("Kubernetes node is NotReady", now=1120, event="13", host="lt-k8s-0011"))
+            a = loadtest_gate.skipped_answer("Kubernetes node is NotReady", "lt-k8s-0011",
+                                             "## History (Hydra's records, facts — not rated)\n- This alert on lt-k8s-0011: 1 earlier time"
+                                             "\nSay in the Summary whether this is a repeat")["analysis"]
+        self.assertTrue(a.startswith("Load test: AI skipped — the AI already analysed 2 alarm(s) of this kind"))
+        self.assertIn("- event 11 on lt-k8s-0001, 00:16 UTC\n", a)
+        self.assertIn("- event 12 on lt-k8s-0011, 00:17 UTC — SAME HOST", a)
+        self.assertIn("Hydra's history of this host:\n- This alert on lt-k8s-0011: 1 earlier time", a)
+        self.assertNotIn("Say in the Summary", a)
+        self.assertIn("Re-analyze runs it now.", a)
+
+    def test_failed_analysis_frees_its_place(self):
+        self.assertTrue(loadtest_gate.take("Ping", now=10, event="1", host="h1"))
+        loadtest_gate.give_back("Ping", "1")
+        self.assertEqual(loadtest_gate._WHO["ping"], [])

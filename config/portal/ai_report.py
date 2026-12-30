@@ -23,6 +23,7 @@ from typing import Any
 sys.path.insert(0, "/app")
 from ai_queue import verdict_of  # noqa: E402
 from core import _ch_query, read_secret  # noqa: E402
+from host_history import HISTORY_MARK  # noqa: E402
 from light_mode import LIGHT_NOTE, light_on, light_steps  # noqa: E402
 
 ENV = os.environ.get
@@ -147,6 +148,12 @@ def build(args: list[str]) -> str:
     w(f"  stopped, problem closed in Zabbix first:          {kinds['closed']}")
     w(f"Verdict:              conclusive {verdicts['conclusive']}, nonconclusive {verdicts['nonconclusive']}, "
       f"no verdict line {verdicts['none']}")
+    known = [r for r in real if HISTORY_MARK in str(r["analysis"])]
+    repeats = sum(1 for r in known if "repeat —" in str(r["analysis"]))
+    flaps = sum(1 for r in known if ", flapping" in str(r["analysis"]))
+    wide = sum(1 for r in known if "other hosts alerted" in str(r["analysis"]))
+    w(f"Recognized by Hydra: {len(known)} of {len(real)} analyses had history — repeats {repeats} "
+      f"(flapping {flaps}), other hosts at the same time {wide}")
     light = sum(1 for r in real if LIGHT_NOTE in str(r["analysis"]))
     if light:
         w(f"Light analyses:       {light} of {len(real)}")
@@ -186,6 +193,9 @@ def build(args: list[str]) -> str:
           + (f" ({r['ip']})" if r["ip"] else "") + f"  — {r['name']}")
         w(f"    event {r['event'] or '-'}, trigger {r['trigger'] or '-'}, model {r['model'] or '-'}, "
           f"verdict {verdict_of(str(r['analysis'])) or 'none'}" + (f", took {fmt_s(int(took))}" if took else ""))
+        hist = next((ln.strip() for ln in str(r["analysis"]).splitlines() if ln.strip().startswith(HISTORY_MARK)), "")
+        if hist:
+            w("    RECOGNIZED: " + hist[len(HISTORY_MARK):].strip(" _"))
         if r["notified"]:
             w(f"    sent to: {r['notified']}")
         calls = [x.strip() for x in str(r["tools"]).splitlines() if x.strip()]

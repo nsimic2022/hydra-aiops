@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+**Memory without ratings, host history, day-long load tests**
+- Before every analysis (full and light mode) the portal adds the host's history from ClickHouse: the same
+  alert in the last 24 h (how often, flapping), the earlier analysis and its conclusion, other alerts on the
+  host, other hosts alerted within 5 minutes (shared cause). Hydra adds a "Hydra history" line to the report;
+  `hydra ai report` marks those analyses RECOGNIZED and counts them.
+- The memory of earlier cases uses every analysis, rated or not; ratings only weigh them (right, wrong, not
+  rated). Every analysis becomes a vector within minutes (semantic memory), not only rated ones.
+- Load test: up to 24 h (`hydra loadtest run 1440`), 3 AI analyses per alarm kind by default,
+  `hydra loadtest ai <per kind> <total>`; the settings now really reach the portal. A skipped alert now says
+  which alerts of its kind were analysed (event, host, same host marked) and shows the host's history.
+
 **Load test start**
 - `hydra loadtest run` stops at once with a clear message when the test group has no test hosts yet
   (first `hydra loadtest setup`), and shows a refusal right away instead of only in `watch`.

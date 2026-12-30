@@ -16,6 +16,7 @@ import urllib.request
 from typing import Any
 
 import zammad_tickets
+from host_history import add_footer as history_footer, facts as history_facts, section as history_section
 from light_mode import light_on, light_question, mark as light_mark
 
 from ai_queue import (
@@ -141,22 +142,27 @@ def reanalyze(event: str, who: str, skill: str = "") -> dict[str, Any]:
         ctl = new_ctl()
         threading.Thread(target=watchdog, args=(ctl,), name="reanalyze-guard", daemon=True).start()
         light = light_on()
+        hist = history_facts(event, d["host"], d["name"])
         if light:
             # Light AI mode (tests): the same short question as for a new alert (light_mode.py)
             fields = {"name": d["name"], "host": d["host"], "ip": d["ip"], "severity": d.get("severity", ""),
                       "time": d.get("first", ""), "event": event, "trigger": d.get("trigger", "")}
-            payload: dict[str, Any] = {"ask": light_question(fields, inventory_index().card_line(d["host"], d["ip"]))}
+            payload: dict[str, Any] = {"ask": light_question(fields, inventory_index().card_line(d["host"], d["ip"]),
+                                                             history_section(hist, d["host"], compact=True))}
         else:
             ctx = inventory_context(d["host"], d["ip"])
             hint, _found = skill_hint(alert_facts(d["host"], d["ip"], event, d["name"]), skill)
             mem = memory_for(event, d["host"], d["name"])
-            payload = {"ask": alert_prompt(d) + "".join(f"\n\n{x}" for x in (ctx, hint, mem) if x)}
+            hs = history_section(hist, d["host"])
+            payload = {"ask": alert_prompt(d) + "".join(f"\n\n{x}" for x in (ctx, hint, mem, hs) if x)}
         if alert_behavior():
             payload["behavior_controls"] = alert_behavior()
         code, res = ask_for_alert(payload, "", ctl, "alert", event, d["host"].lower())
         ctl["done"].set()
         if light and code == 200:
             res = light_mark(res)
+        if code == 200:
+            res = history_footer(res, hist)
         if code == 200 and not ctl.get("stopped"):
             try:
                 _archive_report(d, res, who)

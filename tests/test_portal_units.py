@@ -892,3 +892,78 @@ class AiReport(unittest.TestCase):
         self.assertIn('"${HYDRA_DIR}/logs/ai-report-', cli)
         self.assertIn("umask 077", cli)
         self.assertIn("\nlogs/\n", (ROOT / ".gitignore").read_text(encoding="utf-8"))
+
+
+class HostHistory(unittest.TestCase):
+    """host_history.py: what Hydra already saw on a host, without any rating."""
+
+    NOW = 1798621400
+
+    def fake(self, sql, params):
+        if "FROM hydra.alert_events" in sql and "GROUP BY zabbix_event_id" in sql:
+            t = self.NOW
+            return [{"ev": "1", "name": "High CPU", "at": t - 600, "same_kind": 1},
+                    {"ev": "2", "name": "High CPU", "at": t - 1500, "same_kind": 1},
+                    {"ev": "3", "name": "High CPU", "at": t - 3000, "same_kind": 1},
+                    {"ev": "4", "name": "Disk full", "at": t - 7200, "same_kind": 0}]
+        if "min(event_time) AS at FROM" in sql:
+            return [{"at": self.NOW - 60}]
+        if "INTERVAL 5 MINUTE" in sql:
+            return [{"host": "sw-01", "name": "Interface Gi1/0/1 down", "at": self.NOW - 90},
+                    {"host": "web02", "name": "Ping", "at": self.NOW - 30}]
+        if "FROM hydra.ai_reports" in sql:
+            return [{"ev": "1", "at": self.NOW - 500, "rating": 0,
+                     "analysis": "## Summary\nA backup job filled the CPU.\nVerdict: conclusive"}]
+        return []
+
+    def facts(self):
+        import host_history
+        with mock.patch.object(host_history, "_ch_query", side_effect=self.fake):
+            return host_history.facts("5001", "web01", "High CPU", now=self.NOW)
+
+    def test_facts_and_sections(self):
+        import host_history
+        f = self.facts()
+        self.assertEqual((f["repeats"], f["flapping"], len(f["near"])), (3, True, 2))
+        self.assertEqual(f["last_analysis"]["rating"], 0)
+        full = host_history.section(f, "web01")
+        for part in ("## History (Hydra's records, facts — not rated)", "3 earlier time(s) in the last 24 h",
+                     "it FLAPS", "Earlier analysis of it (8 min ago, event 1, not rated): A backup job filled the CPU.",
+                     "Other alerts on web01 in 24 h: Disk full ×1", "2 other host(s) got alerts too (sw-01: Interface",
+                     "Say in the Summary whether this is a repeat"):
+            self.assertIn(part, full)
+        compact = host_history.section(f, "web01", compact=True)
+        self.assertNotIn("Other alerts", compact)
+        self.assertLess(len(compact) // 4, 200)
+        self.assertEqual(host_history.footer(f), "_Hydra history: repeat — 4th time in 24 h on this host, flapping; "
+                                                 "earlier analysis: event 1; 2 other hosts alerted within 5 min._")
+
+    def test_footer_only_on_real_analyses_and_once(self):
+        import host_history
+        f = self.facts()
+        r = host_history.add_footer({"analysis": "## Summary\nx"}, f)
+        self.assertTrue(r["analysis"].endswith("within 5 min._"))
+        self.assertEqual(host_history.add_footer(r, f), r)
+        for text in ("_AI analysis stopped: closed in Zabbix_", "Load test: AI skipped — kind analysed"):
+            self.assertEqual(host_history.add_footer({"analysis": text}, f)["analysis"], text)
+
+    def test_off_and_first_time(self):
+        import host_history
+        with mock.patch.dict(os.environ, {"HOST_HISTORY": "off"}):
+            self.assertEqual(host_history.facts("1", "web01", "x"), {})
+        with mock.patch.object(host_history, "_ch_query", return_value=None):
+            self.assertEqual(host_history.facts("1", "web01", "x"), {}, "ClickHouse down: no section, no error")
+        with mock.patch.object(host_history, "_ch_query", return_value=[]):
+            f = host_history.facts("1", "web01", "x", now=self.NOW)
+        self.assertIn("first time in the last 24 h", host_history.section(f, "web01"))
+        self.assertEqual(host_history.footer(f), "")
+
+    def test_both_modes_use_it(self):
+        app = (ROOT / "config" / "portal" / "http_app.py").read_text(encoding="utf-8")
+        self.assertIn('hist = history_facts(event, inv_host or dedup, lt_name) if kind == "alert" else {}', app)
+        self.assertIn("history_section(hist, inv_host or dedup, compact=True)", app)
+        self.assertIn("hs = history_section(hist, inv_host or dedup)", app)
+        self.assertIn("result = history_footer(result, hist)", app)
+        import light_mode
+        q = light_mode.light_question({"host": "web01", "event": "1"}, "", "## History (Hydra's records)\n- x")
+        self.assertLess(q.index("## History"), q.index("Light skill"))

@@ -17,6 +17,7 @@ import inventory as inv_mod   # inventory.py next to this file (RVTools / device
 import skills_store           # skills_store.py: skill editor (Settings → Skills)
 import semantic               # semantic.py: embedding model client (semantic memory of earlier cases)
 from loadtest_gate import give_back as lt_give_back, is_loadtest, skipped_answer, take as lt_take
+from host_history import add_footer as history_footer, facts as history_facts, section as history_section
 from light_mode import light_on, light_question, mark as light_mark
 import llm_relay              # llm_relay.py: cloud AI relay with a request brake (test phase only)
 from zabbix_events import MAX_BODY as WEBHOOK_MAX_BODY, webhook_event
@@ -549,21 +550,30 @@ class Handler(BaseHTTPRequestHandler):
             self._json(400, {"error": "ask is required"})
             return
         lt_name = str(body.get("hydra_alert") or "")
-        if loadtest and not lt_take(lt_name):
+        if loadtest and not lt_take(lt_name, event=event, host=inv_host or dedup):
             # Load test: this alarm kind was already analysed — answer at once, the model stays free
             if run_async:
                 self._json(202, {"accepted": True, "analysis": "load test: skipped"})
-                threading.Thread(target=finish, args=(info, 200, skipped_answer(lt_name), True),
+                who = inv_host or dedup
+
+                def report_skipped() -> None:
+                    # Hydra's history of the host goes into the skipped answer (no AI; looked up here, not in the request)
+                    hs = history_section(history_facts(event, who, lt_name), who, compact=True)
+                    finish(info, 200, skipped_answer(lt_name, who, hs), True)
+                threading.Thread(target=report_skipped,
                                  name="alert-report", daemon=True).start()
             else:
-                self._json(200, skipped_answer(lt_name))
+                self._json(200, skipped_answer(lt_name, inv_host or dedup))
             return
         light = kind == "alert" and light_on()
+        # Pipeline stage "History": what Hydra already saw on this host (no ratings needed; both modes)
+        hist = history_facts(event, inv_host or dedup, lt_name) if kind == "alert" else {}
         if light:
             # Light AI mode (tests): the short question with the light skill instead of Keep's long one;
-            # no memory hints and no skill catalog (light_mode.py)
+            # the history in a few lines, no skill catalog (light_mode.py)
             body.pop("hydra_alert", None)
-            body["ask"] = light_question(info, inventory_index().card_line(inv_host, inv_ip))
+            body["ask"] = light_question(info, inventory_index().card_line(inv_host, inv_ip),
+                                         history_section(hist, inv_host or dedup, compact=True))
         elif kind == "alert":
             # Pipeline stage "Inventory": where the host lives, neighbours with open alerts
             ctx = inventory_context(inv_host, inv_ip)
@@ -581,6 +591,9 @@ class Handler(BaseHTTPRequestHandler):
             mem = memory_for(event, inv_host, alert_name)
             if mem:
                 body["ask"] = str(body["ask"]).rstrip() + "\n\n" + mem
+            hs = history_section(hist, inv_host or dedup)
+            if hs:
+                body["ask"] = str(body["ask"]).rstrip() + "\n\n" + hs
         if "behavior_controls" not in body and alert_behavior():
             body["behavior_controls"] = alert_behavior()
         ctl = new_ctl()
@@ -591,9 +604,11 @@ class Handler(BaseHTTPRequestHandler):
             ctl["done"].set()
             if light and code == 200:
                 result = light_mark(result)
+            if code == 200:
+                result = history_footer(result, hist)
             if loadtest:
                 if code != 200:
-                    lt_give_back(lt_name)
+                    lt_give_back(lt_name, event)
                 result = dict(result, mail="yes")
             return code, result
 

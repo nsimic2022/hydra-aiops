@@ -44,9 +44,15 @@ portal under load. Use it on a test Zabbix only. Several safety checks make it r
     days and skips devices with less than a day of logs. Let the test hosts send logs for a day or two (a long
     run, or two runs on different days) before you expect those two; on a first short run that is normal.
 * **AI:** the slow local model cannot analyse hundreds of alerts. The portal therefore sends only the
-  **first alert of each alarm kind** to the AI (`LOADTEST_AI_PER_KIND=1`), at most 60 in a test. The
-  others get a short "Load test: AI skipped" answer at once. Every High/Disaster kind (48) is still
-  analysed once. Real alerts are never limited.
+  **first three alerts of each alarm kind** to the AI (`LOADTEST_AI_PER_KIND=3`), at most 60 in a test
+  (`hydra loadtest ai <per kind> <total>` changes both). The others get a short "Load test: AI skipped"
+  answer at once. Three per kind means the AI also sees repeats and flapping, with the host's history
+  (below). Real alerts are never limited.
+* **History and memory:** every alert and every analysis is stored in ClickHouse; before each analysis
+  the portal adds what Hydra already saw on that host (repeats, flapping, the earlier conclusion, other
+  hosts at the same time — no ratings needed), and every analysis becomes a vector for the semantic
+  memory. `hydra ai report loadtest` shows, per analysis, what was **RECOGNIZED**. For a day-long test:
+  `hydra loadtest run 1440`.
 * **Email:**
   * Load test alarms get their **own Keep workflow**. Their emails go only to the address set with
     `hydra loadtest email <address>`, and none of them reach the L2/L3 list.
@@ -128,14 +134,14 @@ Put these in `.env`; `hydra update` keeps them. They apply to the next `hydra lo
 | Setting | Default | Meaning |
 |---|---|---|
 | `LOADTEST_HOSTS` | 1200 | test hosts (max 3000); run `hydra loadtest setup` after changing it |
-| `LOADTEST_MINUTES` | 120 | how long a run lasts (max 480) |
+| `LOADTEST_MINUTES` | 120 | how long a run lasts (max 1440 = 24 h); one run: `hydra loadtest run 1440` |
 | `LOADTEST_START_OPEN` | 20 | open problems right at the start |
 | `LOADTEST_PEAK_OPEN` | 150 | open problems at the peak (max 400) |
 | `LOADTEST_RAMP_MINUTES` | 60 | minutes from START to PEAK |
 | `LOADTEST_NEW_PER_MIN` | 30 | new problems a minute at most |
 | `LOADTEST_LOGS_PER_SEC` | 40 | background syslog lines a second (max 500) |
 | `LOADTEST_SEED` | — | the same number gives the same run again |
-| `LOADTEST_AI_PER_KIND` | 1 | alerts of one kind that go to the AI (0 = none) |
+| `LOADTEST_AI_PER_KIND` | 3 | alerts of one kind that go to the AI (0 = none); `hydra loadtest ai` |
 | `LOADTEST_AI_MAX` | 60 | AI analyses in one test at most |
 | `LOADTEST_ZABBIX_URL` | `ZABBIX_API_URL` | another test Zabbix, if needed |
 

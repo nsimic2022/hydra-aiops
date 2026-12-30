@@ -1,5 +1,6 @@
 """Hydra portal — memory: Ratings and the memory of earlier cases: stars and notes go to hydra.ai_ratings; for a new alert the
-rated analyses of the same kind (and, with vectors, of a similar meaning) become hints or warnings for the AI."""
+earlier analyses of the same kind (and, with vectors, of a similar meaning) become hints for the AI — every analysis, rated
+or not; a rating only says how far to trust it (correct, wrong, not rated)."""
 from __future__ import annotations
 
 import base64
@@ -54,32 +55,37 @@ def save_rating(event_id: str, rating: int, host: str, alert_name: str, user: st
 
 
 # -----------------------------------------------------------------------------
-# Memory of earlier cases: analyses of the same (or the same kind of) alert that engineers rated.
-# Correct ones (4–5 stars) go into the AI question as hints, wrong ones (1–2) as a warning, and the
-# engineer's note ("what was really wrong / what fixed it") with them. Nothing is trained: it is
-# a lookup in hydra.ai_reports + hydra.ai_ratings. AI_MEMORY=off turns it off.
+# Memory of earlier cases: analyses of the same (or the same kind of) alert — EVERY analysis Hydra
+# stored, rated or not. A rating only says how far to trust one: correct ones (4–5 stars) are hints,
+# wrong ones (1–2) a warning, not rated ones an earlier conclusion to check; the engineer's note
+# ("what was really wrong / what fixed it") goes with them. Nothing is trained: it is a lookup in
+# hydra.ai_reports (+ hydra.ai_ratings when there is one). AI_MEMORY=off turns it off.
 # -----------------------------------------------------------------------------
 MEMORY_DAYS = 365
+# Reports that are not analyses (the load test limit skipped it, or Zabbix closed the problem first)
+_REAL_ANALYSIS = ("NOT startsWith(ai_analysis, 'Load test: AI skipped') "
+                  "AND NOT match(ai_analysis, '^_?AI analysis (stopped|skipped):')")
 _MEMORY_SQL = """
 SELECT r.ev AS ev, r.h AS host, r.nm AS name, toUnixTimestamp(r.made) AS at, r.txt AS analysis,
        rt.stars AS rating, rt.note AS comment, rt.who AS rated_by, toUnixTimestamp(rt.last_rated) AS rated_at
 FROM
 (
+    SELECT zabbix_event_id AS ev, argMax(host, created_at) AS h, argMax(alert_name, created_at) AS nm,
+           max(created_at) AS made, substring(argMax(ai_analysis, created_at), 1, 3000) AS txt
+    FROM hydra.ai_reports
+    WHERE created_at > now() - INTERVAL {days:UInt16} DAY AND zabbix_event_id != {event:String} AND zabbix_event_id != ''
+      AND replaceRegexpAll(lower(alert_name), '\\\\d+', '#') = replaceRegexpAll(lower({name:String}), '\\\\d+', '#')
+      AND """ + _REAL_ANALYSIS + """
+    GROUP BY zabbix_event_id
+) AS r
+LEFT JOIN
+(
     SELECT zabbix_event_id AS ev, argMax(rating, rated_at) AS stars, argMax(comment, rated_at) AS note,
            argMax(rated_by, rated_at) AS who, max(rated_at) AS last_rated
     FROM hydra.ai_ratings WHERE rated_at > now() - INTERVAL {days:UInt16} DAY AND zabbix_event_id != {event:String}
     GROUP BY zabbix_event_id
-) AS rt
-INNER JOIN
-(
-    SELECT zabbix_event_id AS ev, argMax(host, created_at) AS h, argMax(alert_name, created_at) AS nm,
-           max(created_at) AS made, substring(argMax(ai_analysis, created_at), 1, 3000) AS txt
-    FROM hydra.ai_reports
-    WHERE created_at > now() - INTERVAL {days:UInt16} DAY AND zabbix_event_id != {event:String}
-      AND replaceRegexpAll(lower(alert_name), '\\\\d+', '#') = replaceRegexpAll(lower({name:String}), '\\\\d+', '#')
-    GROUP BY zabbix_event_id
-) AS r ON r.ev = rt.ev
-ORDER BY (lower(r.h) = lower({host:String})) DESC, rt.last_rated DESC
+) AS rt ON rt.ev = r.ev
+ORDER BY (lower(r.h) = lower({host:String})) DESC, (rt.stars > 0) DESC, r.made DESC
 LIMIT 30
 FORMAT JSON
 """
@@ -131,14 +137,16 @@ def semantic_rows(event: str, host: str, alert_name: str) -> list[dict[str, Any]
 
 
 def similar_cases(event: str, host: str, alert_name: str) -> list[dict[str, Any]]:
-    """Up to 3 confirmed and 2 wrong earlier analyses: first the same kind of alert (same name, numbers
-    ignored; same host first), then cases that mean the same (semantic memory, if the model is there)."""
+    """Up to 3 confirmed, 2 wrong and 2 not rated earlier analyses: first the same kind of alert (same name,
+    numbers ignored; same host first), then cases that mean the same (semantic memory, if the model is there).
+    No rating is needed: a rating only tells the AI how far to trust a case."""
     if not memory_on() or not alert_name.strip():
         return []
     rows = _ch_query(_MEMORY_SQL, {"days": MEMORY_DAYS, "event": event or "-", "name": alert_name[:500], "host": host[:255]}) or []
     good: list[dict[str, Any]] = []
     bad: list[dict[str, Any]] = []
     notes: list[dict[str, Any]] = []
+    unrated: list[dict[str, Any]] = []
     seen: set[str] = set()
 
     def take(case: dict[str, Any]) -> None:
@@ -151,6 +159,8 @@ def similar_cases(event: str, host: str, alert_name: str) -> list[dict[str, Any]
             bad.append(case)
         elif rating == 3 and case["comment"] and len(notes) < 1:
             notes.append(case)
+        elif rating == 0 and len(unrated) < 2:
+            unrated.append(case)
         else:
             return
         seen.add(case["event"])
@@ -160,44 +170,47 @@ def similar_cases(event: str, host: str, alert_name: str) -> list[dict[str, Any]
               "at": int(r.get("at") or 0), "rating": int(r.get("rating") or 0), "comment": str(r.get("comment") or "").strip(),
               "rated_by": str(r.get("rated_by") or ""), "same_host": str(r.get("host") or "").lower() == host.lower(),
               "conclusion": _conclusion(r.get("analysis") or ""), "match": "name", "similarity": 1.0})
-    if len(good) < 3 or len(bad) < 2:
+    if len(good) < 3 or len(bad) < 2 or len(unrated) < 2:
         for r in semantic_rows(event, host, alert_name):
             take({"event": str(r.get("ev") or ""), "host": str(r.get("h") or ""), "name": str(r.get("nm") or ""),
                   "at": int(r.get("at") or 0), "rating": int(r.get("stars") or 0), "comment": str(r.get("note") or "").strip(),
                   "rated_by": "", "same_host": str(r.get("h") or "").lower() == host.lower(),
                   "conclusion": str(r.get("concl") or ""), "match": "meaning", "similarity": round(float(r.get("sim") or 0), 3)})
-    return good + bad + notes
+    return good + bad + notes + unrated
 
 
-# Semantic memory: every rated analysis becomes a vector (hydra.case_vectors), again when the
-# rating or the note changes or the embedding model is another one. Runs in the background.
+# Semantic memory: EVERY analysis becomes a vector (hydra.case_vectors) a few minutes after it is saved,
+# rated or not; again after a re-analysis, a new rating or note, or another embedding model. Background.
 _VECTOR_TODO_SQL = """
-SELECT rt.ev AS ev, rt.stars AS rating, rt.note AS comment, toString(rt.last_rated) AS rated_at,
+SELECT r.ev AS ev, rt.stars AS rating, rt.note AS comment, toString(rt.last_rated) AS rated_at,
        r.h AS host, r.nm AS name, toString(r.made) AS alert_at, r.txt AS analysis
 FROM
 (
-    SELECT zabbix_event_id AS ev, argMax(rating, rated_at) AS stars, argMax(comment, rated_at) AS note, max(rated_at) AS last_rated
-    FROM hydra.ai_ratings GROUP BY zabbix_event_id
-) AS rt
-INNER JOIN
-(
     SELECT zabbix_event_id AS ev, argMax(host, created_at) AS h, argMax(alert_name, created_at) AS nm,
            max(created_at) AS made, substring(argMax(ai_analysis, created_at), 1, 3000) AS txt
-    FROM hydra.ai_reports WHERE zabbix_event_id != '' GROUP BY zabbix_event_id
-) AS r ON r.ev = rt.ev
+    FROM hydra.ai_reports WHERE zabbix_event_id != '' AND """ + _REAL_ANALYSIS + """
+    GROUP BY zabbix_event_id
+) AS r
 LEFT JOIN
 (
-    SELECT zabbix_event_id AS ev, argMax(rated_at, updated_at) AS vr, argMax(model, updated_at) AS vm
+    SELECT zabbix_event_id AS ev, argMax(rating, rated_at) AS stars, argMax(comment, rated_at) AS note, max(rated_at) AS last_rated
+    FROM hydra.ai_ratings GROUP BY zabbix_event_id
+) AS rt ON rt.ev = r.ev
+LEFT JOIN
+(
+    SELECT zabbix_event_id AS ev, argMax(rated_at, updated_at) AS vr, argMax(alert_at, updated_at) AS va,
+           argMax(model, updated_at) AS vm
     FROM hydra.case_vectors GROUP BY zabbix_event_id
-) AS v ON v.ev = rt.ev
-WHERE v.ev = '' OR v.vr != rt.last_rated OR v.vm != {model:String}
+) AS v ON v.ev = r.ev
+WHERE v.ev = '' OR v.vr != rt.last_rated OR v.va != r.made OR v.vm != {model:String}
+ORDER BY r.made DESC
 LIMIT 32
 FORMAT JSON
 """
 
 
 def vectors_once() -> int:
-    """Embeds up to 32 rated cases that have no (current) vector. → how many were written."""
+    """Embeds up to 32 analyses that have no (current) vector, newest first. → how many were written."""
     if not semantic.enabled():
         return 0
     rows = _ch_query(_VECTOR_TODO_SQL, {"model": semantic.model()})
@@ -219,12 +232,12 @@ def vectors_once() -> int:
     if not ok:
         print(f"[hydra-portal] semantic memory: vectors not saved: {msg}", flush=True)
         return 0
-    print(f"[hydra-portal] semantic memory: {len(out)} rated case(s) remembered ({semantic.model()})", flush=True)
+    print(f"[hydra-portal] semantic memory: {len(out)} analysis(es) remembered ({semantic.model()})", flush=True)
     return len(out)
 
 
 def vector_loop() -> None:
-    """Background loop: turns rated analyses into vectors (semantic memory), again when the rating changes."""
+    """Background loop: turns every saved analysis into a vector (semantic memory), again when it changes."""
     time.sleep(60)
     while True:
         try:
@@ -232,22 +245,24 @@ def vector_loop() -> None:
                 time.sleep(2)
         except Exception as exc:  # noqa: BLE001 — must never stop
             print(f"[hydra-portal] semantic memory failed: {type(exc).__name__}: {exc}", flush=True)
-        time.sleep(600)
+        time.sleep(120)
 
 
 def memory_context(cases: list[dict[str, Any]]) -> str:
-    """Earlier rated cases as text for the AI question: good ones as hints, wrong ones as a warning."""
+    """Earlier cases as text for the AI question: confirmed ones as hints, wrong ones as a warning, not rated
+    ones as an earlier conclusion to check."""
     if not cases:
         return ""
-    out = ["## Earlier similar cases (Hydra memory: analyses rated by engineers)",
+    out = ["## Earlier similar cases (Hydra memory: earlier analyses; engineers' ratings where they exist)",
            "Hints, not proof: use one only if today's evidence shows the same; say which one you used."]
     for c in cases:
         when = time.strftime("%Y-%m-%d", time.gmtime(c["at"])) if c["at"] else "?"
         where = f"{c['host']} (same host)" if c["same_host"] else c["host"]
         verdict = {5: "correct", 4: "mostly correct", 3: "partly correct", 2: "mostly WRONG", 1: "WRONG"}.get(c["rating"], "")
         how = "" if c.get("match") != "meaning" else f", a different alert with a similar meaning ({round(c['similarity'] * 100)} % similar): {c['name']}"
-        out.append(f"- {when}, {where}, event {c['event']} — rated {c['rating']}/5 ({verdict}){how}")
-        if c["rating"] <= 2:
+        rated = f"rated {c['rating']}/5 ({verdict})" if c["rating"] else "not rated (an earlier AI conclusion, not confirmed)"
+        out.append(f"- {when}, {where}, event {c['event']} — {rated}{how}")
+        if 0 < c["rating"] <= 2:
             out.append(f"  That conclusion was wrong — do not repeat it without new evidence: {c['conclusion']}")
         else:
             out.append(f"  Conclusion then: {c['conclusion']}")

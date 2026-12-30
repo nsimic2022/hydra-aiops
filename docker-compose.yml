@@ -340,6 +340,11 @@ services:
       # Light AI mode for tests: the portal sends the short question with the light skill
       AI_LIGHT: ${AI_LIGHT:-off}
       AI_LIGHT_STEPS: ${AI_LIGHT_STEPS:-3}
+      # Host history in every alert question (host_history.py) and the load test's AI limits
+      HOST_HISTORY: ${HOST_HISTORY:-on}
+      HOST_HISTORY_HOURS: ${HOST_HISTORY_HOURS:-24}
+      LOADTEST_AI_PER_KIND: ${LOADTEST_AI_PER_KIND:-3}
+      LOADTEST_AI_MAX: ${LOADTEST_AI_MAX:-60}
       CLICKHOUSE_MODE: ${CLICKHOUSE_MODE:-external}
       CLICKHOUSE_HOST: ${CLICKHOUSE_HOST}
       CLICKHOUSE_HTTP_PORT: ${CLICKHOUSE_HTTP_PORT:-8123}

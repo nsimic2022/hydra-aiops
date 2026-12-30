@@ -949,14 +949,14 @@ The portal page is one app file (`/ui/hydra-ui.js`, built from `ui/`).
 
 ### 59. Memory: the AI does not use earlier cases
 
-- **No *HYDRA · MEMORY* message on the card** → there is no rated analysis of the same kind of alert yet: rate analyses with the stars (and a note) — only rated ones are remembered. The alert name must be the same apart from numbers.
+- **No *HYDRA · MEMORY* message on the card** → there is no earlier analysis of the same kind of alert yet (rated or not; the alert name must be the same apart from numbers). The *History* part (repeats, flapping, other hosts at the same time) needs only stored alerts: `HOST_HISTORY=on`. Stars and notes make the hints better (right vs. wrong).
 - **Ratings are not saved** ("Not saved: …") → `hydra update` (the rating account or table is missing); external ClickHouse: rerun `clickhouse_init.sql`.
 - **Check what was used:** `hydra logs portal | grep memory` → `memory: 3 earlier case(s) for event 501 (app-win-01): 401 5/5, …`.
 - **A wrong hint keeps coming back** → rate that old analysis 1–2 stars with a note; it then goes to the AI as a warning instead of a hint. Off for all: `AI_MEMORY=off`, `hydra update`.
 - **Only same-name cases, never "similar meaning"** → `hydra logs portal | grep "semantic memory"`:
   - `model nomic-embed-text is not in Ollama` → `hydra update` with internet (it downloads ~270 MB), or bring `models/ollama/` from an offline bundle;
   - external AI (`AI_MODE=external`) → there is no local Ollama: set `EMBED_URL` to an Ollama or OpenAI-compatible server with an embedding model, or leave it (by name only);
-  - `N rated case(s) remembered` never appears → no rated analyses yet (only rated ones become vectors).
+  - `N analysis(es) remembered` never appears → no analyses yet, or the embedding model does not answer (every analysis becomes a vector within a few minutes).
 - **Similar-meaning cases that are not similar** → raise `AI_MEMORY_MIN_SIMILARITY` (e.g. `0.8`); too few → lower it (e.g. `0.65`). `hydra update`.
 
 ### 60. Settings → Unusual logs (Drain3): "cannot save"

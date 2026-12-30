@@ -94,6 +94,35 @@ class RealClickHouse(ClickHouseFixture, unittest.TestCase):
         self.assertIn("logrotate fixed", ctx)
         self.assertIn("That conclusion was wrong", ctx)
 
+    def test_05b_memory_and_history_without_ratings(self):
+        """No stars needed: an unrated analysis is remembered, and the host's history comes from the stored events."""
+        import host_history
+        import server
+        self.sql("INSERT INTO hydra.ai_reports (alert_fingerprint, alert_name, alert_source, zabbix_event_id, host, severity,"
+                 " alert_started_at, ai_analysis, ai_model, created_at) VALUES "
+                 "('u1', 'Service sshd is not running', 'zabbix', '601', 'hx', 'high', now64(3), '## Summary\nOOM killed sshd.', 'm', now64(3) - 3600),"
+                 "('u2', 'Service sshd is not running', 'zabbix', '602', 'hx', 'high', now64(3),"
+                 " 'Load test: AI skipped — kind analysed', 'm', now64(3) - 60)")
+        rows = []
+        for ev, host, name, ago in (("601", "hx", "Service sshd is not running", 3600), ("603", "hx", "Service sshd is not running", 1500),
+                                    ("604", "hx", "Service sshd is not running", 900), ("605", "hx", "Disk /var 91% full", 7000),
+                                    ("606", "sw9", "Interface Gi1/0/2 down", 30), ("607", "hy", "Ping loss", 10),
+                                    ("608", "hx", "Service sshd is not running", 0)):
+            rows.append(f"(now64(3) - {ago}, 'f{ev}', '{ev}', '1', '{name}', '{host}', '', 'high', 'High', 'firing', 'test')")
+        self.sql("INSERT INTO hydra.alert_events (event_time, alert_fingerprint, zabbix_event_id, zabbix_trigger_id, alert_name,"
+                 " host, host_ip, severity, zabbix_severity, status, environment) VALUES " + ",".join(rows), "hydra_writer", PW["writer"])
+        with mock.patch.dict(os.environ, {"AI_MEMORY_SEMANTIC": "off"}):
+            cases = server.similar_cases("608", "hx", "Service sshd is not running")
+        self.assertEqual([(c["event"], c["rating"]) for c in cases], [("601", 0)], "unrated counts; skipped is not an analysis")
+        self.assertIn("not rated (an earlier AI conclusion, not confirmed)", server.memory_context(cases))
+        f = host_history.facts("608", "hx", "Service sshd is not running")
+        self.assertEqual(f["repeats"], 3)
+        self.assertTrue(f["flapping"])
+        self.assertEqual(f["last_analysis"]["event"], "601")
+        self.assertIn("OOM killed sshd", f["last_analysis"]["conclusion"])
+        self.assertEqual(sorted(h for h, _ in f["near"]), ["hy", "sw9"])
+        self.assertEqual(f["other"], [("Disk /var 91% full", 1)])
+
     def test_06_semantic_memory_end_to_end(self):
         import server
 

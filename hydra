@@ -898,13 +898,19 @@ cmd_loadtest() {
         && die "There are no test hosts in the test Zabbix yet. First: hydra loadtest setup (creates them), then: hydra loadtest run"
       lt_hydra_sees_group || die "Fix this first (Hydra would not see the test incidents)."
       say "Email: $(env_val LOADTEST_EMAIL | grep . || echo 'off for load test alarms (hydra loadtest email <address>)')"
-      say "AI: first $(env_val LOADTEST_AI_PER_KIND | grep . || echo 1) alarm(s) of each kind, at most $(env_val LOADTEST_AI_MAX | grep . || echo 60) in total."
+      say "AI: first $(env_val LOADTEST_AI_PER_KIND | grep . || echo 3) alarm(s) of each kind, at most $(env_val LOADTEST_AI_MAX | grep . || echo 60) in total (change: hydra loadtest ai <per kind> <total>)."
       if [[ "$(env_val AI_LIGHT)" == "on" ]]; then
         say "AI mode: LIGHT (test) — short analyses, $(env_val AI_LIGHT_STEPS) model calls at most. Full: hydra ai light off"
       elif [[ "$(env_val AI_MODE)" == "local" && "$(env_val OLLAMA_GPU)" == "false" ]]; then
         say "${Y}AI mode: full analyses on a CPU model — slow. For a quick run of the whole flow: hydra ai light on${N}"
       fi
-      dc --profile loadtest run -d --no-deps --name "${LT_NAME}" loadtest run >/dev/null \
+      local minutes=()
+      if [[ -n "${1:-}" ]]; then
+        [[ "$1" =~ ^[0-9]+$ && "$1" -ge 5 && "$1" -le 1440 ]] || die "Usage: hydra loadtest run [minutes 5-1440] (default LOADTEST_MINUTES, 120)"
+        minutes=(-e "LOADTEST_MINUTES=$1")
+      fi
+      say "Duration: ${1:-$(env_val LOADTEST_MINUTES | grep . || echo 120)} minutes."
+      dc --profile loadtest run -d --no-deps --name "${LT_NAME}" "${minutes[@]}" loadtest run >/dev/null \
         || die "The generator did not start."
       # A refusal (safety gate) ends the generator within seconds: show it here, not only in "watch"
       sleep 8
@@ -914,6 +920,11 @@ cmd_loadtest() {
       fi
       ok "Load test started in the background."
       say "  watch: hydra loadtest watch    stop: hydra loadtest stop    result: hydra loadtest report" ;;
+    ai)
+      [[ "${1:-}" =~ ^[0-9]+$ && "${2:-60}" =~ ^[0-9]+$ ]] || die "Usage: hydra loadtest ai <analyses per alarm kind> [total] (now: $(env_val LOADTEST_AI_PER_KIND | grep . || echo 3) / $(env_val LOADTEST_AI_MAX | grep . || echo 60))"
+      env_set LOADTEST_AI_PER_KIND "$1"; env_set LOADTEST_AI_MAX "${2:-60}"
+      dc up -d --pull never --no-build portal >/dev/null 2>&1 || warn "restart failed — run: hydra update"
+      ok "Load test AI: the first $1 alarm(s) of each kind, at most ${2:-60} in total (the rest is counted, not analysed)." ;;
     watch)
       docker logs -f --tail 30 "${LT_NAME}" 2>&1 || die "No load test container (start: hydra loadtest run)" ;;
     stop)
@@ -947,14 +958,15 @@ ${B}hydra loadtest${N} — fire hundreds of test incidents and syslog at Hydra (
   hydra loadtest plan         what setup would create
   hydra loadtest setup        create the test hosts (lt-*), items and triggers in the test Zabbix
   hydra loadtest email <a>    load test emails go to this address only (off = none)
-  hydra loadtest run          start the test in the background (LOADTEST_MINUTES, default 120)
+  hydra loadtest run [min]    start the test in the background (minutes 5-1440; default LOADTEST_MINUTES, 120)
+  hydra loadtest ai <n> [max] how many alarms of each kind the AI analyses (default 3), at most max in total (60)
   hydra loadtest watch        follow the progress (Ctrl+C leaves it running)
   hydra loadtest stop         stop now; every open test problem is closed first
   hydra loadtest report       what was sent vs. what Hydra received, AI, logs, response times
   hydra loadtest resolve      close every test problem
   hydra loadtest clean        delete the test hosts from Zabbix and their rows from Hydra
 Settings in .env: LOADTEST_HOSTS (1200), LOADTEST_START_OPEN (20), LOADTEST_PEAK_OPEN (150),
-LOADTEST_MINUTES (120), LOADTEST_LOGS_PER_SEC (40), LOADTEST_AI_PER_KIND (1), LOADTEST_AI_MAX (60).
+LOADTEST_MINUTES (120, max 1440), LOADTEST_LOGS_PER_SEC (40), LOADTEST_AI_PER_KIND (3), LOADTEST_AI_MAX (60).
 Guide: docs/LOADTEST.md
 EOF
       ;;
