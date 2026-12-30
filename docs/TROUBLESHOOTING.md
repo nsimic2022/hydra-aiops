@@ -132,6 +132,7 @@ If the server console has no copy/paste, connect over SSH from a machine that ha
 62. [Email: `hydra test email` fails (Gmail and other SMTP)](#62-email-hydra-test-email-fails-gmail-and-other-smtp)
 63. [Load test: `hydra loadtest` refuses, or no LOAD TEST cards arrive](#63-load-test-hydra-loadtest-refuses-or-no-load-test-cards-arrive)
 64. [Cloud AI: `hydra ai cloud` fails, or analyses stop with "limit reached"](#64-cloud-ai-hydra-ai-cloud-fails-or-analyses-stop-with-limit-reached)
+65. [A password is lost: which command helps](#65-a-password-is-lost-which-command-helps)
 
 ---
 
@@ -1009,4 +1010,37 @@ The line above `✗` names the test and the reason (file and line, or the route)
 - **"cloud model … is not offered"** on the map: the provider renamed or removed the model. Run `hydra ai cloud` and
   pick one from the list.
 - **Back to the local model**: `hydra ai local`. Nothing else changes.
+
+### 65. A password is lost: which command helps
+
+**Tools without a password of their own.** The portal, Keep, NetBox and Superset sign people in through
+the Hydra sign-in (Authelia), with the same user and password. No separate command is needed.
+
+**Sign-in problems:**
+
+| Problem | Command |
+|---|---|
+| The installation `admin` forgot the password set in the portal | `hydra admin-reset`, then `hydra update` |
+| A portal user forgot the password | Settings → Users → **Reset** (Password column) |
+| A lost phone for two-factor sign-in (2FA) | `hydra 2fa reset <user>`; registration code: `hydra 2fa code` |
+| The Zammad admin password is lost, or `secrets/zammad_admin_password` was emptied | `hydra zammad admin` |
+
+Show a password on the server (never paste it into a chat):
+
+```bash
+sudo cat /opt/hydra-aiops/secrets/authelia_local_admin_password; echo
+sudo cat /opt/hydra-aiops/secrets/zammad_admin_password; echo
+```
+
+**Keys and passwords you enter yourself:** the Zabbix token, the NetBox token, the LDAP bind password
+and the SMTP (Gmail App Password) password. Enter them again with `hydra setup` (option 4) or
+`sudo ./install.sh` (option 1).
+
+**Internal passwords: do not touch them.** These are the passwords of the databases, Redis, ClickHouse
+and Vector, and the keys between the services (`pg_*`, `ch_*`, `redis_password`, `vector_ingest_password`,
+`holmes_api_key`, `zammad_hydra_password`, …). `hydra update` never changes an existing one. If one is
+deleted, `hydra update` creates a new one, **but the database still expects the old one**, and those
+services stop working. There is no simple command for this: the password must also be changed in the
+database itself ([CONFIGURATION.md §4](CONFIGURATION.md#4-secrets--all-secrets), "Generated DB password").
+Restoring the file from a backup (`hydra backup list`) is the easiest way back.
 

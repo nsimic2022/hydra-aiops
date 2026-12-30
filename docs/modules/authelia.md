@@ -60,6 +60,7 @@ Users. It knows the user's **groups** and decides who may open what:
 | Health | `hydra status`; `hydra logs authelia` |
 | Lost 2FA phone | `hydra 2fa reset <user>`; registration code: `hydra 2fa code` |
 | Local admin locked out | `hydra admin-reset` |
+| Any other lost password | [TROUBLESHOOTING.md §65](../TROUBLESHOOTING.md#65-a-password-is-lost-which-command-helps) |
 | Backup | the `authelia` database (2FA phones) and `runtime/authelia` are in `hydra backup` |
 
 The usual problems are in [TROUBLESHOOTING.md](../TROUBLESHOOTING.md):
