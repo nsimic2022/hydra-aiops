@@ -52,6 +52,10 @@ def shot(name, tab, action=None, theme="hydra", clip_sel=None):
 
 def open_incident(pg):
     pg.locator("button.inc-title").first.click(); pg.wait_for_timeout(1000)
+    pg.locator(".inc.open .ch-tool").first.click(); pg.wait_for_timeout(300)   # the AI timeline with one step's details
+    pg.evaluate("""() => { const log = document.querySelector('.inc.open .ask-log'); if (log) log.scrollTop = 0;
+        document.querySelector('.inc.open .inc-actions')?.scrollIntoView({ block: 'center' }); }""")
+    pg.wait_for_timeout(500)
 
 
 def open_log_row(pg):

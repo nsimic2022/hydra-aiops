@@ -93,7 +93,7 @@ class Page(unittest.TestCase):
         ta.press("Enter")
         pg.wait_for_timeout(7000)
         self.assertGreaterEqual(card.locator(".md-table").count(), 1)
-        self.assertIn("STEPS · 2/2", card.locator(".steps > summary").last.inner_text())
+        self.assertIn("2 tools", card.locator(".msg.ai .aiw-sum").last.inner_text())
         card.locator(".inc-head").click()
         card.locator(".inc-head").click()
         pg.wait_for_timeout(300)
@@ -201,6 +201,40 @@ class Page(unittest.TestCase):
         self.assertEqual(pg.locator(".inc.open").count(), 0, "Space closes it again")
 
 
+    def test_ai_timeline_everywhere(self):
+        """The same AI timeline in ONE line of chips on a finished analysis, on a running one and in the chat:
+        summary and sources, Hydra's stages, every tool with its time, the answer; a click shows the details."""
+        pg = self.open()
+        card = pg.locator("article.inc").first
+        card.locator("button.inc-title").click()
+        pg.wait_for_timeout(600)
+        self.assertIn("WORKED 2 min", card.locator(".aiw-sum").first.inner_text())
+        self.assertEqual(card.locator(".aiw-row .src-badge").all_inner_texts()[:3], ["ZABBIX", "LOGS", "NETBOX"])
+        chips = card.locator(".aiw-line .ch")
+        self.assertEqual(chips.count(), 10)
+        self.assertEqual(card.locator(".ch-hydra").count(), 4)
+        tops = {round(b["y"]) for b in [chips.nth(k).bounding_box() for k in range(4)]}
+        self.assertEqual(len(tops), 1, "the first chips are in one line, not stacked")
+        self.assertEqual(card.locator(".aiw-detail").count(), 0)
+        card.locator(".ch-tool").first.click()
+        self.assertIn("event.get 48213", card.locator(".aiw-detail").inner_text())
+        self.assertIn("1.4 s", card.locator(".ch-tool").first.inner_text())
+        self.assertEqual(card.locator(".ch", has_text="ANSWER").count(), 1)
+        card.locator("button.inc-title").click()
+        run = pg.locator("article.inc", has_text="fw-edge-01").first
+        run.locator("button.inc-title").click()
+        pg.wait_for_timeout(600)
+        self.assertIn("Reading Zabbix", run.locator(".inc-live .aiw-pill").inner_text())
+        self.assertEqual(run.locator(".inc-live .ch.is-run").count(), 1, "the tool running now")
+        pg = self.open("investigation")
+        pg.locator("textarea:visible").first.fill("Why is core-sw-01 down?")
+        pg.keyboard.press("Enter")
+        pg.wait_for_selector(".msg.ai .aiw-pill", timeout=5000)
+        pg.wait_for_selector(".msg.ai:not(.live) .aiw-sum", timeout=20000)
+        self.assertIn("WORKED", pg.locator(".msg.ai .aiw-sum").last.inner_text())
+        self.assertGreaterEqual(pg.locator(".msg.ai .src-badge").count(), 1)
+        self.assertGreaterEqual(pg.locator(".msg.ai .ch-answer").count(), 1)
+
     @unittest.skipUnless((ROOT / "ui/node_modules/axe-core/axe.min.js").exists(), "axe-core not installed (cd ui && npm ci)")
     def test_readable_in_every_theme(self):
         """axe-core (accessibility rules): text contrast at least 4.5:1, no button inside a button, no empty
@@ -220,6 +254,8 @@ class Page(unittest.TestCase):
                     if tab == "incidents":
                         pg.locator("button.inc-title").first.click()
                         pg.wait_for_timeout(400)
+                        pg.locator(".inc.open .ch-tool").first.click()   # the AI timeline with a step's details
+                        pg.wait_for_timeout(200)
                     pg.add_script_tag(content=axe)
                     res = pg.evaluate("async (r) => (await axe.run(document, {runOnly: r})).violations"
                                       ".map(v => v.id + ': ' + v.nodes.slice(0, 2).map(n => n.target.join(' ')).join(' | '))", rules)

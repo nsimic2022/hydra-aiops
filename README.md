@@ -38,11 +38,11 @@ runs on your own servers, and nothing on the infrastructure is changed by Hydra.
 <tr>
 <td valign="top">
 <a href="docs/img/incident-open.png"><img src="docs/img/incident-open.png" alt="An incident with its AI analysis"></a>
-<b>One incident</b>: the cause, the evidence and what to check, with earlier similar cases, stars and the skills used.
+<b>One incident</b>: what Hydra and the AI did, in one line (sources, each step with its time), then the cause, the evidence and what to check, with earlier similar cases, stars and the skills used.
 </td>
 <td valign="top">
 <a href="docs/img/investigation.png"><img src="docs/img/investigation.png" alt="INVESTIGATION: the AI chat"></a>
-<b>INVESTIGATION</b>: ask the AI about any alert, host or log. Every step it took is shown.
+<b>INVESTIGATION</b>: ask the AI about any alert, host or log. A live pill says what it does now; every step it took is shown, with its time.
 </td>
 </tr>
 <tr>

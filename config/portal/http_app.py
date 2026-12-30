@@ -17,7 +17,7 @@ import inventory as inv_mod   # inventory.py next to this file (RVTools / device
 import skills_store           # skills_store.py: skill editor (Settings → Skills)
 import semantic               # semantic.py: embedding model client (semantic memory of earlier cases)
 from loadtest_gate import give_back as lt_give_back, is_loadtest, skipped_answer, take as lt_take
-from host_history import add_footer as history_footer, facts as history_facts, section as history_section
+from host_history import add_footer as history_footer, facts as history_facts, section as history_section, stages as history_stages
 from light_mode import light_on, light_question, mark as light_mark
 import llm_relay              # llm_relay.py: cloud AI relay with a request brake (test phase only)
 from zabbix_events import MAX_BODY as WEBHOOK_MAX_BODY, webhook_event
@@ -62,6 +62,7 @@ from incident_actions import (
     DISMISS_REASONS,
     ask_queue_state,
     dismiss,
+    incident_ai_work,
     incident_info,
     list_skills,
     reanalyze,
@@ -199,6 +200,7 @@ class Handler(BaseHTTPRequestHandler):
         "/api/logs/host": "_get_api_logs",
         "/api/incident": "_get_api_incident",
         "/api/incident/memory": "_get_api_incident_memory",
+        "/api/incident/ai": "_get_api_incident_ai",
         "/api/settings": "_get_api_settings",
         "/api/inventory": "_get_api_inventory",
         "/api/inventory/template.csv": "_get_api_inventory_template_csv",
@@ -284,6 +286,11 @@ class Handler(BaseHTTPRequestHandler):
                      else incident_report((q.get("id") or "").strip()))
         self._json(code, res)
 
+    def _get_api_incident_ai(self, path: str) -> None:
+        """What the AI did for one incident: Hydra's stages, the model's steps and tools with times (AI timeline)."""
+        code, res = incident_ai_work((_qs(self.path).get("id") or "").strip())
+        self._json(code, res)
+
     def _get_api_incident(self, path: str) -> None:
         """Details of one incident for the chat command 'inc' (state, times, AI state, inventory)."""
         event = (urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query).get("id") or [""])[0].strip()
@@ -294,8 +301,8 @@ class Handler(BaseHTTPRequestHandler):
             self._json(200, info)
 
     def _get_api_incident_memory(self, path: str) -> None:
-        """Earlier rated cases of the same kind for an open incident (the HYDRA · MEMORY card; no AI)."""
-        # Earlier rated cases of the same kind of alert (the incident card shows them; no AI)
+        """Earlier cases of the same kind for an open incident, rated or not (the HYDRA · MEMORY card; no AI)."""
+        # Earlier analyses of the same kind of alert, rated or not (the incident card shows them; no AI)
         event = (urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query).get("id") or [""])[0].strip()
         with _LOCK:
             known = next((i for i in snapshot().get("incidents") or [] if i.get("id") == event), None)
@@ -568,6 +575,8 @@ class Handler(BaseHTTPRequestHandler):
         light = kind == "alert" and light_on()
         # Pipeline stage "History": what Hydra already saw on this host (no ratings needed; both modes)
         hist = history_facts(event, inv_host or dedup, lt_name) if kind == "alert" else {}
+        st_skills: list[str] = []
+        st_mem = ""
         if light:
             # Light AI mode (tests): the short question with the light skill instead of Keep's long one;
             # the history in a few lines, no skill catalog (light_mode.py)
@@ -587,8 +596,10 @@ class Handler(BaseHTTPRequestHandler):
             if hint:
                 body["ask"] = str(body["ask"]).rstrip() + "\n\n" + hint
                 print(f"[hydra-portal] skills for {inv_host or event}: {', '.join(m['name'] for m in found)}", flush=True)
-            # Pipeline stage "Memory": earlier rated analyses of the same kind of alert
+                st_skills = [m["name"] for m in found]
+            # Pipeline stage "Memory": earlier analyses of the same kind of alert (rated or not)
             mem = memory_for(event, inv_host, alert_name)
+            st_mem = mem
             if mem:
                 body["ask"] = str(body["ask"]).rstrip() + "\n\n" + mem
             hs = history_section(hist, inv_host or dedup)
@@ -597,6 +608,9 @@ class Handler(BaseHTTPRequestHandler):
         if "behavior_controls" not in body and alert_behavior():
             body["behavior_controls"] = alert_behavior()
         ctl = new_ctl()
+        if kind == "alert":
+            # What Hydra prepared, for the page's AI timeline (never sent to HolmesGPT)
+            ctl["stages"] = history_stages(hist, inventory_index().card_line(inv_host, inv_ip), st_skills, st_mem, light)
         sock = self.connection
 
         def run() -> tuple[int, dict[str, Any]]:

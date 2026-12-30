@@ -54,7 +54,10 @@ function demoIncidents() {
         "• Same trigger fired 12 days ago; it was resolved after SFP replacement (ticket in comment).\n\n" +
         "Suggestion for L2: check the SFP and cable #A-1182 in rack R14; redundant uplink Gi1/0/23 is up, traffic is not interrupted.\n" +
         "Check the optic levels on the switch (show interface transceiver) before replacing the SFP." },
-    { id: "48207", ai_status: "analyzing", ai_secs: 245, ai_step: 5, ai_max: 15, ai_phase: "tools", ai_tool: "zabbix_request", ai_idle: 12, trigger_id: "19876", severity: "high", name: "High CPU utilization (over 90% for 10m)", host: "fw-edge-01",
+    { id: "48207", ai_status: "analyzing", ai_secs: 245, ai_step: 5, ai_max: 15, ai_phase: "tools", ai_tool: "zabbix_request", ai_idle: 12,
+      ai_stages: [{ name: "alert", text: "Zabbix alert received" }, { name: "history", text: "first time in 24 h" }],
+      ai_steps: [{ kind: "think", round: 1, secs: 31 }, { kind: "tool", tool: "zabbix_request", status: "success", secs: 1.2, desc: "event.get 48207" },
+        { kind: "think", round: 2, secs: 40 }, { kind: "tool", tool: "zabbix_request", status: "running", secs: 0 }], trigger_id: "19876", severity: "high", name: "High CPU utilization (over 90% for 10m)", host: "fw-edge-01",
       host_ip: "10.0.0.1", environment: "production", started_ts: now - 95, last_ts: now - 20, occurrences: 1, history: [],
       ai_ts: 0, ai_analysis: "" },
     { id: "48190", ai_status: "queued", ai_pos: 1, trigger_id: "20441", severity: "average", name: "/var: Disk space is low (used > 85%)", host: "app-srv-04.linux", inv: "VM on esx03 · PROD · DS-07 94%",
@@ -149,6 +152,20 @@ export const DEMO_STREAM = [
 ];
 
 /** Earlier rated cases (?demo=1) */
+/** Demo: what the AI did for a saved analysis (the AI timeline) */
+export function demoAiWork(id) {
+  return { event: id, from: "portal", secs: 131, model: "qwen3.6-35b-a3b",
+    stages: [{ name: "alert", text: "Zabbix alert received" }, { name: "inventory", text: "VM on esx03 · PROD · DS-07 94%" },
+      { name: "history", text: "3rd time in 24 h, flapping; earlier analysis 48120; 17 other hosts at the same time" },
+      { name: "skills", text: "l2-network, cross-correlation" }],
+    steps: [{ kind: "think", round: 1, secs: 14 },
+      { kind: "tool", tool: "zabbix_request", status: "success", secs: 1.4, desc: "event.get 48213 and problems on core-sw-01" },
+      { kind: "tool", tool: "hydra_clickhouse_query", status: "success", secs: 0.6, desc: "syslog of core-sw-01, 30 min before the alert" },
+      { kind: "think", round: 2, secs: 22 },
+      { kind: "tool", tool: "netbox_request", status: "no_data", secs: 0.9, desc: "cable trace of Gi1/0/24" },
+      { kind: "answer", secs: 38 }] };
+}
+
 export function demoMemory(id) {
   if (id !== "48213") return { cases: [] };
   const now = Date.now() / 1000;

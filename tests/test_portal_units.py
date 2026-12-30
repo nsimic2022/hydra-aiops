@@ -979,3 +979,54 @@ class SkippedState(unittest.TestCase):
         self.assertEqual(out[0]["ai_status"], "skipped")
         ui = (ROOT / "ui" / "src" / "lib" / "incidents.js").read_text(encoding="utf-8")
         self.assertIn('skipped: ["chip-stop", () => "SKIPPED · LOAD TEST"', ui)
+
+
+class AiWorkTimeline(unittest.TestCase):
+    """The AI timeline: the progress recorder keeps every step with its time; the endpoint serves it."""
+
+    def test_progress_records_thinking_tools_and_answer(self):
+        import holmes
+        ctl: dict = {}
+        with mock.patch.object(holmes.time, "time", side_effect=[100, 130, 131.5, 160, 175]):
+            holmes._progress(ctl, "start_tool_calling", {"id": "a", "tool_name": "zabbix_request"})
+            holmes._progress(ctl, "tool_calling_result", {"tool_call_id": "a", "name": "zabbix_request",
+                                                           "description": "event.get 5001",
+                                                           "result": {"status": "success", "data": "x" * 50}})
+            holmes._progress(ctl, "start_tool_calling", {"id": "b", "tool_name": "hydra_clickhouse_query"})
+            holmes._progress(ctl, "tool_calling_result", {"tool_call_id": "b", "result": {"status": "error", "error": "e"}})
+            holmes._progress(ctl, "ai_answer_end", {})
+        st = ctl["prog"]["steps"]
+        self.assertEqual([s["kind"] for s in st], ["think", "tool", "think", "tool", "answer"])
+        self.assertEqual(st[1]["status"], "success")
+        self.assertEqual(st[1]["desc"], "event.get 5001")
+        self.assertEqual(st[1]["chars"], 50)
+        self.assertEqual(st[3]["status"], "error")
+
+    def test_endpoint_prefers_the_portal_memory_then_the_report(self):
+        import ai_queue
+        import incident_actions
+        work = {"steps": [{"kind": "tool", "tool": "zabbix_request", "status": "success", "secs": 1.2}],
+                "stages": [{"name": "alert", "text": "Zabbix alert received"}], "model": "m1"}
+        ai_queue.ai_result("8801", "finished", "", [], 95, "h1", work)
+        now = int(time.time())
+        with mock.patch.object(incident_actions, "_ch_query", return_value=[{"at": now - 10, "tools": "zabbix_request — x", "model": "m0"}]):
+            code, w = incident_actions.incident_ai_work("8801")
+        self.assertEqual((code, w["from"], w["secs"], w["model"]), (200, "portal", 95, "m1"))
+        self.assertEqual(w["stages"][0]["name"], "alert")
+        rows = [{"at": now, "tools": "zabbix_request — event.get 9\nhydra_clickhouse_query — logs of h2\n", "model": "m2"}]
+        with mock.patch.object(incident_actions, "_ch_query", return_value=rows):
+            code, w = incident_actions.incident_ai_work("8802")
+        self.assertEqual(w["from"], "report")
+        self.assertEqual([s["tool"] for s in w["steps"]], ["zabbix_request", "hydra_clickhouse_query"])
+        self.assertEqual(w["steps"][1]["desc"], "logs of h2")
+        self.assertEqual(incident_actions.incident_ai_work("1;DROP")[0], 400)
+
+    def test_stages_say_what_hydra_prepared(self):
+        import host_history
+        f = {"hours": 24, "repeats": 2, "flapping": True, "near": [("a", "x"), ("b", "y")],
+             "last_analysis": {"event": "41", "at": 1, "rating": 0, "conclusion": "c"}}
+        st = host_history.stages(f, "VM on esx01", ["disk-space"], "## Earlier\n- a\n- b", True)
+        self.assertEqual([s["name"] for s in st], ["alert", "inventory", "history", "skills", "memory", "light"])
+        self.assertEqual(st[2]["text"], "3rd time in 24 h, flapping; earlier analysis 41; 2 other hosts at the same time")
+        self.assertEqual(st[4]["text"], "2 earlier similar case(s)")
+        self.assertEqual([s["name"] for s in host_history.stages({}, "", None, "", False)], ["alert"])

@@ -16,7 +16,7 @@ import urllib.request
 from typing import Any
 
 import zammad_tickets
-from host_history import add_footer as history_footer, facts as history_facts, section as history_section
+from host_history import add_footer as history_footer, facts as history_facts, section as history_section, stages as history_stages
 from light_mode import light_on, light_question, mark as light_mark
 
 from ai_queue import (
@@ -27,6 +27,7 @@ from ai_queue import (
     _ASK_LOCK,
     _ASK_WAITING,
     ai_result,
+    ai_work,
     alert_behavior,
     new_ctl,
     stop_ctl,
@@ -155,6 +156,9 @@ def reanalyze(event: str, who: str, skill: str = "") -> dict[str, Any]:
             mem = memory_for(event, d["host"], d["name"])
             hs = history_section(hist, d["host"])
             payload = {"ask": alert_prompt(d) + "".join(f"\n\n{x}" for x in (ctx, hint, mem, hs) if x)}
+        found_names = [] if light else [m["name"] for m in _found]
+        ctl["stages"] = history_stages(hist, inventory_index().card_line(d["host"], d["ip"]), found_names,
+                                       "" if light else mem, light)
         if alert_behavior():
             payload["behavior_controls"] = alert_behavior()
         code, res = ask_for_alert(payload, "", ctl, "alert", event, d["host"].lower())
@@ -224,6 +228,32 @@ def dismiss(event: str, who: str, reason: str, comment: str) -> tuple[int, dict[
         stop_ctl(ctl, f"dismissed in Hydra by {who}")
     print(f"[hydra-portal] incident {event} ({d['host']}) dismissed by {who}: {reason}", flush=True)
     return 200, {"ok": True, "msg": f"incident {event} hidden in Hydra ({reason}). Close it in Zabbix to close the problem."}
+
+
+def incident_ai_work(event: str) -> tuple[int, dict[str, Any]]:
+    """What the AI did for one event (the AI timeline on the incident card and in the archive): the stages Hydra
+    prepared, every model step and tool with its time, the sources, the model, how long. From the portal's memory
+    when it has this analysis (with times), else from the saved report (tools only)."""
+    if not (event.isascii() and event.isdigit()):
+        return 400, {"error": "event id is a number"}
+    mem = ai_work(event)
+    rows = _ch_query("""SELECT toUnixTimestamp(max(created_at)) AS at, argMax(ai_tool_calls, created_at) AS tools,
+        argMax(ai_model, created_at) AS model FROM hydra.ai_reports WHERE zabbix_event_id = {e:String} FORMAT JSON""",
+                     {"e": event}) or []
+    rep = rows[0] if rows and int(rows[0].get("at") or 0) > 0 else {}
+    out: dict[str, Any] = {"event": event, "stages": [], "steps": [], "secs": 0, "model": "", "at": 0, "from": "none"}
+    if mem and (not rep or int(mem.get("at") or 0) >= int(rep.get("at") or 0) - 300):
+        out.update(stages=mem.get("stages") or [], steps=mem.get("steps") or [], secs=int(mem.get("secs") or 0),
+                   model=mem.get("model") or "", at=int(mem.get("at") or 0), state=mem.get("state", ""),
+                   msg=mem.get("msg", ""), **{"from": "portal"})
+    elif rep:
+        steps = []
+        for line in str(rep.get("tools") or "").splitlines():
+            tool, _sep, desc = line.partition(" — ")
+            if tool.strip():
+                steps.append({"kind": "tool", "tool": tool.strip()[:60], "desc": desc.strip()[:200], "status": "success"})
+        out.update(steps=steps, model=str(rep.get("model") or ""), at=int(rep.get("at") or 0), **{"from": "report"})
+    return 200, out
 
 
 def incident_info(event: str) -> dict[str, Any] | None:

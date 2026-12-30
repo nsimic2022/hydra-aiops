@@ -10,6 +10,8 @@
   import { DEMO, getJSON } from "../lib/api.js";
   import { fmtTime, durShort } from "../lib/format.js";
   import { sevOf, SEV, STATE_LABEL, archiveChat } from "../lib/incidents.js";
+  import { attachWork } from "../lib/aiwork.js";
+  import { demoAiWork } from "../lib/demo.js";
   let { r } = $props();
   let open = $state(false);
   let chat = $state(untrack(() => chats.peek(r.id)) || null);   // one row per id (keyed list)
@@ -24,6 +26,7 @@
       if (rep.error) rep = { analysis: "" };
     }
     chat = chats.get(r.id, () => new ChatModel(archiveChat(r, rep)));
+    if (rep.analysis) attachWork(chat, DEMO ? demoAiWork(r.id) : await getJSON(`/api/incident/ai?id=${encodeURIComponent(r.id)}`));
   }
 </script>
 

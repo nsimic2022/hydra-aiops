@@ -34,15 +34,15 @@ Keep ──/internal/ask (API key)──► portal ──► HolmesGPT ──►
 | File | Lines | What it does | Uses | Used by |
 |---|---|---|---|---|
 | `server.py` | 75 | Hydra AIOps portal: starts the background loops and the HTTP server (the code is in the files next to this one). | checks, core, http_app, inventory_api, memory, skills_api, unusual, zabbix_sync | — |
-| `http_app.py` | 885 | The HTTP handler: the route tables (GET_ROUTES / POST_ROUTES), role checks (super admin, admin), the Origin check on every POST from the page, the API key for /internal/*, static files and the security headers. | ai_queue, alert_notify, core, holmes, host_history, incident_actions, incidents, inventory, inventory_api, light_mode, llm_relay, loadtest_gate, logs_api, memory, semantic, settings_api, skills_api, skills_store, unusual, users, zabbix_events, zabbix_sync, zammad_tickets | server |
+| `http_app.py` | 899 | The HTTP handler: the route tables (GET_ROUTES / POST_ROUTES), role checks (super admin, admin), the Origin check on every POST from the page, the API key for /internal/*, static files and the security headers. | ai_queue, alert_notify, core, holmes, host_history, incident_actions, incidents, inventory, inventory_api, light_mode, llm_relay, loadtest_gate, logs_api, memory, semantic, settings_api, skills_api, skills_store, unusual, users, zabbix_events, zabbix_sync, zammad_tickets | server |
 | `core.py` | 210 | Shared base of the portal: settings from the environment, Docker secrets, TLS with the internal CAs, HTTP/TCP probes, ClickHouse queries (always with {name:Type} parameters), user roles from Authelia's headers, and the status round (read it through snapshot(), never keep a copy). | — | ai_queue, ai_report, alert_notify, checks, holmes, host_history, http_app, incident_actions, incidents, inventory_api, llm_relay, loadtest_gate, logs_api, memory, server, settings_api, unusual, users, zabbix_events, zabbix_sync, zammad_tickets |
 | `checks.py` | 383 | Component checks and the status round every REFRESH_SECONDS: what /api/status answers (map, tiles, WEB cards, incidents). Checks change nothing; checks of other servers run at most once a minute. | core, incidents, inventory_api, light_mode, llm_relay, unusual, zabbix_sync | server, settings_api |
 | `incidents.py` | 355 | Open incidents: the last state of each Zabbix event in hydra.alert_events (7 days), with the saved AI analysis, counts per Zabbix level, silent log sources (Log Source Alert), the 90-day search and saved reports. | core, log_anomaly, unusual | checks, http_app, incident_actions, settings_api, zabbix_sync |
-| `incident_actions.py` | 298 | Manual actions on an incident: Re-analyze (the same question as Keep's), Stop, Dismiss (Hydra only; Zabbix is not changed), and the details the chat commands inc / an show. | ai_queue, core, holmes, host_history, incidents, inventory_api, light_mode, memory, skills_api, zammad_tickets | http_app, settings_api |
-| `ai_queue.py` | 211 | The AI queue: every HolmesGPT question (chat, Keep alert, test, Re-analyze) waits here for one of HOLMES_MAX_PARALLEL slots; it can always be stopped; the outcome per Zabbix event is remembered. | core | ai_report, holmes, http_app, incident_actions, zabbix_sync |
-| `holmes.py` | 520 | Talking to HolmesGPT: Keep alerts (one analysis per host at a time, reused for ALERT_DEDUP_MINUTES), the SSE stream turned into short JSON lines for the chat, live progress, and plain-words reasons when an analysis fails. | ai_queue, core, light_mode | http_app, incident_actions |
+| `incident_actions.py` | 328 | Manual actions on an incident: Re-analyze (the same question as Keep's), Stop, Dismiss (Hydra only; Zabbix is not changed), and the details the chat commands inc / an show. | ai_queue, core, holmes, host_history, incidents, inventory_api, light_mode, memory, skills_api, zammad_tickets | http_app, settings_api |
+| `ai_queue.py` | 222 | The AI queue: every HolmesGPT question (chat, Keep alert, test, Re-analyze) waits here for one of HOLMES_MAX_PARALLEL slots; it can always be stopped; the outcome per Zabbix event is remembered. | core | ai_report, holmes, http_app, incident_actions, zabbix_sync |
+| `holmes.py` | 541 | Talking to HolmesGPT: Keep alerts (one analysis per host at a time, reused for ALERT_DEDUP_MINUTES), the SSE stream turned into short JSON lines for the chat, live progress, and plain-words reasons when an analysis fails. | ai_queue, core, light_mode | http_app, incident_actions |
 | `light_mode.py` | 91 | Light AI mode for tests (AI_LIGHT=on, "hydra ai light on"): a short alert question with the light skill. | — | ai_report, checks, holmes, http_app, incident_actions |
-| `host_history.py` | 202 | History of a host: what Hydra already saw on it, for every alert question (full and light mode). | core | ai_report, http_app, incident_actions |
+| `host_history.py` | 229 | History of a host: what Hydra already saw on it, for every alert question (full and light mode). | core | ai_report, http_app, incident_actions |
 | `memory.py` | 285 | Ratings and the memory of earlier cases: stars and notes go to hydra.ai_ratings; for a new alert the earlier analyses of the same kind (and, with vectors, of a similar meaning) become hints for the AI — every analysis, rated or not; a rating only says how far to trust it (correct, wrong, not rated). | core, inventory_api, semantic | http_app, incident_actions, server |
 | `semantic.py` | 113 | Hydra AIOps — semantic memory: turns texts into vectors with a small embedding model. | — | http_app, memory |
 | `skills_api.py` | 123 | Rule-based skill choice: facts about an alert (Zabbix host groups, templates, tags, alert name, inventory) matched with the skill rules; the editor's files are turned into the active folder HolmesGPT reads. | inventory_api, skills_store, zabbix_sync | http_app, incident_actions, server, settings_api |
@@ -85,7 +85,8 @@ Authelia also blocks them from browsers. Super-admin paths are checked by Authel
 | GET | `/api/logs/hosts` | `_qs()`, `incident_report()`, `incidents_search()`, `logs_host()` | LOGS table and one machine's details, the 90-day incident search, a saved AI report. |
 | GET | `/api/logs/host` | `_qs()`, `incident_report()`, `incidents_search()`, `logs_host()` | LOGS table and one machine's details, the 90-day incident search, a saved AI report. |
 | GET | `/api/incident` | `incident_info()` | Details of one incident for the chat command 'inc' (state, times, AI state, inventory). |
-| GET | `/api/incident/memory` | `memory_on()`, `similar_cases()`, `snapshot()` | Earlier rated cases of the same kind for an open incident (the HYDRA · MEMORY card; no AI). |
+| GET | `/api/incident/memory` | `memory_on()`, `similar_cases()`, `snapshot()` | Earlier cases of the same kind for an open incident, rated or not (the HYDRA · MEMORY card; no AI). |
+| GET | `/api/incident/ai` | `_qs()`, `incident_ai_work()` | What the AI did for one incident: Hydra's stages, the model's steps and tools with times (AI timeline). |
 | GET | `/api/settings` | `settings_view()` | Settings page: values from .env by group, webhook state, skills, backups (super admins). |
 | GET | `/api/inventory` | `inventory_summary()` | Settings → Inventory: what is loaded, imports and their history (super admins). |
 | GET | `/api/inventory/template.csv` | — | A CSV template for a device list (super admins). |
@@ -142,8 +143,9 @@ The HTTP handler: the route tables (GET_ROUTES / POST_ROUTES), role checks (supe
 | `Handler._get_healthz` | Liveness check for Docker and diag: 'ok'. | — |
 | `Handler._get_internal_ai` | The AI questions running and waiting (hydra ai; needs the HolmesGPT API key). | — |
 | `Handler._get_api_logs` | LOGS table and one machine's details, the 90-day incident search, a saved AI report. | — |
+| `Handler._get_api_incident_ai` | What the AI did for one incident: Hydra's stages, the model's steps and tools with times (AI timeline). | — |
 | `Handler._get_api_incident` | Details of one incident for the chat command 'inc' (state, times, AI state, inventory). | — |
-| `Handler._get_api_incident_memory` | Earlier rated cases of the same kind for an open incident (the HYDRA · MEMORY card; no AI). | — |
+| `Handler._get_api_incident_memory` | Earlier cases of the same kind for an open incident, rated or not (the HYDRA · MEMORY card; no AI). | — |
 | `Handler._get_api_settings` | Settings page: values from .env by group, webhook state, skills, backups (super admins). | — |
 | `Handler._get_api_inventory` | Settings → Inventory: what is loaded, imports and their history (super admins). | — |
 | `Handler._get_api_inventory_template_csv` | A CSV template for a device list (super admins). | — |
@@ -249,6 +251,7 @@ Manual actions on an incident: Re-analyze (the same question as Keep's), Stop, D
 | `reanalyze` | Re-analyze: the same question as Keep's, put into the AI queue; the answer is archived like Keep's. | http_app, settings_api |
 | `stop_event` | Stops the running or waiting analysis of one event. | http_app |
 | `dismiss` | Hides an incident in Hydra (who, why, when in hydra.incident_dismissals); Zabbix is not changed. | http_app |
+| `incident_ai_work` | What the AI did for one event (the AI timeline on the incident card and in the archive): the stages Hydra prepared, every model step and tool with its time, the sources, the model, how long. From the portal's memory when it has this analysis (with times), else from the saved report (tools only). | http_app |
 | `incident_info` | Everything Hydra knows about one Zabbix event (chat command "inc"). | http_app |
 | `ask_queue_state` | AI queue in short: slots, running, waiting, the oldest running (for /api/status). | http_app |
 | `list_skills` | Skills the AI uses (runtime/skills/active; the standard folder until the editor has run). | http_app, settings_api |
@@ -271,6 +274,7 @@ The AI queue: every HolmesGPT question (chat, Keep alert, test, Re-analyze) wait
 | `socket_closed` | True when the other side closed the connection (Keep timed out, test was stopped). | http_app |
 | `_holmes_headers` | Headers for HolmesGPT, with its API key (secrets/holmes_api_key). | holmes |
 | `ai_result` | Remembers how the last analysis of a Zabbix event ended (state, reason, AI log, how long, which host); the last 500 are kept. | incident_actions, holmes |
+| `ai_work` | How the last analysis of one event went, for the page's AI timeline: state, when, how long, and what Hydra prepared and the AI did (stages, steps). {} when the portal does not remember it. | incident_actions |
 | `ai_results` | How the remembered analyses ended, newest first, without the AI logs (hydra ai report). | http_app |
 | `verdict_of` | The LAST "Verdict:" line of the answer (the prompt asks for it as the last line). | incident_actions, holmes, ai_report |
 | `behavior_for` | Fast = no planning phase (TodoWrite); deep = with planning. | holmes |
@@ -329,6 +333,7 @@ History of a host: what Hydra already saw on it, for every alert question (full 
 | `footer` | One line of facts Hydra adds to the report (repeat, flapping, others at the same time); '' when nothing. | — |
 | `_th` | English ordinal suffix: 2nd, 3rd, 4th, 11th. | — |
 | `add_footer` | The report with Hydra's history line at the end (once). | — |
+| `stages` | What Hydra prepared before the AI started (the first part of the page's AI timeline). | — |
 
 ### `memory.py`
 
@@ -683,15 +688,16 @@ Svelte 5 source in `ui/src/`, built into `config/portal/static/ui/hydra-ui.{js,c
 | `ui/src/Icon.svelte` | One icon from lib/icons.js (static SVG paths, never data from the server). |
 | `ui/src/InvestigationTab.svelte` | INVESTIGATION: free questions to the AI |
 | `ui/src/WebTab.svelte` | WEB: quick access to the tools that have a web interface |
+| `ui/src/chat/AiWork.svelte` | What the AI did, the same everywhere (chat, automatic analysis, re-analysis, archive), in ONE line: |
 | `ui/src/chat/Chat.svelte` | HolmesGPT chat: log, example questions, composer (round send ↑ that becomes stop ■), skills on the side. |
 | `ui/src/chat/Inline.svelte` | Inline Markdown parts as text nodes (no HTML from the AI is ever parsed) |
 | `ui/src/chat/Markdown.svelte` | Draws an AI answer from lib/markdown.js blocks (headings, lists, tables, code) as text nodes — no HTML. |
-| `ui/src/chat/Message.svelte` | One chat message: who and when, the text (Markdown), the investigation steps, stars under an AI analysis. |
+| `ui/src/chat/Message.svelte` | One chat message: who and when, what the AI did (AiWork: pill, sources, timeline), the text (Markdown), |
 | `ui/src/chat/Stars.svelte` | Rate the accuracy of an analysis (1–5): hover highlights, click saves |
-| `ui/src/chat/Steps.svelte` | Investigation steps: tool → ✓/✗ → a click opens the exact query and the (shortened) result |
 | `ui/src/incidents/ArchiveRow.svelte` | One incident from the 90-day archive; a click opens its saved AI report as the start of a chat |
 | `ui/src/incidents/IncidentCard.svelte` | One incident: type, title and level · cause and device · IDs and times · AI analysis. Click = details + chat. |
 | `ui/src/incidents/IncidentsTab.svelte` | INCIDENTS: open Zabbix problems (from /api/status) or, with ALL · 90 D, the archive search. |
+| `ui/src/lib/aiwork.js` | The AI timeline (AiWork.svelte): friendly names of tools and Hydra stages, and the sources a piece of work used. |
 | `ui/src/lib/api.js` | Talking to the portal (same origin, cookies of the Authelia session). Never throws. |
 | `ui/src/lib/chat.svelte.js` | One HolmesGPT conversation (main chat, one per incident, per archived incident, per machine in LOGS). |
 | `ui/src/lib/demo.js` | Demo data for ?demo=1 (no server needed; clearly marked DEMO DATA in the top bar). |

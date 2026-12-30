@@ -159,7 +159,7 @@ export class ChatModel {
     this.asked = true;
     this.add("user", question);
     // Live answer: state line, tool steps while they run, then the answer
-    const live = this.add("ai", "", { live: true, label: "", steps: [], stepsOpen: true });
+    const live = this.add("ai", "", { live: true, label: "", steps: [] });
     const t0 = Date.now();
     let phase = "Sending question…", queued = null, done = null, failed = "";
     const tick = () => {
@@ -168,18 +168,30 @@ export class ChatModel {
         ? `Queued: the AI is answering another question (busy for ${durShort(queued.oldest_s)}${queued.waiting > 1 ? `, ${queued.waiting - 1} ahead of you` : ""}) · ${durShort(s0)}`
         : `${phase} · ${durShort(s0)}`;
     };
+    // Times for the timeline: how long the model thought before each round of tools, how long each tool took
+    let lastT = Date.now(), round = 0, inTools = false;
     const stepOf = (id, tool) => {
       let s = live.steps.find((x) => x.kind === "tool" && x.id === id);
-      if (!s) { live.steps.push({ kind: "tool", id, tool: tool || "tool", done: false }); s = live.steps[live.steps.length - 1]; }
+      if (!s) {
+        if (!inTools) { round++; live.steps.push({ kind: "think", round, secs: Math.round((Date.now() - lastT) / 1000) }); inTools = true; }
+        live.steps.push({ kind: "tool", id, tool: tool || "tool", done: false, t0: Date.now() });
+        s = live.steps[live.steps.length - 1];
+      }
       return s;
+    };
+    const toolDone = (s) => {
+      s.secs = Math.round((Date.now() - (s.t0 || Date.now())) / 100) / 10;
+      lastT = Date.now();
+      if (!live.steps.some((x) => x.kind === "tool" && !x.done)) inTools = false;
     };
     const handle = (ev) => {
       switch (ev.type) {
         case "queue": queued = ev; break;
         case "start": queued = null; phase = "AI is investigating…"; break;
         case "tool_start": phase = `Using tool: ${ev.tool}`; stepOf(ev.id, ev.tool); break;
-        case "tool_end": phase = "AI is thinking…"; Object.assign(stepOf(ev.id, ev.tool), { done: true, status: ev.status,
-          description: ev.description || "", params: ev.params || "", preview: ev.preview || "" }); break;
+        case "tool_end": { phase = "AI is thinking…"; const s = stepOf(ev.id, ev.tool);
+          Object.assign(s, { done: true, status: ev.status, description: ev.description || "", params: ev.params || "", preview: ev.preview || "" });
+          toolDone(s); break; }
         case "thought": live.steps.push({ kind: "thought", text: ev.content }); break;
         case "info": live.steps.push({ kind: "info", text: ev.text }); break;
         case "done": done = ev; break;
@@ -210,7 +222,6 @@ export class ChatModel {
     } finally {
       clearInterval(timer);
       live.live = false;
-      live.stepsOpen = false;
       if (done) {
         if (Array.isArray(done.conversation_history) && done.conversation_history.length) this.history = done.conversation_history;
         live.text = done.analysis || "(empty answer)";
@@ -218,6 +229,9 @@ export class ChatModel {
           for (const [k, t] of done.tool_calls.entries()) live.steps.push({ kind: "tool", id: `t${k}`, tool: t.tool, description: t.description, done: true, status: "success" });
         }
         const meta = done.meta || {};
+        live.secs = meta.duration_s || Math.round((Date.now() - t0) / 1000);
+        if (live.steps.some((s) => s.kind === "tool")) live.steps.push({ kind: "answer", secs: Math.round((Date.now() - lastT) / 1000) });
+        live.model = meta.model || "";
         live.meta = [meta.model, meta.duration_s !== undefined ? durShort(meta.duration_s) : "",
           MODES[meta.mode] ? `${MODES[meta.mode].toLowerCase()} mode` : ""].filter(Boolean).join(" · ");
       } else if (failed === "__abort") {

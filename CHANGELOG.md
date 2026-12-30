@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+**What the AI did, the same in every chat**
+- One view for the automatic analysis, re-analysis, chat and archive: a live pill while it works ("Reading
+  Zabbix… · step 2 of at most 3"), a summary ("WORKED 2 min 11 s · 3 tools"), source badges (Zabbix, logs,
+  NetBox, Kubernetes, skill; inventory, history, memory), and ONE line of steps: Hydra's stages, the model
+  thinking, every tool with its time, the reasoning, the answer. A click on a step shows its query and result.
+- The automatic analysis now shows its steps live on the open card and after it ends (`GET /api/incident/ai`);
+  the portal records each step with its time. README pictures and the tour updated.
+
 **`hydra help` by topic**
 - `hydra help` fits one screen (most used commands and the topics); `hydra help ai`, `loadtest`, `zammad`,
   `zabbix` … show one topic; `hydra help all` everything. A test keeps every command in a topic.

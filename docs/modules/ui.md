@@ -15,7 +15,25 @@ The page engineers work in. It has these tabs:
 | **WEB** | links to the tools |
 | **SETTINGS** | admins only |
 
-The top bar shows the severity tiles and, when they apply, **PORTAL OFFLINE** and **CLOUD AI · TEST ONLY**.
+The top bar shows the severity tiles and, when they apply, **PORTAL OFFLINE**, **LIGHT AI · TEST** and
+**CLOUD AI · TEST ONLY**. Under the open incidents, problems Zabbix resolved in the last `RESOLVED_SHOW_MINUTES`
+stay greyed ("RESOLVED IN ZABBIX"), with their AI report.
+
+### What the AI did — the same everywhere
+
+Every AI answer — the automatic analysis on an incident card, a re-analysis, a chat question, an archived report
+— shows its work the same way (`ui/src/chat/AiWork.svelte`, helpers in `ui/src/lib/aiwork.js`):
+
+* **Live pill** while it works: what it does now ("Reading Zabbix… · step 2 of at most 3 · 1 min 20 s").
+* **Summary and sources**: "WORKED 2 min 11 s · 3 tools · model", then badges **ZABBIX · LOGS · NETBOX ·
+  KUBERNETES · SKILL** (tools the AI called) and **INVENTORY · HISTORY · MEMORY** (what Hydra added).
+* **One line of steps** (chips, left to right): Hydra's stages (ALERT, INVENTORY, HISTORY, SKILLS, MEMORY, LIGHT
+  MODE), then THINK (how long the model thought), every tool with ✓ / ✗ / ○ and its time, REASONING when the
+  model sends it, ANSWER. A click on a chip shows its details below: what was asked, the result, the reasoning.
+
+Only real events are shown, nothing is planned ahead or simulated. The data: the chat stream for a question;
+`/api/status` (`ai_steps`, `ai_stages`) for an analysis that is running; `GET /api/incident/ai?id=<event>` for a
+finished one (from the portal's memory with times, or from the saved report: tools only).
 
 ## Where it lives
 

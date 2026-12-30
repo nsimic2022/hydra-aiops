@@ -1959,6 +1959,71 @@
    "step": "POST /internal/ask [super]"
   },
   {
+   "answer": {
+    "at": "<v>",
+    "event": "7001",
+    "from": "portal",
+    "model": "test-model",
+    "msg": "",
+    "secs": "<v>",
+    "stages": [
+     {
+      "name": "alert",
+      "text": "Zabbix alert received"
+     },
+     {
+      "name": "inventory",
+      "text": "file server · DC1"
+     },
+     {
+      "name": "history",
+      "text": "first time in 24 h; earlier analysis 401"
+     },
+     {
+      "name": "skills",
+      "text": "disk_space, linux_server"
+     },
+     {
+      "name": "memory",
+      "text": "1 earlier similar case(s)"
+     }
+    ],
+    "state": "finished",
+    "steps": [
+     {
+      "at": "<v>",
+      "kind": "think",
+      "round": 1,
+      "secs": "<v>"
+     },
+     {
+      "at": "<v>",
+      "chars": 6,
+      "desc": "host.get",
+      "id": "t1",
+      "kind": "tool",
+      "secs": "<v>",
+      "status": "success",
+      "tool": "zabbix_api"
+     },
+     {
+      "at": "<v>",
+      "kind": "answer",
+      "secs": "<v>"
+     }
+    ]
+   },
+   "status": 200,
+   "step": "GET /api/incident/ai?id=7001 [user]"
+  },
+  {
+   "answer": {
+    "error": "event id is a number"
+   },
+   "status": 400,
+   "step": "GET /api/incident/ai?id=x [user]"
+  },
+  {
    "answer": [
     {
      "slots": 2,

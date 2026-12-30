@@ -163,14 +163,25 @@ _VERDICT_RE = re.compile(r"(?im)^\W*verdict\W*[:\-]\s*\W*(non[- ]?conclusive|inc
 
 
 def ai_result(event: str, state: str, msg: str = "", log: list[str] | None = None, secs: int = 0,
-              what: str = "") -> None:
+              what: str = "", work: dict[str, Any] | None = None) -> None:
     """Remembers how the last analysis of a Zabbix event ended (state, reason, AI log, how long, which host);
     the last 500 are kept."""
     with _ASK_LOCK:
         _AI_RESULT[event] = {"state": state, "at": int(time.time()), "msg": msg[:700], "log": list(log or [])[-80:],
-                             "secs": int(secs), "what": what[:255]}
+                             "secs": int(secs), "what": what[:255], "work": work or {}}
         for k in sorted(_AI_RESULT, key=lambda k: _AI_RESULT[k]["at"])[:-500]:
             _AI_RESULT.pop(k, None)
+
+
+def ai_work(event: str) -> dict[str, Any]:
+    """How the last analysis of one event went, for the page's AI timeline: state, when, how long, and what
+    Hydra prepared and the AI did (stages, steps). {} when the portal does not remember it."""
+    with _ASK_LOCK:
+        r = _AI_RESULT.get(event)
+        if not r:
+            return {}
+        return {"state": r["state"], "at": r["at"], "secs": r.get("secs", 0), "msg": r.get("msg", ""),
+                **{k: list(v) if isinstance(v, list) else v for k, v in (r.get("work") or {}).items()}}
 
 
 def ai_results() -> list[dict[str, Any]]:

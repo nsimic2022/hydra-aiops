@@ -84,6 +84,8 @@ def with_ai_state(incidents: list[dict[str, Any]]) -> list[dict[str, Any]]:
                   "ai_secs": int(now - (_ASK_ACTIVE.get(me) or i["since"])), "ai_pos": pos.get(me, 0)}
             if running:
                 st.update(ai_progress(i["ctl"]))
+                st["ai_steps"] = list(((i["ctl"].get("prog") or {}).get("steps") or [])[-12:])
+            st["ai_stages"] = list(i["ctl"].get("stages") or [])
             if i.get("event"):
                 by_event[i["event"]] = st
             if i.get("what"):
@@ -218,11 +220,13 @@ def ask_for_alert(payload: dict[str, Any], key: str, ctl: dict[str, Any], kind: 
                 ("finished" if code == 200 else "failed")
             log = (ctl.get("prog") or {}).get("log") or []
             secs = int(time.time() - ctl["t_run"])
+            work = {"steps": list((ctl.get("prog") or {}).get("steps") or []), "stages": list(ctl.get("stages") or []),
+                    "model": ENV("AI_LLM_MODEL", "")}
             if state == "finished" or ctl.get("closed"):
-                ai_result(event, state, ctl.get("stopped") or "", log, secs, what or key)
+                ai_result(event, state, ctl.get("stopped") or "", log, secs, what or key, work)
             else:
                 why = diagnose(ctl, str(res.get("error") or ""))
-                ai_result(event, state, why, log, secs, what or key)
+                ai_result(event, state, why, log, secs, what or key, work)
                 print(f"[hydra-portal] AI analysis {state}: {label} — why: {why}", flush=True)
                 threading.Thread(target=_after_failure, args=(event, label), name="model-check", daemon=True).start()
         # Only a real analysis is reused for the same host (not "stopped: resolved in Zabbix")
@@ -292,8 +296,16 @@ def _progress(ctl: dict[str, Any] | None, name: str, d: dict[str, Any]) -> None:
         return
     now = time.time()
     p = ctl.setdefault("prog", {"round": 0, "phase": "thinking", "pending": 0, "tool": "", "act": now,
-                                "since": now, "tstart": {}, "ctx": 0, "ctx_max": 0, "compacted": 0, "log": []})
+                                "since": now, "tstart": {}, "ctx": 0, "ctx_max": 0, "compacted": 0, "log": [],
+                                "steps": [], "t0": now})
     log = p["log"]
+    steps = p.setdefault("steps", [])     # the page's timeline: model thinking and every tool, with times
+
+    def step(kind: str, **kw: Any) -> dict[str, Any]:
+        s = {"kind": kind, "at": int(now - p.get("t0", now)), **kw}
+        steps.append(s)
+        del steps[:-40]
+        return s
 
     def note(text: str) -> None:
         log.append(f"{time.strftime('%H:%M:%S', time.gmtime(now))}  {text}")
@@ -303,9 +315,11 @@ def _progress(ctl: dict[str, Any] | None, name: str, d: dict[str, Any]) -> None:
         if p["phase"] != "tools":
             p["round"] += 1
             note(f"step {p['round']}: the model thought {int(now - p['since'])} s, now calls tools")
+            step("think", secs=int(now - p["since"]), round=p["round"])
             p["phase"] = "tools"
         tid = str(d.get("id", ""))
         p["tstart"][tid] = now
+        step("tool", id=tid, tool=str(d.get("tool_name", ""))[:60], status="running", secs=0)
         p["pending"] += 1
         p["tool"] = str(d.get("tool_name", ""))[:60]
         p["act"] = now
@@ -315,6 +329,11 @@ def _progress(ctl: dict[str, Any] | None, name: str, d: dict[str, Any]) -> None:
         size = len(str(res.get("data") or res.get("error") or ""))
         took = now - p["tstart"].pop(tid, now)
         note(f"  {str(d.get('name') or p['tool'])[:40]}: {res.get('status', '?')}, {took:.1f} s, {_fmt_k(size)} chars")
+        for s in reversed(steps):
+            if s["kind"] == "tool" and s.get("id") == tid:
+                s.update(status=str(res.get("status", "?"))[:20], secs=round(took, 1), chars=size,
+                         desc=_short(d.get("description"), 200))
+                break
         p["pending"] = max(0, p["pending"] - 1)
         p["act"] = now
         if p["pending"] == 0:
@@ -336,6 +355,8 @@ def _progress(ctl: dict[str, Any] | None, name: str, d: dict[str, Any]) -> None:
         p["act"] = now
     elif name == "error":
         note(f"HolmesGPT error: {str(d.get('msg') or d.get('description') or '')[:200]}")
+    elif name == "ai_answer_end":
+        step("answer", secs=int(now - p["since"]))
 
 
 def ai_progress(ctl: dict[str, Any]) -> dict[str, Any]:

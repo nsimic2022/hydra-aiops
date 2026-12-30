@@ -200,3 +200,30 @@ def add_footer(result: dict[str, Any], f: dict[str, Any]) -> dict[str, Any]:
     if not line or not text or HISTORY_MARK in text or text.lstrip("_").startswith(("AI analysis", "Load test: AI skipped")):
         return result
     return dict(result, analysis=text.rstrip() + "\n\n" + line)
+
+
+def stages(f: dict[str, Any], inventory_line: str = "", skills: list[str] | None = None, memory: str = "",
+           light: bool = False) -> list[dict[str, str]]:
+    """What Hydra prepared before the AI started (the first part of the page's AI timeline)."""
+    out = [{"name": "alert", "text": "Zabbix alert received"}]
+    if inventory_line:
+        out.append({"name": "inventory", "text": inventory_line[:160]})
+    if f:
+        bits = []
+        if f.get("repeats"):
+            bits.append(f"{f['repeats'] + 1}{_th(f['repeats'] + 1)} time in {f['hours']} h" + (", flapping" if f.get("flapping") else ""))
+        else:
+            bits.append(f"first time in {f['hours']} h")
+        if f.get("last_analysis"):
+            bits.append(f"earlier analysis {f['last_analysis']['event']}")
+        if len(f.get("near") or []) >= 2:
+            bits.append(f"{len(f['near'])} other hosts at the same time")
+        out.append({"name": "history", "text": "; ".join(bits)})
+    if skills:
+        out.append({"name": "skills", "text": ", ".join(skills[:4])})
+    n = sum(1 for ln in memory.splitlines() if ln.startswith("- "))
+    if n:
+        out.append({"name": "memory", "text": f"{n} earlier similar case(s)"})
+    if light:
+        out.append({"name": "light", "text": "light mode: at most 2 lookups"})
+    return out

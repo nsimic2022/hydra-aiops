@@ -338,6 +338,9 @@ class Golden(ClickHouseFixture, unittest.TestCase):
             ("POST", "/internal/ask", {"ask": "Investigate: Service nginx is not running on lt-linux-0008",
                                        "hydra_event": "7102", "hydra_dedup": "lt-linux-0008", "hydra_host": "lt-linux-0008",
                                        "hydra_alert": "Service nginx is not running", "hydra_env": "loadtest"}, "super", ik),
+            # the AI timeline of an analysis: Hydra's stages and the model's steps (from the portal's memory)
+            ("GET", "/api/incident/ai?id=7001", None, "user", None),
+            ("GET", "/api/incident/ai?id=x", None, "user", None),
             ("POST", "/api/ask/stream", {"ask": "How many errors did itest-sw log?", "mode": "fast"}, "user", None),
             ("POST", "/api/rating", {"id": "7001", "rating": 4, "comment": "cleaned /var/log"}, "user", None),
             ("GET", "/api/incident/memory?id=7001", None, "user", None),

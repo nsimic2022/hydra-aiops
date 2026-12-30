@@ -7,10 +7,12 @@
   // One incident: type, title and level · cause and device · IDs and times · AI analysis. Click = details + chat.
   import Icon from "../Icon.svelte";
   import Chat from "../chat/Chat.svelte";
+  import AiWork from "../chat/AiWork.svelte";
+  import { attachWork, workLabel } from "../lib/aiwork.js";
   import ConfirmButton from "../ConfirmButton.svelte";
   import { app, refreshSoon } from "../lib/state.svelte.js";
   import { DEMO, act, getJSON } from "../lib/api.js";
-  import { demoMemory } from "../lib/demo.js";
+  import { demoMemory, demoAiWork } from "../lib/demo.js";
   import { fmtTime, durEn } from "../lib/format.js";
   import { sevOf, incType, incCause, aiChip, aiProgress, aiWaitText, incidentChat, zabbixEventUrl, cleanAi, isHydraCheck, logxText } from "../lib/incidents.js";
 
@@ -61,16 +63,30 @@
       const cases = d.cases || [];
       if (!cases.length) return;
       const VERDICT = { 5: "correct", 4: "mostly correct", 3: "partly correct", 2: "mostly wrong", 1: "wrong" };
-      const lines = cases.map((k) => `- **${k.rating}/5 ${VERDICT[k.rating] || ""}** · ${new Date(k.at * 1000).toISOString().slice(0, 10)} · ` +
+      const lines = cases.map((k) => `- **${k.rating ? `${k.rating}/5 ${VERDICT[k.rating] || ""}` : "not rated"}** · ${new Date(k.at * 1000).toISOString().slice(0, 10)} · ` +
         `${k.host}${k.same_host ? " (same host)" : ""} · event ${k.event}` +
         (k.match === "meaning" ? ` · another alert, ${Math.round(k.similarity * 100)} % similar meaning: \`${k.name}\`` : "") +
         `: ${k.conclusion}` + (k.comment ? ` — **Note:** ${k.comment}` : ""));
-      const text = `**Earlier similar cases** (rated by engineers; the AI gets them as hints, wrong ones as a warning)\n${lines.join("\n")}`;
-      const ctx = "Earlier similar cases rated by engineers (hints, not proof; wrong ones must not be repeated without new evidence):\n" +
-        cases.map((k) => `- ${k.rating}/5, ${k.host}, event ${k.event}: ${k.conclusion}${k.comment ? ` Engineer's note: ${k.comment}` : ""}`).join("\n");
+      const text = `**Earlier similar cases** (earlier analyses, rated or not; the AI gets them as hints, wrong ones as a warning)\n${lines.join("\n")}`;
+      const ctx = "Earlier similar cases (hints, not proof; wrong ones must not be repeated without new evidence; not rated = not confirmed):\n" +
+        cases.map((k) => `- ${k.rating ? `${k.rating}/5` : "not rated"}, ${k.host}, event ${k.event}: ${k.conclusion}${k.comment ? ` Engineer's note: ${k.comment}` : ""}`).join("\n");
       c.addIntro("cmd", text, { who: "HYDRA · MEMORY" }, ctx);
     })();
   });
+
+  // What the AI did for the saved analysis: Hydra's stages, the model's steps and tools with times (AI timeline)
+  const worked = new WeakSet();
+  $effect(() => {
+    const c = chat;
+    if (!c || silent || !x.ai_analysis || worked.has(c)) return;
+    worked.add(c);
+    (async () => {
+      const w = DEMO ? demoAiWork(x.id) : await getJSON(`/api/incident/ai?id=${encodeURIComponent(x.id)}`);
+      attachWork(c, w);
+    })();
+  });
+  let waiting = $derived(!silent && (x.ai_status === "analyzing" || x.ai_status === "queued"));
+  let liveLabel = $derived(x.ai_status === "analyzing" ? workLabel(x) : aiWaitText(x));
 
   let note = $state({ text: "", bad: false });
   async function run(url, body) {
@@ -172,6 +188,10 @@
           {/if}
           <span class={["inc-act-note", { bad: note.bad }]} aria-live="polite">{note.text}</span>
         </div>
+      {/if}
+      {#if waiting}
+        <!-- the automatic analysis running now: the same AI timeline as in the chat, updated every few seconds -->
+        <div class="inc-live"><AiWork live steps={x.ai_steps || []} stages={x.ai_stages || []} label={liveLabel} open={true} /></div>
       {/if}
       <Chat {chat} />
     </div>
