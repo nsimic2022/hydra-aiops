@@ -48,59 +48,133 @@ svc_name() {
 . "${HYDRA_DIR}/lib/common.sh"
 env_val() { hydra_env "${ENV_FILE}" "$1"; }
 
-usage() {
-  cat <<EOF
-${B}hydra${N} — Hydra AIOps (${HYDRA_DIR})
-
+# hydra help [topic] — short by default (fits one screen); a topic shows its commands; "all" shows everything.
+# Every command is in exactly one topic below.
+usage_topic() {
+  case "$1" in
+    install) cat <<EOF
 ${B}Install and update${N}
-  hydra update              git pull + apply changes, no questions
-                            (passwords, tokens, .env and certificates are kept)
+  hydra update              git pull + apply changes, no questions (passwords, tokens, .env, certificates kept)
   hydra install             guided install / change settings (option 1)
   hydra setup               after install: NetBox token, Zabbix webhook, passwords (option 4)
   hydra bundle              offline bundle for air-gapped use (option 2)
-
+  hydra move <folder>       move the installation (e.g. hydra move /opt/hydra) — data is kept
+  hydra version             version (git) and date
+EOF
+    ;;
+    check) cat <<EOF
 ${B}Checks${N}
   hydra status              health of all components (option 3)
-  hydra diag [quick|logs]   full diagnostics with a report in diag/
-  hydra test                end-to-end proof: coded log → database → HolmesGPT
-  hydra test zabbix         Zabbix: URL, token, hosts, read-only (asks for the token if not saved)
-  hydra test links [--ai]   every link between tools, real read-only calls (--ai: does the AI answer correctly)
-  hydra selftest            Hydra's own tests: scripts, configs, security, logic (changes nothing)
-  hydra fix zabbix [user]   on the Zabbix server (SSH): let Apache pass the token through
-  hydra paste [show]        run the prepared commands from git (asks for confirmation)
   hydra ps                  containers and their state
   hydra errors [service]    errors only (last 30 min, known noise filtered)
   hydra logs <service> [-f] last 100 log lines (-f = follow)
-
+  hydra diag [quick|logs]   full diagnostics with a report in diag/
+  hydra test                end-to-end proof: coded log → database → HolmesGPT
+  hydra test links [--ai]   every link between tools, real read-only calls (--ai: does the AI answer correctly)
+  hydra test zabbix         Zabbix: URL, token, hosts, read-only (asks for the token if not saved)
+  hydra test email [a]      send a test email with Hydra's SMTP settings
+  hydra selftest            Hydra's own tests: scripts, configs, security, logic (changes nothing)
+  hydra paste [show]        run the prepared commands from git (asks for confirmation)
+EOF
+    ;;
+    manage) cat <<EOF
 ${B}Manage${N}
   hydra start               start everything (docker compose up -d)
   hydra restart <service|all>
-  hydra ai [stop]           what the AI is doing now; stop = stop all and free the model
-  hydra ai cloud | local    TEST ONLY: use a cloud LLM (e.g. Gemini) through the portal; local = back
-  hydra zabbix sync         catch up with Zabbix now (missed / resolved / ACK / suppressed)
-  hydra zabbix level <lvl>  lowest Zabbix level shown in Hydra (warning, average, high …)
-  hydra admin-reset         admin forgot the password set in the portal → back to secrets/
-  hydra ai light [on|off]   light AI mode for tests: short analyses on a small model (off = full)
-  hydra ai report [h|loadtest]  what the AI did, as a text file in logs/ (default: last 24 hours)
-  hydra zammad admin        Zammad: new password for admin@<domain> (secrets/zammad_admin_password)
-  hydra tunnel              tunnel to the AI server at another site: status and the test of the model
-  hydra tunnel client       the script to run once on the AI server (copy it there; it has the password)
-  hydra tunnel client --save  the same script into ~/hydra-tunnel.sh (owner only), to copy as a file
   hydra stop                stop everything (asks for confirmation)
   hydra urls                tool web addresses
-  hydra version             version (git) and date
-  hydra move <folder>       move the installation (e.g. hydra move /opt/hydra) — data is kept
+  hydra admin-reset         admin forgot the password set in the portal → back to secrets/
   hydra 2fa [code|reset u]  two-factor sign-in: registration code, reset a lost phone
-  hydra test email [a]      send a test email with Hydra's SMTP settings (default: LOADTEST_EMAIL / MAIL_TO)
-  hydra loadtest …          TEST Zabbix only: hundreds of test incidents + syslog (hydra loadtest help)
-
-${B}Backup${N}  (automatic before every update and every night; settings: BACKUP_* in .env)
+EOF
+    ;;
+    ai) cat <<EOF
+${B}AI (HolmesGPT and the model)${N}
+  hydra ai                  what the AI is doing now (running, waiting)
+  hydra ai stop             stop every analysis and free the model
+  hydra ai light [on|off]   light mode for tests: short analyses on a small model (off = full)
+  hydra ai report [h|loadtest]  what the AI did, as a text file in logs/ (default: last 24 hours)
+  hydra ai cloud | local    TEST ONLY: a cloud LLM through the portal; local = back
+  hydra tunnel              tunnel to the AI server at another site: status and the model test
+  hydra tunnel client       the script to run once on the AI server (it has the password)
+  hydra tunnel client --save  the same script into ~/hydra-tunnel.sh (owner only), to copy as a file
+EOF
+    ;;
+    zabbix) cat <<EOF
+${B}Zabbix${N}
+  hydra zabbix sync         catch up with Zabbix now (missed / resolved / ACK / suppressed)
+  hydra zabbix level <lvl>  lowest Zabbix level shown in Hydra (warning, average, high …)
+  hydra fix zabbix [user]   on the Zabbix server (SSH): let Apache pass the token through
+  hydra test zabbix         check URL, token, hosts, read-only
+EOF
+    ;;
+    loadtest) cat <<EOF
+${B}Load test${N} (TEST Zabbix only, group "Hydra loadtest")
+  hydra loadtest setup      create the test hosts once (1200)
+  hydra loadtest run [min]  start: random problems, flapping, storms, syslog (5-1440 min, default 120)
+  hydra loadtest watch      follow the progress (Ctrl+C leaves it running)
+  hydra loadtest stop       stop now; open test problems are closed first
+  hydra loadtest report     what was sent vs. what Hydra received
+  hydra ai report loadtest  every AI analysis of the last test, as a text file
+  hydra loadtest ai <n> [max]  AI analyses per alarm kind (default 3), at most max in total (60)
+  hydra loadtest email <a|off>  where load test emails go
+  hydra loadtest help       all load test commands and settings
+EOF
+    ;;
+    zammad) cat <<EOF
+${B}Zammad (helpdesk)${N}
+  hydra zammad admin        new password for admin@<domain> (secrets/zammad_admin_password)
+  hydra urls                its address: https://zammad.<domain>
+  hydra logs zammad-railsserver   its log
+EOF
+    ;;
+    backup) cat <<EOF
+${B}Backup${N} (automatic before every update and every night; settings: BACKUP_* in .env)
   hydra backup              make a backup now
   hydra backup list         list backups
   hydra restore <file>      restore a backup (asks first; makes a backup of the current state)
+EOF
+    ;;
+    *) return 1 ;;
+  esac
+}
 
-Services: portal, keep-api, keep-ui, holmes, vector, clickhouse, superset, netbox,
-authelia, traefik, ollama-cpu, zammad-railsserver … (list: hydra ps)
+HELP_TOPICS=(install check manage ai zabbix loadtest zammad backup)
+
+usage() {
+  local t="${1:-}"
+  if [[ "${t}" == "all" ]]; then
+    say "${B}hydra${N} — Hydra AIOps (${HYDRA_DIR})"
+    for t in "${HELP_TOPICS[@]}"; do say ""; usage_topic "${t}"; done
+    say ""
+    say "Services: portal, keep-api, keep-ui, holmes, vector, clickhouse, superset, netbox, authelia, traefik,"
+    say "ollama-cpu, zammad-railsserver … (list: hydra ps)"
+    return 0
+  fi
+  if [[ -n "${t}" ]]; then
+    usage_topic "${t}" && return 0
+    warn "No help topic '${t}'."
+  fi
+  cat <<EOF
+${B}hydra${N} — Hydra AIOps (${HYDRA_DIR})
+
+Most used:
+  hydra status              health of all components
+  hydra update              update Hydra (settings and passwords are kept)
+  hydra ai                  what the AI is doing now
+  hydra ai report           what the AI did (text file in logs/)
+  hydra loadtest run        load test on the TEST Zabbix
+
+More commands, by topic — type:  ${B}hydra help <topic>${N}
+  install    install, update, bundle, move
+  check      status, logs, errors, diagnostics, tests, paste
+  manage     start, stop, restart, addresses, passwords, 2FA
+  ai         AI queue, stop, light mode, report, tunnel to the AI server
+  zabbix     sync, level, token fix
+  loadtest   load test commands
+  zammad     helpdesk
+  backup     backup and restore
+
+Everything at once:  hydra help all | less     (q = quit)
 EOF
 }
 
@@ -998,7 +1072,7 @@ main() {
   local cmd="${1:-help}"
   [[ $# -gt 0 ]] && shift
   case "${cmd}" in
-    help|-h|--help) usage; return 0 ;;
+    help|-h|--help) usage "${1:-}"; return 0 ;;
     version|--version) cmd_version; return 0 ;;
   esac
   need_root "${cmd}" "$@"

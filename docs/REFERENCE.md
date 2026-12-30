@@ -213,7 +213,9 @@ cd /opt/hydra
 sudo ./install.sh          # after installation there is also the command: hydra help
 ```
 
-After installation everything goes through the **`hydra`** command (works from any folder):
+After installation everything goes through the **`hydra`** command (works from any folder). `hydra help` shows
+the most used commands and the topics on one screen; `hydra help <topic>` (install, check, manage, ai, zabbix,
+loadtest, zammad, backup) shows one topic; `hydra help all | less` shows everything.
 
 | Command | What it does |
 |---|---|

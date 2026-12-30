@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+**`hydra help` by topic**
+- `hydra help` fits one screen (most used commands and the topics); `hydra help ai`, `loadtest`, `zammad`,
+  `zabbix` … show one topic; `hydra help all` everything. A test keeps every command in a topic.
+
 **INCIDENTS: resolved problems and skipped analyses are visible**
 - A problem Zabbix resolves no longer just disappears: it stays for `RESOLVED_SHOW_MINUTES` (60) in a greyed
   "RESOLVED IN ZABBIX" list under the open ones, with how long it was open and its AI report.

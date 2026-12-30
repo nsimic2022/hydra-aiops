@@ -474,3 +474,22 @@ esac
             self.assertNotIn("docker network rm hydra_rundeck", deleted, "a network of another project stays")
             self.assertEqual(sorted(os.listdir(f"{t}/h/runtime")), ["keep"])
             self.assertEqual(sorted(os.listdir(f"{t}/h/secrets")), ["holmes_api_key", "zammad_admin_password"])
+
+
+class HelpCoversEveryCommand(unittest.TestCase):
+    """hydra help: every command the dispatcher knows is in a help topic; the short help fits one screen."""
+
+    ALIASES = {"--help", "--version", "-h", "help", "down", "err", "health", "log", "menu", "post", "proba", "totp",
+               "up", "upgrade", "url"}
+
+    def test_topics(self):
+        src = read("hydra")
+        main = re.search(r"^main\(\) \{.*?^\}", src, re.S | re.M).group(0)
+        cmds = {c for line in re.findall(r"^    ([a-z0-9|-]+)\)", main, re.M) for c in line.split("|")}
+        topics = re.search(r"^usage_topic\(\) \{.*?^\}", src, re.S | re.M).group(0)
+        missing = sorted(c for c in cmds - self.ALIASES if f"  hydra {c}" not in topics)
+        self.assertEqual(missing, [], "add these commands to a topic in usage_topic()")
+        short = re.search(r"^usage\(\) \{.*?cat <<EOF\n(.*?)\nEOF", src, re.S | re.M).group(1)
+        self.assertLessEqual(len(short.splitlines()), 24, "the short help must fit one screen")
+        for t in re.search(r"^HELP_TOPICS=\((.*?)\)", src, re.M).group(1).split():
+            self.assertIn(f"\n  {t} ", short)
