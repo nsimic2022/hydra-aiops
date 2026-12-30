@@ -122,6 +122,19 @@ class RealClickHouse(ClickHouseFixture, unittest.TestCase):
         self.assertIn("OOM killed sshd", f["last_analysis"]["conclusion"])
         self.assertEqual(sorted(h for h, _ in f["near"]), ["hy", "sw9"])
         self.assertEqual(f["other"], [("Disk /var 91% full", 1)])
+        # resolved in Zabbix: listed for RESOLVED_SHOW_MINUTES, with its AI report
+        self.sql("INSERT INTO hydra.alert_events (event_time, alert_fingerprint, zabbix_event_id, zabbix_trigger_id, alert_name,"
+                 " host, host_ip, severity, zabbix_severity, status, environment) VALUES"
+                 " (now64(3) + 1, 'f601', '601', '1', 'Service sshd is not running', 'hx', '', 'high', 'High', 'resolved', 'test')",
+                 "hydra_writer", PW["writer"])
+        import incidents
+        res = {r["id"]: r for r in incidents.recently_resolved()}
+        self.assertIn("601", res)
+        self.assertEqual((res["601"]["state"], res["601"]["severity"]), ("resolved", "high"))
+        self.assertGreater(res["601"]["report_at"], 0)
+        self.assertNotIn("603", res, "still open")
+        with mock.patch.dict(os.environ, {"RESOLVED_SHOW_MINUTES": "0"}):
+            self.assertEqual(incidents.recently_resolved(), [])
 
     def test_06_semantic_memory_end_to_end(self):
         import server

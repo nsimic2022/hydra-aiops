@@ -306,6 +306,43 @@ def incidents_search(q: dict[str, str]) -> tuple[int, dict[str, Any]]:
     return 200, {"results": out}
 
 
+def _resolved_minutes() -> int:
+    """How long a problem Zabbix resolved stays visible in INCIDENTS (RESOLVED_SHOW_MINUTES, 0-1440, default 60)."""
+    try:
+        return max(0, min(1440, int(ENV("RESOLVED_SHOW_MINUTES", "60") or 60)))
+    except ValueError:
+        return 60
+
+
+def recently_resolved() -> list[dict[str, Any]]:
+    """Problems Zabbix resolved in the last RESOLVED_SHOW_MINUTES, newest first, in the archive row format
+    (INCIDENTS shows them under the open ones, greyed, with the saved AI report). [] when off or unreadable."""
+    mins = _resolved_minutes()
+    if not mins:
+        return []
+    k = "(received_at, event_time)"
+    rows = _ch_query(f"""SELECT zabbix_event_id AS ev, argMax(alert_name, {k}) AS nm, argMax(host, {k}) AS hst,
+        argMax(host_ip, {k}) AS ipa, argMax(zabbix_severity, {k}) AS zsev, argMax(severity, {k}) AS ksev,
+        argMax(status, {k}) AS st, toUnixTimestamp(minIf(event_time, status = 'firing')) AS started,
+        toUnixTimestamp(maxIf(event_time, status IN ('resolved', 'ok'))) AS resolved
+        FROM hydra.alert_events
+        WHERE event_time > now() - INTERVAL 2 DAY AND match(zabbix_event_id, '^[0-9]+$')
+        GROUP BY zabbix_event_id
+        HAVING st IN ('resolved', 'ok') AND resolved > toUnixTimestamp(now() - INTERVAL {{m:UInt16}} MINUTE)
+        ORDER BY resolved DESC LIMIT 100 FORMAT JSON""", {"m": mins})
+    if not rows:
+        return []
+    ids = [str(r["ev"]) for r in rows]
+    rep = _ch_query("""SELECT zabbix_event_id AS id, toUnixTimestamp(max(created_at)) AS at FROM hydra.ai_reports
+        WHERE has({ids:Array(String)}, zabbix_event_id) GROUP BY zabbix_event_id FORMAT JSON""", {"ids": "[" + ",".join(f"'{i}'" for i in ids) + "]"}) or []
+    reports = {str(r["id"]): int(r["at"]) for r in rep}
+    sev_map = {"critical": "disaster", "high": "high", "warning": "warning", "info": "information", "low": "information"}
+    return [{"id": str(r["ev"]), "name": r["nm"], "host": r["hst"], "ip": r["ipa"],
+             "severity": (r.get("zsev") or "").strip().lower() or sev_map.get((r.get("ksev") or "").lower(), "information"),
+             "state": "resolved", "started": int(r["started"] or r["resolved"]), "last": int(r["resolved"]),
+             "report_at": reports.get(str(r["ev"]), 0)} for r in rows]
+
+
 def incident_report(event: str) -> tuple[int, dict[str, Any]]:
     """The saved AI analysis of one event (archive search in INCIDENTS)."""
     if not event.isdigit():

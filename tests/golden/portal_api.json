@@ -107,6 +107,8 @@
     "netbox_mode": "local",
     "overall": "down",
     "problems": 7,
+    "recently_resolved": [],
+    "resolved_minutes": 60,
     "services": {
      "ad": {
       "detail": "not configured",
@@ -302,6 +304,8 @@
     "netbox_mode": "local",
     "overall": "down",
     "problems": 7,
+    "recently_resolved": [],
+    "resolved_minutes": 60,
     "services": {
      "ad": {
       "detail": "not configured",
@@ -2381,6 +2385,8 @@
     "netbox_mode": "local",
     "overall": "down",
     "problems": 7,
+    "recently_resolved": [],
+    "resolved_minutes": 60,
     "services": {
      "ad": {
       "detail": "not configured",

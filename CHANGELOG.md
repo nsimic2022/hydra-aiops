@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+**INCIDENTS: resolved problems and skipped analyses are visible**
+- A problem Zabbix resolves no longer just disappears: it stays for `RESOLVED_SHOW_MINUTES` (60) in a greyed
+  "RESOLVED IN ZABBIX" list under the open ones, with how long it was open and its AI report.
+- A load test alert the AI did not analyse shows SKIPPED · LOAD TEST instead of FINISHED.
+
 **Memory without ratings, host history, day-long load tests**
 - Before every analysis (full and light mode) the portal adds the host's history from ClickHouse: the same
   alert in the last 24 h (how often, flapping), the earlier analysis and its conclusion, other alerts on the

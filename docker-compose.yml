@@ -342,6 +342,7 @@ services:
       AI_LIGHT_STEPS: ${AI_LIGHT_STEPS:-3}
       # Host history in every alert question (host_history.py) and the load test's AI limits
       HOST_HISTORY: ${HOST_HISTORY:-on}
+      RESOLVED_SHOW_MINUTES: ${RESOLVED_SHOW_MINUTES:-60}
       HOST_HISTORY_HOURS: ${HOST_HISTORY_HOURS:-24}
       LOADTEST_AI_PER_KIND: ${LOADTEST_AI_PER_KIND:-3}
       LOADTEST_AI_MAX: ${LOADTEST_AI_MAX:-60}

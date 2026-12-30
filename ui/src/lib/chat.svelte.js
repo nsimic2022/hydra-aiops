@@ -14,7 +14,7 @@ let uid = 0;
 //   stop <event>  stop its analysis                             help          this list
 const CMD_RE = /^\s*(inc|an|stop|help)\s*#?\s*(\d*)\s*$/i;
 const CHIP_WORD = { analyzing: "analyzing", queued: "queued", finished: "finished", nonconclusive: "non-conclusive",
-  failed: "failed", stopped: "stopped", starting: "starting", none: "no analysis" };
+  failed: "failed", stopped: "stopped", skipped: "skipped (load test limit)", starting: "starting", none: "no analysis" };
 
 async function runCommand(cmd, id) {
   if (cmd === "help" || !id) {

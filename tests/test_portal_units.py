@@ -967,3 +967,15 @@ class HostHistory(unittest.TestCase):
         import light_mode
         q = light_mode.light_question({"host": "web01", "event": "1"}, "", "## History (Hydra's records)\n- x")
         self.assertLess(q.index("## History"), q.index("Light skill"))
+
+
+class SkippedState(unittest.TestCase):
+    """A load test alert the AI did not analyse shows SKIPPED, not FINISHED."""
+
+    def test_skipped_is_its_own_state(self):
+        import holmes
+        out = holmes.with_ai_state([{"id": "9", "host": "lt-x", "severity": "high",
+                                     "ai_analysis": "Load test: AI skipped — the AI already analysed 3 alarm(s)", "ai_ts": 5}])
+        self.assertEqual(out[0]["ai_status"], "skipped")
+        ui = (ROOT / "ui" / "src" / "lib" / "incidents.js").read_text(encoding="utf-8")
+        self.assertIn('skipped: ["chip-stop", () => "SKIPPED · LOAD TEST"', ui)

@@ -119,6 +119,7 @@ when option 1 rewrites the file. After editing `.env` by hand: `hydra update`.
 | `AI_ALERT_MODE` | *(empty)* | automatic and manual alert analyses: `fast` (no planning phase — fewer, shorter steps) or `deep`; empty = `fast` on a local CPU model, `deep` otherwise |
 | `AI_MAX_RUN_MINUTES` | `30` | one AI investigation (chat, alert or test) is stopped after this many minutes, so a stuck question never keeps the model busy; `hydra ai` shows what is running |
 | `ALERT_DEDUP_MINUTES` | `15` | during alert storms the same host is investigated at most once in this many minutes (the same analysis is reused) |
+| `RESOLVED_SHOW_MINUTES` | `60` | problems Zabbix resolved stay visible this long in INCIDENTS, greyed under the open ones, with their AI report (0 = hide at once) |
 | `HOST_HISTORY` | `on` | before every analysis (full and light) the portal adds the host's history from ClickHouse: repeats, flapping, the earlier conclusion, other hosts with alerts within 5 minutes; no ratings needed |
 | `HOST_HISTORY_HOURS` | `24` | how far back the host's history looks (1–168) |
 | `AI_LIGHT` | `off` | light AI mode for tests: `on` = short question with the light skill, only Zabbix and ClickHouse tools, the limits below; `hydra ai light on\|off` |

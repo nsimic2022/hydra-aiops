@@ -101,6 +101,8 @@ def with_ai_state(incidents: list[dict[str, Any]]) -> list[dict[str, Any]]:
                 st = {"ai_status": res["state"], "ai_msg": res["msg"]}
             elif re.search(r"(?m)^_?AI analysis (stopped|skipped):", text):
                 st = {"ai_status": "stopped"}
+            elif text.startswith("Load test: AI skipped"):
+                st = {"ai_status": "skipped"}
             elif text:
                 st = {"ai_status": "nonconclusive" if verdict_of(text) == "nonconclusive" else "finished"}
             elif x.get("kind") in ("silent", "logx"):

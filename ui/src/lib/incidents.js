@@ -22,6 +22,7 @@ export const AI_CHIP = {
   nonconclusive: ["chip-nc", () => "NON-CONCLUSIVE", "The AI did not find enough evidence for a clear cause"],
   failed: ["chip-fail", () => "FAILED", "The AI analysis failed — Re-analyze, or ask the AI below"],
   stopped: ["chip-stop", () => "STOPPED", "Stopped (closed in Zabbix, dismissed or stopped by hand)"],
+  skipped: ["chip-stop", () => "SKIPPED · LOAD TEST", "Not analysed: the load test limit per alarm kind. The text names the alerts of this kind that were analysed; Re-analyze runs it now"],
 };
 export function aiChip(x) {
   const c = AI_CHIP[x.ai_status];

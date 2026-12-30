@@ -2524,6 +2524,7 @@ option_update() {
   _env_add_missing ZAMMAD_CUSTOMER_TAG "customer" "Zammad: Zabbix tag whose value is the organization (customer) of the host"
   _env_add_missing ZAMMAD_TEAM_TAG "team" "Zammad: Zabbix tag whose value is the group of the host"
   _env_add_missing ZAMMAD_TIMEZONE "Europe/Belgrade" "Zammad: time zone of the calendars (business hours, SLAs)"
+  _env_add_missing RESOLVED_SHOW_MINUTES "60" "INCIDENTS: minutes a problem Zabbix resolved stays visible (greyed)"
   _env_add_missing HOST_HISTORY "on" "Host history in every AI question (repeats, flapping, earlier conclusion, other hosts at the same time)"
   _env_add_missing HOST_HISTORY_HOURS "24" "Host history: how many hours back (1-168)"
   _env_add_missing LOADTEST_AI_PER_KIND "3" "Load test: AI analyses per alarm kind (hydra loadtest ai)"

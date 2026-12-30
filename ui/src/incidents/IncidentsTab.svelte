@@ -24,6 +24,10 @@
   let pages = $derived(Math.max(1, Math.ceil(list.length / pageSize)));
   let pg = $derived(Math.min(page, pages - 1));
   let shown = $derived(list.slice(pg * pageSize, pg * pageSize + pageSize));
+  // Problems Zabbix resolved a short while ago (RESOLVED_SHOW_MINUTES): greyed under the open ones, with the AI report
+  let resolved = $derived((Array.isArray(s?.recently_resolved) ? s.recently_resolved : [])
+    .filter((x) => !app.sevFilter || x.severity === app.sevFilter)
+    .filter((x) => !words.length || words.every((w) => [x.id, x.host, x.ip, x.name].join(" ").toLowerCase().includes(w))));
 
   function toggle(id) {
     const n = new Set(openIds);
@@ -109,6 +113,16 @@
       {/each}
     {/if}
   </div>
+
+  {#if scope === "open" && resolved.length}
+    <section class="resolved-wrap" aria-label="Resolved in Zabbix recently">
+      <h3 class="resolved-head mono" title="Zabbix closed these problems; Hydra stopped any analysis still running. Click one for its AI report. Older ones: ALL · 90 D.">
+        ✓ RESOLVED IN ZABBIX · LAST {s?.resolved_minutes || 60} MIN · {resolved.length}
+      </h3>
+      {#each resolved.slice(0, 30) as r (r.id)}<ArchiveRow {r} />{/each}
+      {#if resolved.length > 30}<p class="empty-note">… and {resolved.length - 30} more — ALL · 90 D shows them all.</p>{/if}
+    </section>
+  {/if}
 
   <div class="inc-pager mono" id="inc-pager">
     {#if scope === "open" && list.length}

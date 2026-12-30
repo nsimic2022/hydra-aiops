@@ -65,6 +65,9 @@ class Page(unittest.TestCase):
         pg = self.open()
         self.assertEqual(pg.locator(".tabbar .tab").count(), 6)
         self.assertEqual(pg.locator(".inc").count(), 7)
+        # problems Zabbix resolved a short while ago stay visible, greyed, under the open ones
+        self.assertEqual(pg.locator(".resolved-wrap .arch").count(), 1)
+        self.assertIn("RESOLVED IN ZABBIX", pg.locator(".resolved-head").inner_text())
         pg.locator(".sev-tile").first.click()
         self.assertEqual(pg.locator(".inc").count(), 1)
         pg.locator(".sev-tile").first.click()

@@ -25,6 +25,11 @@ export function demoStatus() {
     zabbix_configured: true,
     incidents: demoIncidents(),
     severity_counts: { "disaster": 1, "high": 1, "average": 2, "warning": 2, "information": 1, "not classified": 0 },
+    resolved_minutes: 60,
+    recently_resolved: [
+      { id: "48211", name: "Interface Gi1/0/24 down", host: "sw-core-02", ip: "10.20.0.3", severity: "high", state: "resolved",
+        started: Math.floor(Date.now() / 1000) - 2400, last: Math.floor(Date.now() / 1000) - 600, report_at: Math.floor(Date.now() / 1000) - 2200 },
+    ],
     metrics: {
       logs_per_min: 300 + Math.floor(Math.random() * 80), alerts_15m: 17, alerts_active: 6,
       alerts_firing_total: demo.firing, alerts_high_total: demo.high, ai_reports_today: demo.reports,

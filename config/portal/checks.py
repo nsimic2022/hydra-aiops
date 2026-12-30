@@ -35,7 +35,9 @@ from core import (
 from llm_relay import cloud_on, state as cloud_state
 from incidents import (
     INCIDENTS_READ,
+    _resolved_minutes,
     fetch_incidents,
+    recently_resolved,
 )
 from inventory_api import (
     probe_inventory,
@@ -351,6 +353,12 @@ def collect() -> dict[str, Any]:
         "zabbix_sync": dict(_SYNC_STATE, every_min=_sync_minutes()),
         "anomaly": anomaly_summary(),
     }
+    # Problems Zabbix resolved a short while ago: INCIDENTS shows them greyed under the open ones
+    try:
+        snap["recently_resolved"] = recently_resolved()
+        snap["resolved_minutes"] = _resolved_minutes()
+    except Exception as exc:  # noqa: BLE001 — never break the status round
+        print(f"[hydra-portal] recently resolved: {type(exc).__name__}: {exc}", flush=True)
     if light_on():   # tests: short analyses (light_mode.py) — the page shows it, so nobody takes them as full ones
         snap["ai_light"] = {"on": True, "steps": light_steps()}
     if cloud_on():   # test phase: the model is in the cloud (llm_relay.py) — the page shows a warning

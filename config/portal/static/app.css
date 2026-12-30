@@ -777,6 +777,11 @@ a.act-btn { text-decoration: none; display: inline-block; }
 .arch-state { font: 700 10.5px var(--mono); letter-spacing: .1em; padding: 3px 8px; border-radius: 999px; text-align: center; border: 1px solid var(--line-d); color: var(--text-2); }
 .arch-state.st-open { color: #4ade80; border-color: #4ade8066; }
 .arch-state.st-resolved { color: #93c5fd; border-color: #93c5fd55; }
+/* INCIDENTS: problems Zabbix resolved a short while ago, greyed under the open ones */
+.resolved-wrap { margin-top: 18px; }
+.resolved-head { margin: 0 0 8px; font-size: 11px; letter-spacing: .12em; color: #93c5fd; font-weight: 700; }
+.resolved-wrap .arch { opacity: .72; }
+.resolved-wrap .arch:hover, .resolved-wrap .arch.open { opacity: 1; }
 .arch-sev { font-size: 11px; letter-spacing: .1em; color: var(--sev-c); font-weight: 700; }
 .arch-host { font-size: 13px; color: var(--accent-3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .arch-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
