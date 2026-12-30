@@ -11,6 +11,7 @@ import urllib.parse
 import urllib.request
 from typing import Any
 
+from light_mode import light_on, light_steps
 from ai_queue import (
     ClientGone,
     HOLMES_TIMEOUT,
@@ -338,7 +339,7 @@ def ai_progress(ctl: dict[str, Any]) -> dict[str, Any]:
     """Progress of a running analysis: model step n of AI_MAX_STEPS, what it does now, context used, last activity."""
     p = ctl.get("prog") or {"round": 0, "phase": "thinking", "tool": "", "act": ctl.get("t_run") or time.time()}
     try:
-        max_steps = int(ENV("AI_MAX_STEPS", "30") or 30)
+        max_steps = light_steps() if light_on() else int(ENV("AI_MAX_STEPS", "30") or 30)
     except ValueError:
         max_steps = 30
     step = p["round"] if p["phase"] == "tools" else p["round"] + 1

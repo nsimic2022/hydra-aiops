@@ -34,13 +34,14 @@ Keep ──/internal/ask (API key)──► portal ──► HolmesGPT ──►
 | File | Lines | What it does | Uses | Used by |
 |---|---|---|---|---|
 | `server.py` | 75 | Hydra AIOps portal: starts the background loops and the HTTP server (the code is in the files next to this one). | checks, core, http_app, inventory_api, memory, skills_api, unusual, zabbix_sync | — |
-| `http_app.py` | 857 | The HTTP handler: the route tables (GET_ROUTES / POST_ROUTES), role checks (super admin, admin), the Origin check on every POST from the page, the API key for /internal/*, static files and the security headers. | ai_queue, alert_notify, core, holmes, incident_actions, incidents, inventory, inventory_api, llm_relay, loadtest_gate, logs_api, memory, semantic, settings_api, skills_api, skills_store, unusual, users, zabbix_events, zabbix_sync, zammad_tickets | server |
+| `http_app.py` | 866 | The HTTP handler: the route tables (GET_ROUTES / POST_ROUTES), role checks (super admin, admin), the Origin check on every POST from the page, the API key for /internal/*, static files and the security headers. | ai_queue, alert_notify, core, holmes, incident_actions, incidents, inventory, inventory_api, light_mode, llm_relay, loadtest_gate, logs_api, memory, semantic, settings_api, skills_api, skills_store, unusual, users, zabbix_events, zabbix_sync, zammad_tickets | server |
 | `core.py` | 210 | Shared base of the portal: settings from the environment, Docker secrets, TLS with the internal CAs, HTTP/TCP probes, ClickHouse queries (always with {name:Type} parameters), user roles from Authelia's headers, and the status round (read it through snapshot(), never keep a copy). | — | ai_queue, alert_notify, checks, holmes, http_app, incident_actions, incidents, inventory_api, llm_relay, loadtest_gate, logs_api, memory, server, settings_api, unusual, users, zabbix_events, zabbix_sync, zammad_tickets |
-| `checks.py` | 372 | Component checks and the status round every REFRESH_SECONDS: what /api/status answers (map, tiles, WEB cards, incidents). Checks change nothing; checks of other servers run at most once a minute. | core, incidents, inventory_api, llm_relay, unusual, zabbix_sync | server, settings_api |
+| `checks.py` | 375 | Component checks and the status round every REFRESH_SECONDS: what /api/status answers (map, tiles, WEB cards, incidents). Checks change nothing; checks of other servers run at most once a minute. | core, incidents, inventory_api, light_mode, llm_relay, unusual, zabbix_sync | server, settings_api |
 | `incidents.py` | 318 | Open incidents: the last state of each Zabbix event in hydra.alert_events (7 days), with the saved AI analysis, counts per Zabbix level, silent log sources (Log Source Alert), the 90-day search and saved reports. | core, log_anomaly, unusual | checks, http_app, incident_actions, settings_api, zabbix_sync |
-| `incident_actions.py` | 282 | Manual actions on an incident: Re-analyze (the same question as Keep's), Stop, Dismiss (Hydra only; Zabbix is not changed), and the details the chat commands inc / an show. | ai_queue, core, holmes, incidents, inventory_api, memory, skills_api, zammad_tickets | http_app, settings_api |
+| `incident_actions.py` | 292 | Manual actions on an incident: Re-analyze (the same question as Keep's), Stop, Dismiss (Hydra only; Zabbix is not changed), and the details the chat commands inc / an show. | ai_queue, core, holmes, incidents, inventory_api, light_mode, memory, skills_api, zammad_tickets | http_app, settings_api |
 | `ai_queue.py` | 200 | The AI queue: every HolmesGPT question (chat, Keep alert, test, Re-analyze) waits here for one of HOLMES_MAX_PARALLEL slots; it can always be stopped; the outcome per Zabbix event is remembered. | core | holmes, http_app, incident_actions, zabbix_sync |
-| `holmes.py` | 516 | Talking to HolmesGPT: Keep alerts (one analysis per host at a time, reused for ALERT_DEDUP_MINUTES), the SSE stream turned into short JSON lines for the chat, live progress, and plain-words reasons when an analysis fails. | ai_queue, core | http_app, incident_actions |
+| `holmes.py` | 517 | Talking to HolmesGPT: Keep alerts (one analysis per host at a time, reused for ALERT_DEDUP_MINUTES), the SSE stream turned into short JSON lines for the chat, live progress, and plain-words reasons when an analysis fails. | ai_queue, core, light_mode | http_app, incident_actions |
+| `light_mode.py` | 89 | Light AI mode for tests (AI_LIGHT=on, "hydra ai light on"): a short alert question with the light skill. | — | checks, holmes, http_app, incident_actions |
 | `memory.py` | 270 | Ratings and the memory of earlier cases: stars and notes go to hydra.ai_ratings; for a new alert the rated analyses of the same kind (and, with vectors, of a similar meaning) become hints or warnings for the AI. | core, inventory_api, semantic | http_app, incident_actions, server |
 | `semantic.py` | 113 | Hydra AIOps — semantic memory: turns texts into vectors with a small embedding model. | — | http_app, memory |
 | `skills_api.py` | 123 | Rule-based skill choice: facts about an alert (Zabbix host groups, templates, tags, alert name, inventory) matched with the skill rules; the editor's files are turned into the active folder HolmesGPT reads. | inventory_api, skills_store, zabbix_sync | http_app, incident_actions, server, settings_api |
@@ -186,7 +187,7 @@ Shared base of the portal: settings from the environment, Docker secrets, TLS wi
 | `build_ssl_context` | TLS context: the system CAs plus the internal CAs from certs/trusted/; verify=False only when a setting asks for it. | llm_relay |
 | `http_probe` | Returns (success, http_code, latency_ms, body). ClickHouse answers can be large (50 incidents x 6000 characters of AI analysis), so callers pass a bigger max_bytes. | checks, incidents |
 | `tcp_probe` | Can a TCP connection to host:port be opened? (reachable, milliseconds). | checks |
-| `result` | The state of one component as /api/status reports it: ok \| warn \| down \| disabled, a short detail, the latency. | http_app, checks, inventory_api, alert_notify |
+| `result` | The state of one component as /api/status reports it: ok \| warn \| down \| disabled, a short detail, the latency. | http_app, checks, light_mode, inventory_api, alert_notify |
 | `ch_scheme` | http or https to ClickHouse (CLICKHOUSE_SECURE). | checks, incident_actions, memory, inventory_api |
 | `snapshot` | The latest status round (components, numbers, open incidents). | http_app, incidents, inventory_api, settings_api |
 | `_short` | Any value as text, cut to `limit` characters (for logs and the AI step details). | holmes, inventory |
@@ -293,6 +294,19 @@ Talking to HolmesGPT: Keep alerts (one analysis per host at a time, reused for A
 | `_after_failure` | After a failed analysis: is the model still alive? The answer is added to the explanation. | — |
 | `model_health` | Is the model alive? Only when it is free (one request at a time on CPU): a one-word question. | — |
 | `holmes_stream` | HolmesGPT with stream=true; turns the events into short JSON lines. Always streaming: when the stream is closed (user, time limit, hydra ai stop) HolmesGPT stops after its current step, instead of finishing a long investigation nobody waits for. | — |
+
+### `light_mode.py`
+
+Light AI mode for tests (AI_LIGHT=on, "hydra ai light on"): a short alert question with the light skill.
+
+| Name | What it does | Used in |
+|---|---|---|
+| `light_on` | True when the light AI mode is on (AI_LIGHT=on in .env, set by hydra ai light on). | http_app, checks, incident_actions, holmes |
+| `light_steps` | How many model calls an analysis may make in light mode (AI_LIGHT_STEPS, 1-10, default 3). | checks, holmes |
+| `_clean` | One line of an alert field: no line breaks (they would let the field change the question), cut. | unusual, log_anomaly |
+| `light_skill` | The universal light skill: one Zabbix lookup, logs only if needed, then a short answer. | — |
+| `light_question` | The short alert question (instead of Keep's long one): the alert facts and the light skill. | http_app, incident_actions |
+| `mark` | Adds the 'light mode' note to the analysis, so a report never looks like a full one. | — |
 
 ### `memory.py`
 
@@ -449,7 +463,7 @@ Hydra AIOps — unusual logs (a Hydra check, no AI): per device, compared with i
 | Name | What it does | Used in |
 |---|---|---|
 | `_store_path` | Where the Settings card saves its values (runtime/portal/log_anomaly.json). | zammad_tickets |
-| `_clean` | A value in its kind and range, or ValueError with a plain reason. | unusual |
+| `_clean` | A value in its kind and range, or ValueError with a plain reason. | light_mode, unusual |
 | `env_defaults` | The values from .env (LOG_ANOMALY_*), checked and limited — the defaults of the Settings card. | unusual |
 | `stored` | What the Settings card saved (values, who, when, history); {} when nothing. | unusual |
 | `settings` | Defaults from .env, overridden by what was saved in Settings. | unusual, settings_api |

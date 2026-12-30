@@ -16,6 +16,7 @@ import urllib.request
 from typing import Any
 
 import zammad_tickets
+from light_mode import light_on, light_question, mark as light_mark
 
 from ai_queue import (
     HOLMES_MAX_PARALLEL,
@@ -139,14 +140,23 @@ def reanalyze(event: str, who: str, skill: str = "") -> dict[str, Any]:
     def run() -> None:
         ctl = new_ctl()
         threading.Thread(target=watchdog, args=(ctl,), name="reanalyze-guard", daemon=True).start()
-        ctx = inventory_context(d["host"], d["ip"])
-        hint, _found = skill_hint(alert_facts(d["host"], d["ip"], event, d["name"]), skill)
-        mem = memory_for(event, d["host"], d["name"])
-        payload: dict[str, Any] = {"ask": alert_prompt(d) + "".join(f"\n\n{x}" for x in (ctx, hint, mem) if x)}
+        light = light_on()
+        if light:
+            # Light AI mode (tests): the same short question as for a new alert (light_mode.py)
+            fields = {"name": d["name"], "host": d["host"], "ip": d["ip"], "severity": d.get("severity", ""),
+                      "time": d.get("first", ""), "event": event, "trigger": d.get("trigger", "")}
+            payload: dict[str, Any] = {"ask": light_question(fields, inventory_index().card_line(d["host"], d["ip"]))}
+        else:
+            ctx = inventory_context(d["host"], d["ip"])
+            hint, _found = skill_hint(alert_facts(d["host"], d["ip"], event, d["name"]), skill)
+            mem = memory_for(event, d["host"], d["name"])
+            payload = {"ask": alert_prompt(d) + "".join(f"\n\n{x}" for x in (ctx, hint, mem) if x)}
         if alert_behavior():
             payload["behavior_controls"] = alert_behavior()
         code, res = ask_for_alert(payload, "", ctl, "alert", event, d["host"].lower())
         ctl["done"].set()
+        if light and code == 200:
+            res = light_mark(res)
         if code == 200 and not ctl.get("stopped"):
             try:
                 _archive_report(d, res, who)

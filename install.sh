@@ -1511,6 +1511,10 @@ write_env_file() {
   keep_ai_max_steps="$(env_get AI_MAX_STEPS "${ai_steps}")"
   keep_alert_dedup_minutes="$(env_get ALERT_DEDUP_MINUTES 15)"
   keep_ai_max_run="$(env_get AI_MAX_RUN_MINUTES 30)"
+  local keep_ai_light keep_ai_light_steps keep_ai_light_ctx keep_ai_light_out keep_ai_light_tool
+  keep_ai_light="$(env_get AI_LIGHT off)"; keep_ai_light_steps="$(env_get AI_LIGHT_STEPS 3)"
+  keep_ai_light_ctx="$(env_get AI_LIGHT_CONTEXT 4096)"; keep_ai_light_out="$(env_get AI_LIGHT_OUTPUT 1024)"
+  keep_ai_light_tool="$(env_get AI_LIGHT_TOOL_TOKENS 700)"
   keep_zbx_sync_min="$(env_get ZABBIX_SYNC_MINUTES 1)"
   keep_zbx_sync_sev="$(env_get ZABBIX_SYNC_SEVERITY warning)"
   local keep_log_min_sev
@@ -1545,6 +1549,13 @@ AI_LLM_BASE_URL=${AI_LLM_BASE_URL}
 AI_LLM_MODEL=${AI_LLM_MODEL}
 AI_MAX_CONTEXT=${AI_MAX_CONTEXT}
 AI_MAX_OUTPUT=${ai_max_output}
+# Light AI mode for tests (hydra ai light on|off): short analyses on a small model, only the
+# Zabbix and ClickHouse tools; off = full analyses. The limits below apply only when it is on.
+AI_LIGHT=${keep_ai_light}
+AI_LIGHT_STEPS=${keep_ai_light_steps}
+AI_LIGHT_CONTEXT=${keep_ai_light_ctx}
+AI_LIGHT_OUTPUT=${keep_ai_light_out}
+AI_LIGHT_TOOL_TOKENS=${keep_ai_light_tool}
 # Tunnel to an AI server at another site (on = the AI server's chisel client connects to this
 # server; HolmesGPT uses http://llm-tunnel:18000/v1). Change these after a move, then run
 # "hydra tunnel client" again and the new script on the AI server.
@@ -2513,6 +2524,11 @@ option_update() {
   _env_add_missing ZAMMAD_CUSTOMER_TAG "customer" "Zammad: Zabbix tag whose value is the organization (customer) of the host"
   _env_add_missing ZAMMAD_TEAM_TAG "team" "Zammad: Zabbix tag whose value is the group of the host"
   _env_add_missing ZAMMAD_TIMEZONE "Europe/Belgrade" "Zammad: time zone of the calendars (business hours, SLAs)"
+  _env_add_missing AI_LIGHT "off" "Light AI mode for tests: on | off (hydra ai light on|off)"
+  _env_add_missing AI_LIGHT_STEPS "3" "Light AI mode: model calls per analysis (2 lookups + the answer)"
+  _env_add_missing AI_LIGHT_CONTEXT "4096" "Light AI mode: context tokens"
+  _env_add_missing AI_LIGHT_OUTPUT "1024" "Light AI mode: tokens of the answer"
+  _env_add_missing AI_LIGHT_TOOL_TOKENS "700" "Light AI mode: largest tool answer in tokens"
   _env_add_missing LLM_TUNNEL "off" "Tunnel to an AI server at another site: on | off (./install.sh → option 1 → AI model)"
   _env_add_missing LLM_TUNNEL_PUBLIC_HOST "" "Tunnel: address the AI server reaches Hydra at (public IP of Hydra's site)"
   _env_add_missing LLM_TUNNEL_PORT "2222" "Tunnel: TCP port on that address, forwarded to this server"

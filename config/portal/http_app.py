@@ -17,6 +17,7 @@ import inventory as inv_mod   # inventory.py next to this file (RVTools / device
 import skills_store           # skills_store.py: skill editor (Settings → Skills)
 import semantic               # semantic.py: embedding model client (semantic memory of earlier cases)
 from loadtest_gate import give_back as lt_give_back, is_loadtest, skipped_answer, take as lt_take
+from light_mode import light_on, light_question, mark as light_mark
 import llm_relay              # llm_relay.py: cloud AI relay with a request brake (test phase only)
 from zabbix_events import MAX_BODY as WEBHOOK_MAX_BODY, webhook_event
 from alert_notify import finish, report_info
@@ -556,7 +557,13 @@ class Handler(BaseHTTPRequestHandler):
             else:
                 self._json(200, skipped_answer(lt_name))
             return
-        if kind == "alert":
+        light = kind == "alert" and light_on()
+        if light:
+            # Light AI mode (tests): the short question with the light skill instead of Keep's long one;
+            # no memory hints and no skill catalog (light_mode.py)
+            body.pop("hydra_alert", None)
+            body["ask"] = light_question(info, inventory_index().card_line(inv_host, inv_ip))
+        elif kind == "alert":
             # Pipeline stage "Inventory": where the host lives, neighbours with open alerts
             ctx = inventory_context(inv_host, inv_ip)
             if ctx:
@@ -581,6 +588,8 @@ class Handler(BaseHTTPRequestHandler):
         def run() -> tuple[int, dict[str, Any]]:
             code, result = ask_for_alert(body, dedup, ctl, kind, event if event.isdigit() else "")
             ctl["done"].set()
+            if light and code == 200:
+                result = light_mark(result)
             if loadtest:
                 if code != 200:
                     lt_give_back(lt_name)

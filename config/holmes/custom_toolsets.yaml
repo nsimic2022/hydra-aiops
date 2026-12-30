@@ -1,5 +1,5 @@
 # =============================================================================
-#  HolmesGPT — Hydra read-only alati (custom toolsets)
+#  HolmesGPT — Hydra read-only tools (custom toolsets)
 # =============================================================================
 #  Every tool is limited to an EXACT host, path and HTTP method.
 #  HolmesGPT refuses a call to anything else before the request is sent.

@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+**Light AI mode for tests**
+- `hydra ai light on|off`: on a small CPU model the whole flow (alert → INCIDENTS → AI → report, email,
+  ticket) runs without stalls; only the analysis is short. HolmesGPT's fixed part drops from about 9000
+  to about 1000 tokens, only the Zabbix and ClickHouse tools stay, at most 3 model calls, 4096 tokens of
+  context, tool answers cut at 700 tokens.
+- The portal sends a short question with the universal light skill (one Zabbix lookup, logs only if
+  needed, a three-part answer). Re-analysis uses it too. Reports say "Light AI mode (test)"; the page
+  shows LIGHT AI · TEST. Off (default) = everything as before.
+
 **Tunnel to an AI server at another site (optional)**
 - For an AI server that Hydra cannot reach (no route between the sites, both on the internet): the AI
   server connects out to Hydra through an encrypted tunnel (chisel 1.12.0, MIT) and Hydra uses its model

@@ -73,7 +73,7 @@ NETBOX_ORIGIN="$(printf '%s' "${NETBOX_URL}" | sed -E 's#^(https?://[^/]+).*#\1#
 NETBOX_PATH_PREFIX="$(printf '%s' "${NETBOX_URL}" | sed -E 's#^https?://[^/]+##')"
 export NETBOX_URL NETBOX_ORIGIN NETBOX_PATH_PREFIX
 
-# Token: v2 (NetBox 4.5+, oblik nbt_<key>.<token>) → "Bearer ...";
+# Token: v2 (NetBox 4.5+, form nbt_<key>.<token>) → "Bearer ...";
 #        v1 (older NetBox, 40 hex characters)    → "Token ..."
 NETBOX_TOKEN="$(read_secret netbox_ro_token)"
 case "${NETBOX_TOKEN}" in
@@ -124,6 +124,39 @@ if printf '%s' "${AI_MAX_STEPS:-}" | grep -Eq '^[0-9]+$' && [ "${AI_MAX_STEPS}" 
   mkdir -p /tmp/holmes-etc
   sed "s/^max_steps:.*/max_steps: ${AI_MAX_STEPS}/" /etc/holmes/config.yaml > /tmp/holmes-etc/config.yaml
   export HOLMES_CONFIGPATH_DIR=/tmp/holmes-etc
+fi
+
+# --- Light AI mode (AI_LIGHT=on, "hydra ai light on"): tests on a small CPU model ----------
+# The whole flow keeps working, only the analysis is short: the fixed part of every question
+# drops from about 9000 to about 1500 tokens (no general guidelines, no skill catalog, no list of
+# disabled toolsets), only the Zabbix and ClickHouse tools stay, every tool answer is cut, and
+# there are at most AI_LIGHT_STEPS model calls. The portal sends a short question with the
+# light skill (config/portal/light_mode.py). Off = everything as before.
+if [ "${HYDRA_AI_LIGHT:-off}" = "on" ]; then
+  mkdir -p /tmp/holmes-etc
+  src=/etc/holmes/config.yaml
+  [ -f /tmp/holmes-etc/config.yaml ] && src=/tmp/holmes-etc/config.yaml
+  python - "${src}" /tmp/holmes-etc/config.yaml.new "${AI_LIGHT_STEPS:-3}" <<'PY' || exit 1
+import sys, yaml
+src, dst, steps = sys.argv[1], sys.argv[2], sys.argv[3]
+with open(src, encoding="utf-8") as fh:
+    cfg = yaml.safe_load(fh) or {}
+cfg["max_steps"] = max(1, min(10, int(steps) if steps.isdigit() else 3))
+ts = cfg.setdefault("toolsets", {}) or {}
+for name in ("netbox", "kubernetes/core", "kubernetes/logs", "kubernetes/kube-prometheus-stack",
+             "core_investigation", "connectivity_check", "skills"):
+    ts[name] = {"enabled": False, "type": "http"} if name == "netbox" else {"enabled": False}
+cfg["toolsets"] = ts
+with open(dst, "w", encoding="utf-8") as fh:
+    yaml.safe_dump(cfg, fh, sort_keys=False)
+PY
+  mv /tmp/holmes-etc/config.yaml.new /tmp/holmes-etc/config.yaml
+  export HOLMES_CONFIGPATH_DIR=/tmp/holmes-etc
+  export ENABLED_PROMPTS="intro"
+  export OVERRIDE_MAX_CONTENT_SIZE="${AI_LIGHT_CONTEXT:-4096}"
+  export OVERRIDE_MAX_OUTPUT_TOKEN="${AI_LIGHT_OUTPUT:-1024}"
+  export TOOL_MAX_ALLOCATED_CONTEXT_WINDOW_TOKENS="${AI_LIGHT_TOOL_TOKENS:-700}"
+  echo "[hydra] LIGHT AI mode (test): ${AI_LIGHT_STEPS:-3} steps, context ${OVERRIDE_MAX_CONTENT_SIZE}, output ${OVERRIDE_MAX_OUTPUT_TOKEN}, tools: Zabbix and ClickHouse" >&2
 fi
 
 cd /app

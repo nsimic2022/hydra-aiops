@@ -118,6 +118,11 @@ when option 1 rewrites the file. After editing `.env` by hand: `hydra update`.
 | `AI_ALERT_MODE` | *(empty)* | automatic and manual alert analyses: `fast` (no planning phase — fewer, shorter steps) or `deep`; empty = `fast` on a local CPU model, `deep` otherwise |
 | `AI_MAX_RUN_MINUTES` | `30` | one AI investigation (chat, alert or test) is stopped after this many minutes, so a stuck question never keeps the model busy; `hydra ai` shows what is running |
 | `ALERT_DEDUP_MINUTES` | `15` | during alert storms the same host is investigated at most once in this many minutes (the same analysis is reused) |
+| `AI_LIGHT` | `off` | light AI mode for tests: `on` = short question with the light skill, only Zabbix and ClickHouse tools, the limits below; `hydra ai light on\|off` |
+| `AI_LIGHT_STEPS` | `3` | light mode: model calls per analysis (1–10; 3 = two lookups + the answer) |
+| `AI_LIGHT_CONTEXT` | `4096` | light mode: context tokens of HolmesGPT |
+| `AI_LIGHT_OUTPUT` | `1024` | light mode: tokens of the answer |
+| `AI_LIGHT_TOOL_TOKENS` | `700` | light mode: largest tool answer; longer ones are cut |
 | `LLM_TUNNEL` | `off` | `on` = the AI server is at another site and connects out to Hydra through the tunnel; `AI_LLM_BASE_URL` is then `http://llm-tunnel:18000/v1` ([llm-tunnel.md](modules/llm-tunnel.md)) |
 | `LLM_TUNNEL_PUBLIC_HOST` | *(empty)* | tunnel: address the AI server reaches Hydra at (public IP or name of Hydra's site) |
 | `LLM_TUNNEL_PORT` | `2222` | tunnel: TCP port on that address, forwarded to this server (published here with the same number) |

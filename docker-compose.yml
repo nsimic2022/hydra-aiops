@@ -337,6 +337,9 @@ services:
       AI_MODE: ${AI_MODE:-external}
       AI_ENGINE: ${AI_ENGINE:-vllm}
       OLLAMA_GPU: ${OLLAMA_GPU:-true}
+      # Light AI mode for tests: the portal sends the short question with the light skill
+      AI_LIGHT: ${AI_LIGHT:-off}
+      AI_LIGHT_STEPS: ${AI_LIGHT_STEPS:-3}
       CLICKHOUSE_MODE: ${CLICKHOUSE_MODE:-external}
       CLICKHOUSE_HOST: ${CLICKHOUSE_HOST}
       CLICKHOUSE_HTTP_PORT: ${CLICKHOUSE_HTTP_PORT:-8123}
@@ -535,6 +538,12 @@ services:
       HYDRA_AI_CLOUD_CONTEXT: ${AI_CLOUD_CONTEXT:-32768}
       OVERRIDE_MAX_CONTENT_SIZE: ${AI_MAX_CONTEXT:-131072}
       OVERRIDE_MAX_OUTPUT_TOKEN: ${AI_MAX_OUTPUT:-16384}
+      # Light AI mode for tests (hydra ai light on): few steps, small context, Zabbix + ClickHouse only
+      HYDRA_AI_LIGHT: ${AI_LIGHT:-off}
+      AI_LIGHT_STEPS: ${AI_LIGHT_STEPS:-3}
+      AI_LIGHT_CONTEXT: ${AI_LIGHT_CONTEXT:-4096}
+      AI_LIGHT_OUTPUT: ${AI_LIGHT_OUTPUT:-1024}
+      AI_LIGHT_TOOL_TOKENS: ${AI_LIGHT_TOOL_TOKENS:-700}
       # Built-in tools enabled by default: ONLY Kubernetes reading.
       # (no "internet", "robusta" etc. — air-gapped and read-only)
       ENABLED_BY_DEFAULT_TOOLSETS: "kubernetes/core,kubernetes/logs"

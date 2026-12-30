@@ -11,6 +11,7 @@ import urllib.parse
 import urllib.request
 from typing import Any
 
+from light_mode import light_on, light_steps
 from core import (
     AI_ENGINE,
     AI_MODE,
@@ -350,6 +351,8 @@ def collect() -> dict[str, Any]:
         "zabbix_sync": dict(_SYNC_STATE, every_min=_sync_minutes()),
         "anomaly": anomaly_summary(),
     }
+    if light_on():   # tests: short analyses (light_mode.py) — the page shows it, so nobody takes them as full ones
+        snap["ai_light"] = {"on": True, "steps": light_steps()}
     if cloud_on():   # test phase: the model is in the cloud (llm_relay.py) — the page shows a warning
         snap["ai_cloud"] = cloud_state()
     return snap

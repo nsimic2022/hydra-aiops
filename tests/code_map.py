@@ -18,7 +18,7 @@ PORTAL = ROOT / "config" / "portal"
 OUT = ROOT / "docs" / "CODE_MAP.md"
 
 # Portal files in the order a request goes through them (server.py starts everything)
-ORDER = ["server", "http_app", "core", "checks", "incidents", "incident_actions", "ai_queue", "holmes", "memory", "semantic",
+ORDER = ["server", "http_app", "core", "checks", "incidents", "incident_actions", "ai_queue", "holmes", "light_mode", "memory", "semantic",
          "skills_api", "skills_store", "inventory_api", "inventory", "unusual", "log_anomaly", "logs_api", "zabbix_sync",
          "zabbix_events", "alert_notify", "zammad_tickets",
          "users", "settings_api", "loadtest_gate", "llm_relay"]

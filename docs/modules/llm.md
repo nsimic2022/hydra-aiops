@@ -59,6 +59,28 @@ The LLM never opens a connection to anything. The AI server only receives connec
 `VLLM_*`, `OLLAMA_*`, `EMBED_MODEL`, `EMBED_URL` ([CONFIGURATION.md](../CONFIGURATION.md), "LLM" and
 "HolmesGPT"). Change the variant with `./install.sh`, option 1. The model can be changed in the same place.
 
+### Light AI mode (tests on a small model)
+
+A small model on CPU needs minutes per step, because every step reads the whole question again (about 9000
+tokens of HolmesGPT's own guidelines, skill catalog and tool descriptions, before any alert data). For load
+tests and demos, `hydra ai light on` keeps the **whole flow** (alert → INCIDENTS → AI → report, email,
+ticket) and makes only the analysis short:
+
+| | Full (default) | Light (`AI_LIGHT=on`) |
+|---|---|---|
+| Question | Keep's question + inventory + skills + memory | alert facts, one inventory line, the **light skill** |
+| Fixed part from HolmesGPT | ~9000 tokens | ~1000 tokens (intro only, no skill catalog, no guidelines) |
+| Tools | Zabbix, NetBox, ClickHouse, Kubernetes, skills, planning | Zabbix and ClickHouse only |
+| Model calls | `AI_MAX_STEPS` (15–30) | `AI_LIGHT_STEPS` (3 = two lookups + the answer) |
+| Context / answer | `AI_MAX_CONTEXT` / `AI_MAX_OUTPUT` | `AI_LIGHT_CONTEXT` 4096 / `AI_LIGHT_OUTPUT` 1024 |
+| Tool answer | up to 15 % of the context | `AI_LIGHT_TOOL_TOKENS` 700, the rest is cut |
+
+The **light skill** (in `config/portal/light_mode.py`) is one universal procedure: one Zabbix `event.get`, the
+last 15 log lines of the host only if needed, then *Summary*, *Most likely cause*, *What to check* and the
+*Verdict* line. Every light report ends with "Light AI mode (test)", and the page shows **LIGHT AI · TEST**, so
+nobody takes it for a full analysis. `hydra ai light off` gives full analyses again (for the AI server).
+Switching restarts HolmesGPT and the portal, and stops analyses that are running.
+
 ## Maintenance
 
 | Task | How |
@@ -67,7 +89,7 @@ The LLM never opens a connection to anything. The AI server only receives connec
 | Logs | `hydra logs ollama-cpu` / `hydra logs ollama` / `hydra logs vllm` (local) |
 | New model (local Ollama) | `OLLAMA_MODEL` in option 1; `hydra update` downloads it when there is internet; the offline bundle brings it |
 | New model (vLLM) | put it in `models/hf/`, set `VLLM_HF_REPO` / `VLLM_MODEL_DIR` |
-| Slow answers on CPU | TROUBLESHOOTING 35 and 52: `AI_MAX_STEPS=15`, `AI_ALERT_MODE=fast`, a smaller context |
+| Slow answers on CPU | `hydra ai light on` for tests; otherwise TROUBLESHOOTING 35 and 52: `AI_MAX_STEPS=15`, `AI_ALERT_MODE=fast`, a smaller context |
 | Backup | models are not in the backup; they come from the offline bundle or are downloaded again |
 
 ## Tests

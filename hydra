@@ -80,6 +80,7 @@ ${B}Manage${N}
   hydra zabbix sync         catch up with Zabbix now (missed / resolved / ACK / suppressed)
   hydra zabbix level <lvl>  lowest Zabbix level shown in Hydra (warning, average, high …)
   hydra admin-reset         admin forgot the password set in the portal → back to secrets/
+  hydra ai light [on|off]   light AI mode for tests: short analyses on a small model (off = full)
   hydra zammad admin        Zammad: new password for admin@<domain> (secrets/zammad_admin_password)
   hydra tunnel              tunnel to the AI server at another site: status and the test of the model
   hydra tunnel client       the script to run once on the AI server (copy it there; it has the password)
@@ -202,10 +203,44 @@ cmd_ai() {
       dc up -d --pull never --no-build portal holmes >/dev/null 2>&1 || warn "restart failed — run: hydra update"
       ok "Cloud AI is off: HolmesGPT uses the local model again ($(env_val AI_LLM_MODEL))."
       say "The cloud key stays in secrets/ai_cloud_key (empty it to remove it)." ;;
-    *) die "Usage: hydra ai [stop | cloud | local]" ;;
+    light) cmd_ai_light "${2:-}"; return $? ;;
+    *) die "Usage: hydra ai [stop | cloud | local | light on|off]" ;;
   esac
+  if [[ "$(env_val AI_LIGHT)" == "on" ]]; then
+    say "${Y}LIGHT AI mode is on (test): short analyses, $(env_val AI_LIGHT_STEPS) model calls at most. Full analyses: hydra ai light off${N}"
+  fi
   if [[ "$(env_val AI_CLOUD)" == "on" ]]; then
     say "${Y}CLOUD AI is on (test only): $(env_val AI_CLOUD_MODEL) — data leaves the data center. Back: hydra ai local${N}"
+  fi
+}
+
+# hydra ai light [on|off] — light AI mode for tests on a small model: short question with the light
+# skill, only the Zabbix and ClickHouse tools, at most AI_LIGHT_STEPS model calls, small context
+# (config/portal/light_mode.py, config/holmes/holmes-entrypoint.sh). Running analyses are stopped,
+# because HolmesGPT starts again with the other settings.
+cmd_ai_light() {
+  local want="${1:-}"
+  case "${want}" in
+    "")
+      if [[ "$(env_val AI_LIGHT)" == "on" ]]; then
+        say "Light AI mode: ${B}on${N} (test) — $(env_val AI_LIGHT_STEPS) model calls, context $(env_val AI_LIGHT_CONTEXT), answer $(env_val AI_LIGHT_OUTPUT), tool answers $(env_val AI_LIGHT_TOOL_TOKENS) tokens"
+        say "Full analyses again: hydra ai light off"
+      else
+        say "Light AI mode: ${B}off${N} — full analyses (steps $(env_val AI_MAX_STEPS), context $(env_val AI_MAX_CONTEXT))."
+        say "For load tests on a small CPU model: hydra ai light on"
+      fi
+      return 0 ;;
+    on|off) ;;
+    *) die "Usage: hydra ai light [on|off]" ;;
+  esac
+  env_set AI_LIGHT "${want}"
+  hydra_ai_interrupt "${HYDRA_DIR}" "hydra ai light ${want}"
+  dc up -d --pull never --no-build portal holmes >/dev/null 2>&1 || { warn "restart failed — run: hydra update"; return 1; }
+  if [[ "${want}" == "on" ]]; then
+    ok "Light AI mode is on (test): short analyses, only Zabbix and ClickHouse, $(env_val AI_LIGHT_STEPS) model calls at most."
+    say "The page shows LIGHT AI · TEST and every report says it is a light analysis. Back: hydra ai light off"
+  else
+    ok "Light AI mode is off: full analyses again."
   fi
 }
 
@@ -844,6 +879,11 @@ cmd_loadtest() {
       lt_hydra_sees_group || die "Fix this first (Hydra would not see the test incidents)."
       say "Email: $(env_val LOADTEST_EMAIL | grep . || echo 'off for load test alarms (hydra loadtest email <address>)')"
       say "AI: first $(env_val LOADTEST_AI_PER_KIND | grep . || echo 1) alarm(s) of each kind, at most $(env_val LOADTEST_AI_MAX | grep . || echo 60) in total."
+      if [[ "$(env_val AI_LIGHT)" == "on" ]]; then
+        say "AI mode: LIGHT (test) — short analyses, $(env_val AI_LIGHT_STEPS) model calls at most. Full: hydra ai light off"
+      elif [[ "$(env_val AI_MODE)" == "local" && "$(env_val OLLAMA_GPU)" == "false" ]]; then
+        say "${Y}AI mode: full analyses on a CPU model — slow. For a quick run of the whole flow: hydra ai light on${N}"
+      fi
       dc --profile loadtest run -d --no-deps --name "${LT_NAME}" loadtest run >/dev/null \
         || die "The generator did not start."
       ok "Load test started in the background."
