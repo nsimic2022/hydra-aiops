@@ -82,6 +82,7 @@ MANUAL_SECRETS=(
   kubeconfig
   loadtest_zabbix_token
   ai_cloud_key
+  notify_webhooks
 )
 
 # -----------------------------------------------------------------------------
@@ -2208,6 +2209,17 @@ retire_keep_leftovers() {
 # hydra-intake (receives the Zabbix alerts): its webhook key and its folder.
 # The key is the one Zabbix already has (the old Keep key, copied once before Keep is retired),
 # so a media type made for Keep keeps working.
+# INTEGRATIONS: the rules file of who is told about an alert (runtime/notify/notify.conf), from the example once;
+# never overwritten (it is the administrator's file; hydra notify edit).
+ensure_notify() {
+  local d="${SCRIPT_DIR}/runtime/notify"
+  install -d -m 755 "${d}"
+  if [[ ! -f "${d}/notify.conf" && -f "${SCRIPT_DIR}/config/notify/notify.conf.example" ]]; then
+    install -m 644 "${SCRIPT_DIR}/config/notify/notify.conf.example" "${d}/notify.conf"
+    ok "runtime/notify/notify.conf: who gets the emails (hydra notify edit; until then MAIL_TO)"
+  fi
+}
+
 ensure_intake() {
   local key="${SECRETS_DIR}/zabbix_webhook_key" old="${SECRETS_DIR}/keep_zabbix_api_key"
   if [[ ! -s "${key}" ]]; then
@@ -2337,6 +2349,7 @@ option_install() {
   generate_secrets
   ensure_llm_tunnel_secrets
   ensure_intake
+  ensure_notify
   HYDRA_EDIT_PASS=0
   while true; do
     collect_configuration
@@ -2636,6 +2649,7 @@ option_update() {
   generate_secrets
   ensure_llm_tunnel_secrets
   ensure_intake
+  ensure_notify
   render_templates
   after_rt="$(find "${RUNTIME_DIR}" -type f -exec sha256sum {} + 2>/dev/null | sort || true)"
   if [[ "${before_rt}" != "${after_rt}" ]]; then

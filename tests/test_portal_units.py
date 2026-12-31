@@ -387,6 +387,131 @@ class StandbyCopyWatch(unittest.TestCase):
         self.assertEqual((info, sent), ({}, []))
 
 
+class NotifyRules(unittest.TestCase):
+    """INTEGRATIONS: notify.conf rules (level, group, host, days, hours), MAIL_TO when none matches, webhooks, the log."""
+
+    CONF = (
+        "# comment\n"
+        "email level=disaster to=noc@example.lan,l3@example.lan\n"
+        'email level=high group="Linux servers" to=l2@example.lan\n'
+        "email level=warning days=mon-fri hours=08-16 to=day@example.lan\n"
+        "email level=warning hours=22-06 to=night@example.lan\n"
+        "email host=db* to=dba@example.lan,noc@example.lan\n"
+        "webhook level=high name=chat\n"
+        "email level=urgent to=x@example.lan\n"
+        "email to=not-an-address\n"
+        "sms level=high to=x@example.lan\n"
+        "webhook level=high\n"
+    )
+
+    def setUp(self):
+        import notify
+        self.notify = notify
+        self.t = tempfile.TemporaryDirectory()
+        self.addCleanup(self.t.cleanup)
+        self.conf = os.path.join(self.t.name, "notify.conf")
+        with open(self.conf, "w", encoding="utf-8") as fh:
+            fh.write(self.CONF)
+        from unittest import mock
+        p = mock.patch.dict(os.environ, {"HYDRA_NOTIFY_CONF": self.conf, "MAIL_TO": "all@example.lan",
+                                         "PORTAL_DATA_DIR": self.t.name, "HYDRA_SECRETS_DIR": self.t.name})
+        p.start()
+        self.addCleanup(p.stop)
+        notify._CACHE["mtime"] = None
+
+    def at(self, wday, hour):
+        # 2026-12-28 is a Monday; local time of the test machine is used, as in the portal (TZ)
+        return time.mktime((2026, 12, 28 + wday, hour, 30, 0, 0, 0, -1))
+
+    def test_wrong_lines_are_reported_and_left_out(self):
+        rules, errors = self.notify.rules()
+        self.assertEqual(len(rules), 6)
+        self.assertEqual(len(errors), 4)
+        self.assertTrue(any("level 'urgent'" in e for e in errors))
+        self.assertTrue(any("not an email address" in e for e in errors))
+        self.assertTrue(any("email or webhook" in e for e in errors))
+        self.assertTrue(any("needs name=" in e for e in errors))
+
+    def test_who_gets_what(self):
+        p = self.notify.plan("Disaster", "web01", ["Linux servers"], self.at(0, 10))     # Monday 10:30
+        self.assertEqual(p["to"], ["noc@example.lan", "l3@example.lan", "l2@example.lan", "day@example.lan"])
+        self.assertEqual(p["webhooks"], ["chat"])
+        self.assertFalse(p["fallback"])
+        p = self.notify.plan("Warning", "web01", [], self.at(5, 10))                       # Saturday: no day rule
+        self.assertEqual((p["to"], p["fallback"], p["webhooks"]), (["all@example.lan"], True, []))
+        p = self.notify.plan("Warning", "web01", [], self.at(2, 23))                       # over midnight
+        self.assertEqual(p["to"], ["night@example.lan"])
+        p = self.notify.plan("Warning", "web01", [], self.at(3, 5))
+        self.assertEqual(p["to"], ["night@example.lan"])
+        p = self.notify.plan("High", "web01", ["Windows servers"], self.at(0, 7))          # group must match
+        self.assertEqual(p["to"], ["all@example.lan"])
+        self.assertEqual(p["webhooks"], ["chat"])
+        p = self.notify.plan("Information", "DB02", [], self.at(0, 12))                    # host glob, no duplicates
+        self.assertEqual(p["to"], ["dba@example.lan", "noc@example.lan"])
+
+    def test_no_file_means_mail_to(self):
+        os.remove(self.conf)
+        self.notify._CACHE["mtime"] = None
+        self.assertEqual(self.notify.plan("High", "h", [])["to"], ["all@example.lan"])
+
+    def test_webhook_text_and_json_and_the_log(self):
+        got = []
+
+        class Hook(http.server.BaseHTTPRequestHandler):
+            def do_POST(self):  # noqa: N802
+                got.append(json.loads(self.rfile.read(int(self.headers["Content-Length"]))))
+                self.send_response(200 if self.path == "/ok" else 500)
+                self.end_headers()
+
+            def log_message(self, *a):
+                pass
+        srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Hook)
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+        self.addCleanup(srv.shutdown)
+        base = f"http://127.0.0.1:{srv.server_port}"
+        with open(os.path.join(self.t.name, "notify_webhooks"), "w", encoding="utf-8") as fh:
+            fh.write(f"chat {base}/ok\nsiem {base}/ok json\nbroken {base}/fail\n# off http://x\nbad ftp://x\n")
+        self.assertEqual(sorted(self.notify.webhooks()), ["broken", "chat", "siem"])
+        info = {"name": "High CPU", "host": "web01", "severity": "High", "event": "123"}
+        self.assertEqual(self.notify.post_webhook("chat", info, "subj", "body", "analysis"), (True, "HTTP 200"))
+        self.assertEqual(got[-1], {"text": "subj\n\nbody"})
+        self.assertTrue(self.notify.post_webhook("siem", info, "subj", "body", "the analysis")[0])
+        self.assertEqual((got[-1]["host"], got[-1]["analysis"], got[-1]["source"]), ("web01", "the analysis", "hydra-aiops"))
+        self.assertEqual(self.notify.post_webhook("broken", info, "s", "b", ""), (False, "HTTP 500"))
+        self.assertFalse(self.notify.post_webhook("missing", info, "s", "b", "")[0])
+        self.notify.log("webhook", "chat", info, "first", True, "HTTP 200")
+        self.notify.log("email", "a@example.lan", info, "second", False, "refused")
+        rows = self.notify.deliveries()
+        self.assertEqual([r["subject"] for r in rows], ["second", "first"])
+        v = self.notify.view()
+        self.assertEqual([w["server"] for w in v["webhooks"]], ["127.0.0.1"] * 3)
+        self.assertNotIn("/ok", json.dumps(v), "the addresses (tokens) are never shown")
+
+    def test_finish_uses_the_rules_and_logs(self):
+        import alert_notify
+        from unittest import mock
+        sent = []
+        with mock.patch.dict(os.environ, {"SMTP_HOST": "smtp.example.lan"}), \
+             mock.patch.object(alert_notify, "archive", lambda *a: None), \
+             mock.patch.object(alert_notify, "host_groups", lambda info: ["Linux servers"]), \
+             mock.patch.object(alert_notify, "send_email", lambda to, subj, text: sent.append(to)), \
+             mock.patch.object(alert_notify.notify, "post_webhook", lambda *a: (True, "HTTP 200")):
+            info = {f: "" for f in alert_notify.FIELDS}
+            info.update({"name": "Disk full", "host": "web01", "severity": "High", "event": "7"})
+            alert_notify.finish(info, 200, {"analysis": "ok"}, False)
+            alert_notify.finish(dict(info, host="lt-001"), 200, {"analysis": "ok"}, True)
+        self.assertIn("l2@example.lan", sent[0])
+        rows = self.notify.deliveries()
+        self.assertEqual([(r["channel"], r["ok"], r["host"]) for r in rows],
+                         [("webhook", True, "web01"), ("email", True, "web01")],
+                         "load test: LOADTEST_EMAIL only (empty here: nothing), never the rules or webhooks")
+        self.assertEqual(len(sent), 1)
+
+    def test_csv_cells_are_not_formulas(self):
+        self.assertEqual(self.notify._cell("=cmd|' /C calc'!A0"), "'=cmd|' /C calc'!A0")
+        self.assertEqual(self.notify._cell("High CPU"), "High CPU")
+
+
 if __name__ == "__main__":
     unittest.main()
 
@@ -740,7 +865,7 @@ class AlertNotify(unittest.TestCase):
         def boom(*_a):
             raise OSError("SMTP down")
         with mock.patch.object(self.n, "archive", lambda *a: None), mock.patch.object(self.n, "send_email", boom), \
-                contextlib.redirect_stdout(io.StringIO()) as out:
+                mock.patch.dict(os.environ, {"MAIL_TO": "l2@example.lan"}), contextlib.redirect_stdout(io.StringIO()) as out:
             self.n.finish(self.info, 200, {"analysis": "ok"}, False)
         self.assertIn("not sent", out.getvalue())
 

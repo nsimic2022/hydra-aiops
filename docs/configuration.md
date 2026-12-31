@@ -27,7 +27,7 @@ secrets, profiles and the settings of each component. For the step-by-step insta
 12. [ClickHouse (archive)](#12-clickhouse-archive)
 13. [NetBox](#13-netbox)
 14. [Superset (reports)](#14-superset-reports)
-15. [Portal](#15-portal)
+15. [Portal](#15-portal) · 15a. [INTEGRATIONS](#15a-integrations-who-is-told-webhooks-export)
 16. [PostgreSQL and Redis](#16-postgresql-and-redis)
 17. [Backups](#17-backups)
 18. [What needs a restart](#18-what-needs-a-restart)
@@ -181,7 +181,7 @@ and the embedding model keep running unchanged.
 | `SMTP_ENCRYPTION` | `TLS` / `SSL` / `None` | TLS = STARTTLS |
 | `SMTP_USER` | empty | empty = relay without sign-in |
 | `MAIL_FROM` | `hydra-aiops@example.lan` | sender |
-| `MAIL_TO` | `noc-l2@example.lan,noc-l3@example.lan` | AI report recipients (comma separated) |
+| `MAIL_TO` | `noc-l2@example.lan,noc-l3@example.lan` | AI report recipients (comma separated) when no rule in `runtime/notify/notify.conf` matches ([§15a](#15a-integrations-who-is-told-webhooks-export)) |
 
 Gmail (test phase): `SMTP_HOST=smtp.gmail.com`, `SMTP_PORT=587`, `SMTP_ENCRYPTION=TLS`, `SMTP_USER` = the Gmail
 address, sender (`MAIL_FROM`) = the same address. The password (`secrets/smtp_password`) is the 16-letter **App
@@ -329,6 +329,7 @@ All versions are fixed (no `latest`). Changed **manually**, followed by `hydra u
 | `zabbix_api_token` | option 1 (or `hydra test zabbix`) | holmes, portal |
 | `ldap_bind_password` | option 1 | authelia |
 | `smtp_password` | option 1 (if there is an SMTP user) | portal, intake |
+| `notify_webhooks` | `hydra notify webhook add <name>` (empty until then) | portal: webhook addresses, one per line `name url format` (they often carry a token) |
 | `llm_api_key` | option 1 (may be empty) | holmes, portal |
 | `kubeconfig` | option 1 (path to the file) | holmes |
 | `netbox_ro_token` | option 4 | holmes, portal |
@@ -771,7 +772,7 @@ GROUP BY week ORDER BY week;
 ## 15. Portal
 
 `https://portal.HYDRA_DOMAIN` is the home page: the six severity tiles, and
-below them the tabs **INCIDENTS · INVESTIGATION · WEB · PIPELINE · SETTINGS** (one sixth each,
+below them the tabs **INCIDENTS · INVESTIGATION · LOGS · PIPELINE · INTEGRATIONS · SETTINGS** (one sixth each,
 like the tiles). One page is open at a time, below the tabs; the browser remembers the last one,
 and a link can open one directly (`/#pipeline`). Keyboard: ← → between tabs. A blinking dot on
 INVESTIGATION = the AI is working (details in the tooltip). **LOGS** is a **table, one row per machine**
@@ -944,6 +945,52 @@ useful for presentations.
 2. Same file → the `EDGES` array: links (`from`, `to`, `kind: "flow"` or `"ro"`).
 3. `config/portal/checks.py` → a new check in `collect()` and a link in `tool_urls()`.
 4. Build the UI (`cd ui && npm ci && npm run build`), commit, then `hydra update` and Ctrl+F5.
+
+**PIPELINE** shows the tools with a web page on top (NetBox, Superset, Zabbix — the cards of the former WEB tab,
+unchanged), then a line, then this map. An old link to `/#web` opens PIPELINE.
+
+---
+
+## 15a. INTEGRATIONS (who is told, webhooks, export)
+
+The INTEGRATIONS tab only **shows**; everything is changed on the server, and nothing needs a restart.
+
+**Who gets the email of an analysed alert** — `runtime/notify/notify.conf` (made from
+`config/notify/notify.conf.example` at install; kept by `hydra update`, in every backup). Edit: `hydra notify edit`,
+check: `hydra notify`, try: `hydra notify plan high web01 "Linux servers"`. One rule per line:
+
+```
+email   level=disaster                          to=noc@example.lan,l3@example.lan
+email   level=high group="Linux servers"        to=l2-linux@example.lan
+email   level=warning days=mon-fri hours=08-16  to=noc-day@example.lan
+email   level=warning hours=16-08               to=noc-night@example.lan
+webhook level=high name=mattermost
+```
+
+| Key | Meaning |
+|---|---|
+| `level` | lowest Zabbix level: `information`, `warning`, `average`, `high`, `disaster` (default: every level) |
+| `group` | Zabbix host group, `*` and `?` allowed, quotes for spaces (read-only API, cached 5 min) |
+| `host` | host name, `*` and `?` allowed |
+| `days` | `mon-fri`, `sat,sun`, … — `hours` `08-16` = 08:00 to 15:59, `22-06` over midnight (server time zone `TZ`) |
+| `to` | addresses of an `email` rule; `name` = the webhook of a `webhook` rule |
+
+Every matching rule counts: the email goes to all their addresses together, every matching webhook is called. When
+**no email rule** matches, the email goes to `MAIL_TO`, so an alert is never left without one. A wrong line is
+shown in the tab and by `hydra notify`; the other lines still count. Load test alerts go only to `LOADTEST_EMAIL`
+(no rules, no webhooks). hydra-intake's own "AI analysis FAILED" email (when the portal never takes an alert) goes
+to `MAIL_TO`.
+
+**Webhooks** — `hydra notify webhook add <name> [text|json]` asks for the address without showing it and keeps it in
+`secrets/notify_webhooks` (the tab shows only the server name). `text` sends `{"text": "<subject + analysis>"}`
+(Mattermost, Slack, Rocket.Chat, Teams incoming webhooks); `json` sends every alert field and the analysis, for a
+ticket system or a SIEM. `hydra notify test <name>` sends a test; `hydra notify webhook list | remove <name>`.
+
+**Delivery log** — every email and webhook: time, to whom, the alert, the result (`accepted by the SMTP server`,
+`HTTP 200`, or the error). In `runtime/portal/deliveries.jsonl` (about the last 10 000).
+
+**Export** — the incidents of the last 1, 7, 30 or 90 days with their newest AI analysis as CSV (UTF-8, opens in
+Excel; read-only, `hydra_ro`). Link: `/api/export/incidents.csv?days=7`.
 
 ---
 

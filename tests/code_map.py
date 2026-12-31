@@ -20,11 +20,12 @@ OUT = ROOT / "docs" / "code-map.md"
 # Portal files in the order a request goes through them (server.py starts everything)
 ORDER = ["server", "http_app", "core", "checks", "incidents", "incident_actions", "ai_queue", "holmes", "light_mode", "host_history", "memory", "semantic",
          "skills_api", "skills_store", "inventory_api", "inventory", "unusual", "log_anomaly", "logs_api", "zabbix_sync",
-         "zabbix_events", "alert_notify",
+         "zabbix_events", "alert_notify", "notify",
          "users", "settings_api", "loadtest_gate", "llm_relay", "ai_report"]
 CONFIG = {
     "authelia": "Sign-in (Active Directory or local accounts, optional 2FA) and the access rules per address",
     "clickhouse": "Schema: logs, alerts, AI reports, ratings, inventory, vectors, the pattern view; accounts and grants",
+    "notify": "INTEGRATIONS: the example of notify.conf (who gets the emails, webhooks); the real file is runtime/notify/notify.conf",
     "intake": "hydra-intake: receives the Zabbix alerts, keeps them on disk, archives them and asks the portal for the AI analysis",
     "holmes": "HolmesGPT: model settings, the read-only tools (Zabbix, NetBox, ClickHouse, K8s) and the skills",
     "llm": "The optional local AI server (vLLM or Ollama) settings",

@@ -1,5 +1,5 @@
 <script>
-  // WEB: quick access to the tools that have a web interface
+  // Top of PIPELINE: quick access to the tools that have a web interface (the former WEB tab)
   import Icon from "./Icon.svelte";
   import { app } from "./lib/state.svelte.js";
   import { CARDS } from "./pipeline/nodes.js";

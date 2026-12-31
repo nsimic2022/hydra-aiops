@@ -16,6 +16,7 @@ from typing import Any
 import inventory as inv_mod   # inventory.py next to this file (RVTools / device lists)
 import skills_store           # skills_store.py: skill editor (Settings → Skills)
 import semantic               # semantic.py: embedding model client (semantic memory of earlier cases)
+import notify                 # notify.py: INTEGRATIONS (notify.conf rules, webhooks, delivery log, CSV export)
 from loadtest_gate import give_back as lt_give_back, is_loadtest, skipped_answer, take as lt_take
 from host_history import add_footer as history_footer, facts as history_facts, section as history_section, stages as history_stages
 from light_mode import light_on, light_question, mark as light_mark
@@ -213,6 +214,8 @@ class Handler(BaseHTTPRequestHandler):
         "/downloads/zabbix-hydra.yaml": "_get_downloads_zabbix_hydra_yaml",
         "/api/skills": "_get_api_skills",
         "/api/status": "_get_api_status",
+        "/api/integrations": "_get_api_integrations",
+        "/api/export/incidents.csv": "_get_api_export_incidents_csv",
     }
 
     def do_GET(self) -> None:  # noqa: N802
@@ -333,6 +336,28 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Content-Type", "text/csv; charset=utf-8")
         self.send_header("Content-Disposition", 'attachment; filename="hydra_inventory_template.csv"')
         self.send_header("Content-Length", str(len(body)))
+        for key, value in SECURITY_HEADERS.items():
+            self.send_header(key, value)
+        self.end_headers()
+        if self.command != "HEAD":
+            self.wfile.write(body)
+
+    def _get_api_integrations(self, path: str) -> None:
+        """INTEGRATIONS tab: who is told about an alert (notify.conf), the webhooks (no addresses), the delivery log."""
+        self._json(200, notify.view())
+
+    def _get_api_export_incidents_csv(self, path: str) -> None:
+        """INTEGRATIONS → Export: incidents of the last N days with their AI analysis as CSV (read-only, hydra_ro)."""
+        days = (_qs(self.path).get("days") or "7").strip()
+        code, body = notify.export_csv(days)
+        if code != 200 or not isinstance(body, bytes):
+            self._json(code, body if isinstance(body, dict) else {"error": "export failed"})
+            return
+        self.send_response(200)
+        self.send_header("Content-Type", "text/csv; charset=utf-8")
+        self.send_header("Content-Disposition", f'attachment; filename="hydra_incidents_{int(days) if days.isdigit() else 7}d.csv"')
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", "no-store")
         for key, value in SECURITY_HEADERS.items():
             self.send_header(key, value)
         self.end_headers()

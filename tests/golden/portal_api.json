@@ -1611,6 +1611,36 @@
   },
   {
    "answer": {
+    "deliveries": [],
+    "errors": [],
+    "file": "runtime/notify/notify.conf",
+    "loadtest_email": [],
+    "mail_to": [],
+    "rules": [],
+    "smtp": false,
+    "webhooks": []
+   },
+   "status": 200,
+   "step": "GET /api/integrations [user]"
+  },
+  {
+   "answer": {
+    "bytes_sha1": "f7648d183e13",
+    "content_type": "text/csv",
+    "location": ""
+   },
+   "status": 200,
+   "step": "GET /api/export/incidents.csv?days=90 [user]"
+  },
+  {
+   "answer": {
+    "error": "days is a number from 1 to 90"
+   },
+   "status": 400,
+   "step": "GET /api/export/incidents.csv?days=x [user]"
+  },
+  {
+   "answer": {
     "bytes_sha1": "ca391bbbf8ff",
     "content_type": "application/x-yaml",
     "location": ""

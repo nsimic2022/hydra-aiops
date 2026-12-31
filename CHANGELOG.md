@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+**PIPELINE and INTEGRATIONS (step 9)**
+- WEB is now the top of PIPELINE: the tool cards unchanged, a line, then the map. `/#web` opens PIPELINE.
+- New INTEGRATIONS tab (read-only): email rules from `runtime/notify/notify.conf` (by level, Zabbix host group,
+  host, days, hours; every matching rule counts, MAIL_TO when none matches), webhooks to other tools (address
+  kept in `secrets/notify_webhooks`, only the server is shown), the delivery log of every email and webhook, and a
+  CSV export of incidents with their AI analysis (1–90 days).
+- `hydra notify` (check, edit, plan, test, webhook add/list/remove).
+
 **Faster and steadier (step 8)**
 - Alerts reach INCIDENTS within about a second: Vector writes alert states every 1 s (it waited up to 10 s, like
   the logs, which made every alert look 10 s late). The AI was never delayed.

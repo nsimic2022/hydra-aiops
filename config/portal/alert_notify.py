@@ -2,8 +2,9 @@
 
 hydra-intake hands an alert to the portal and gets "accepted" at once (hydra_async), so nothing waits
 for the AI. The analysis runs in the portal's AI queue; when it ends, this module archives the report
-in hydra.ai_reports (Vector 8688) and emails it (or "AI analysis FAILED") to MAIL_TO (load test:
-LOADTEST_EMAIL). hydra-intake uses the same message() and send_email() for its own FAILED email.
+in hydra.ai_reports (Vector 8688), emails it (or "AI analysis FAILED") to whom notify.conf names (MAIL_TO when no
+rule matches; load test: LOADTEST_EMAIL), calls the matching webhooks and logs every delivery (INTEGRATIONS).
+hydra-intake uses the same message() and send_email() for its own FAILED email (to MAIL_TO).
 """
 from __future__ import annotations
 
@@ -17,6 +18,7 @@ import urllib.request
 from email.message import EmailMessage
 from typing import Any
 
+import notify                 # notify.py: who is told (notify.conf rules, webhooks) and the delivery log
 from core import ENV, read_secret
 
 # The answer Hydra gives when Zabbix closed the problem while the AI was still working (holmes.py)
@@ -141,9 +143,12 @@ def standby_watch() -> None:
     else:
         subject = f"[Hydra] Standby server {info['peer']}: copies are current again"
         text = "The standby server fetched a good copy again.\n\n-- Hydra AIOps (automatic message)\n"
+    to = recipients(False)
     try:
-        send_email(recipients(False), subject, text)
+        send_email(to, subject, text)
+        notify.log("email", ", ".join(to), {"host": info["peer"]}, subject, bool(to), "" if to else "MAIL_TO is empty")
     except (OSError, smtplib.SMTPException, ValueError) as exc:
+        notify.log("email", ", ".join(to), {"host": info["peer"]}, subject, False, f"{type(exc).__name__}: {exc}")
         print(f"[hydra-portal] standby email not sent: {type(exc).__name__}: {exc}", flush=True)
 
 
@@ -182,8 +187,31 @@ def finish(info: dict[str, str], code: int, result: dict[str, Any], loadtest: bo
         return                              # load test: an alarm kind that was already analysed
     if ok and _CLOSED.match(str(result.get("analysis") or "")):
         return                              # closed in Zabbix before the AI finished: nothing to tell anyone
+    subject, text = message(info, result if ok else None, loadtest)
+    if loadtest:
+        who = {"to": recipients(True), "webhooks": []}           # load test: LOADTEST_EMAIL only, no webhooks
+    else:
+        who = notify.plan(info.get("severity", ""), info.get("host", ""), host_groups(info))
+    if who["to"]:
+        try:
+            send_email(who["to"], subject, text)            # nothing is sent when SMTP is not set up
+            smtp = bool(ENV("SMTP_HOST", ""))
+            notify.log("email", ", ".join(who["to"]), info, subject, smtp,
+                       "accepted by the SMTP server" if smtp else "SMTP is not set up (SMTP_HOST)")
+        except (OSError, smtplib.SMTPException, ValueError) as exc:
+            notify.log("email", ", ".join(who["to"]), info, subject, False, f"{type(exc).__name__}: {exc}")
+            print(f"[hydra-portal] email for event {info['event']} not sent: {type(exc).__name__}: {exc}", flush=True)
+    elif not loadtest:
+        notify.log("email", "", info, subject, False, "no address: no rule matched and MAIL_TO is empty")
+    for name in who["webhooks"]:
+        sent, detail = notify.post_webhook(name, info, subject, text, str((result or {}).get("analysis") or ""))
+        notify.log("webhook", name, info, subject, sent, detail)
+
+
+def host_groups(info: dict[str, str]) -> list[str]:
+    """The alert host's Zabbix host groups for the group= rules (read-only API, cached); [] when Zabbix is away."""
     try:
-        subject, text = message(info, result if ok else None, loadtest)
-        send_email(recipients(loadtest), subject, text)
-    except (OSError, smtplib.SMTPException, ValueError) as exc:
-        print(f"[hydra-portal] email for event {info['event']} not sent: {type(exc).__name__}: {exc}", flush=True)
+        from skills_api import alert_facts   # here, not at the top: skills_api pulls in much more of the portal
+        return alert_facts(info.get("host", ""), info.get("ip", ""), info.get("event", ""), info.get("name", ""))["zabbix_groups"]
+    except Exception:  # noqa: BLE001  — an email must never fail because the groups are not known
+        return []

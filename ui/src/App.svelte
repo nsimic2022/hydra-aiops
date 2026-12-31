@@ -11,14 +11,15 @@
   import LogsTab from "./logs/LogsTab.svelte";
   import WebTab from "./WebTab.svelte";
   import PipelineTab from "./pipeline/PipelineTab.svelte";
+  import IntegrationsTab from "./integrations/IntegrationsTab.svelte";
   import SettingsTab from "./settings/SettingsTab.svelte";
 
   const TABS = [
     { id: "incidents", label: "INCIDENTS", panel: "side-incidents" },
     { id: "investigation", label: "INVESTIGATION", panel: "panel-ask" },
     { id: "logs", label: "LOGS", panel: "panel-logs" },
-    { id: "web", label: "WEB", panel: "panel-web" },
-    { id: "pipeline", label: "PIPELINE", panel: "pipe" },
+    { id: "pipeline", label: "PIPELINE", panel: "panel-pipeline" },
+    { id: "integrations", label: "INTEGRATIONS", panel: "panel-integrations" },
     { id: "settings", label: "SETTINGS", panel: "panel-settings" },
   ];
   let isSuper = $derived(DEMO || !!app.status?.is_superadmin);
@@ -31,8 +32,10 @@
   let haveCounts = $derived(Object.keys(counts).length > 0);
   let logoutHref = $derived(`https://auth.${app.status?.domain || location.hostname.replace(/^portal\./, "")}/logout`);
 
+  const OLD_TABS = { web: "pipeline" };   // WEB is now the top of PIPELINE: old links and saved choices still work
   function wanted() {
-    return location.hash.slice(1) || store.get("hydra.tab", "") || "incidents";
+    const t = location.hash.slice(1) || store.get("hydra.tab", "") || "incidents";
+    return OLD_TABS[t] || t;
   }
   function show(name, focus = false) {
     const t = shownTabs.find((x) => x.id === name) || TABS[0];
@@ -66,7 +69,7 @@
   });
 
   onMount(() => {
-    const onHash = () => show(location.hash.slice(1));
+    const onHash = () => { const h = location.hash.slice(1); show(OLD_TABS[h] || h); };
     window.addEventListener("hashchange", onHash);
     startPolling();
     loadSkills();
@@ -129,11 +132,14 @@
     <div class={["logs tabpanel", { off: app.tab !== "logs" }]} id="panel-logs" role="tabpanel" aria-labelledby="tab-logs">
       <LogsTab visible={app.tab === "logs"} />
     </div>
-    <div class={["quick tabpanel", { off: app.tab !== "web" }]} id="panel-web" role="tabpanel" aria-labelledby="tab-web">
-      <WebTab />
+    <!-- PIPELINE: the tools with a web page on top (as the WEB tab had them), a line, then the map of Hydra -->
+    <div class={["tabpanel pipeline-tab", { off: app.tab !== "pipeline" }]} id="panel-pipeline" role="tabpanel" aria-labelledby="tab-pipeline">
+      <div class="quick" id="panel-web"><WebTab /></div>
+      <hr class="pipe-sep" />
+      <div class="panel pipe" id="pipe"><PipelineTab visible={app.tab === "pipeline"} /></div>
     </div>
-    <div class={["panel pipe tabpanel", { off: app.tab !== "pipeline" }]} id="pipe" role="tabpanel" aria-labelledby="tab-pipeline">
-      <PipelineTab visible={app.tab === "pipeline"} />
+    <div class={["tabpanel integrations-tab", { off: app.tab !== "integrations" }]} id="panel-integrations" role="tabpanel" aria-labelledby="tab-integrations">
+      <IntegrationsTab visible={app.tab === "integrations"} />
     </div>
     {#if isSuper}
       <div class={["tabpanel settings-tab", { off: app.tab !== "settings" }]} id="panel-settings" role="tabpanel" aria-labelledby="tab-settings">

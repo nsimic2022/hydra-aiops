@@ -34,9 +34,9 @@ Zabbix ──webhook──► intake ──/internal/ask (API key)──► port
 | File | Lines | What it does | Uses | Used by |
 |---|---|---|---|---|
 | `server.py` | 74 | Hydra AIOps portal: starts the background loops and the HTTP server (the code is in the files next to this one). | checks, core, http_app, inventory_api, memory, skills_api, unusual, zabbix_sync | — |
-| `http_app.py` | 939 | The HTTP handler: the route tables (GET_ROUTES / POST_ROUTES), role checks (super admin, admin), the Origin check on every POST from the page, the API key for /internal/*, static files and the security headers. | ai_queue, alert_notify, core, holmes, host_history, incident_actions, incidents, inventory, inventory_api, light_mode, llm_relay, loadtest_gate, logs_api, memory, semantic, settings_api, skills_api, skills_store, unusual, users, zabbix_sync | server |
-| `core.py` | 209 | Shared base of the portal: settings from the environment, Docker secrets, TLS with the internal CAs, HTTP/TCP probes, ClickHouse queries (always with {name:Type} parameters), user roles from Authelia's headers, and the status round (read it through snapshot(), never keep a copy). | — | ai_queue, ai_report, alert_notify, checks, holmes, host_history, http_app, incident_actions, incidents, inventory_api, llm_relay, loadtest_gate, logs_api, memory, server, settings_api, unusual, users, zabbix_events, zabbix_sync |
-| `checks.py` | 401 | Component checks and the status round every REFRESH_SECONDS: what /api/status answers (map, tiles, WEB cards, incidents). Checks change nothing; checks of other servers run at most once a minute. | ai_queue, alert_notify, core, incidents, inventory_api, light_mode, llm_relay, unusual, zabbix_sync | server, settings_api |
+| `http_app.py` | 964 | The HTTP handler: the route tables (GET_ROUTES / POST_ROUTES), role checks (super admin, admin), the Origin check on every POST from the page, the API key for /internal/*, static files and the security headers. | ai_queue, alert_notify, core, holmes, host_history, incident_actions, incidents, inventory, inventory_api, light_mode, llm_relay, loadtest_gate, logs_api, memory, notify, semantic, settings_api, skills_api, skills_store, unusual, users, zabbix_sync | server |
+| `core.py` | 209 | Shared base of the portal: settings from the environment, Docker secrets, TLS with the internal CAs, HTTP/TCP probes, ClickHouse queries (always with {name:Type} parameters), user roles from Authelia's headers, and the status round (read it through snapshot(), never keep a copy). | — | ai_queue, ai_report, alert_notify, checks, holmes, host_history, http_app, incident_actions, incidents, inventory_api, llm_relay, loadtest_gate, logs_api, memory, notify, server, settings_api, unusual, users, zabbix_events, zabbix_sync |
+| `checks.py` | 401 | Component checks and the status round every REFRESH_SECONDS: what /api/status answers (map, tiles, PIPELINE cards, incidents). Checks change nothing; checks of other servers run at most once a minute. | ai_queue, alert_notify, core, incidents, inventory_api, light_mode, llm_relay, unusual, zabbix_sync | server, settings_api |
 | `incidents.py` | 355 | Open incidents: the last state of each Zabbix event in hydra.alert_events (however old), with the saved AI analysis, counts per Zabbix level, silent log sources (Log Source Alert), the 90-day search and saved reports. | core, log_anomaly, unusual | checks, http_app, incident_actions, settings_api, zabbix_sync |
 | `incident_actions.py` | 317 | Manual actions on an incident: Re-analyze (the same question as hydra-intake's), Stop, Dismiss (Hydra only; Zabbix is not changed), and the details the chat commands inc / an show. | ai_queue, core, holmes, host_history, incidents, inventory_api, light_mode, memory, skills_api | http_app, settings_api |
 | `ai_queue.py` | 307 | The AI queue: every HolmesGPT question (chat, Zabbix alert, test, Re-analyze) waits here for one of HOLMES_MAX_PARALLEL slots; it can always be stopped; the outcome per Zabbix event is remembered. | core | ai_report, checks, holmes, http_app, incident_actions, zabbix_sync |
@@ -54,7 +54,8 @@ Zabbix ──webhook──► intake ──/internal/ask (API key)──► port
 | `logs_api.py` | 131 | LOGS tab: one row per machine (what is suspicious, when, how many) and the details of one machine. Read-only (hydra_ro); typed text only as query parameters. | core, log_anomaly, unusual | http_app |
 | `zabbix_sync.py` | 283 | Zabbix stays the source of truth: a read-only sync (*.get with the hydra-read token) sends what the webhook missed (new, resolved, ACK / suppress changes), at start, on a timer, by a button or hydra zabbix sync. A new problem goes to hydra-intake (archive + AI rule); every other change straight into hydra.alert_events. | ai_queue, core, incidents, zabbix_events | checks, http_app, server, skills_api |
 | `zabbix_events.py` | 90 | one Zabbix webhook message → one hydra.alert_events row, and the write to Vector. | core | zabbix_sync |
-| `alert_notify.py` | 189 | the report and the email of a Zabbix alert, once its AI analysis is done. | core | checks, http_app, settings_api |
+| `alert_notify.py` | 217 | the report and the email of a Zabbix alert, once its AI analysis is done. | core, notify | checks, http_app, settings_api |
+| `notify.py` | 344 | who is told about an analysed alert (runtime/notify/notify.conf: email rules by level, host group, host, days and hours; webhooks to other tools), the delivery log of every email and webhook, and the CSV export of the INTEGRATIONS tab. Read-only in the portal: the rules are edited on the server (hydra notify edit), webhook addresses are a Docker secret (hydra notify webhook add) because they often carry a token. | core | alert_notify, http_app |
 | `users.py` | 288 | Local accounts (Settings → Users) in Authelia's users.yml: list, add with a one-time password, reset, disable, delete, roles, your own password. Only the part below the marker is written; every value is quoted. | core | http_app |
 | `settings_api.py` | 237 | Settings that are only viewed here (values from .env, no passwords), the backup card, the ready Zabbix media type 'Hydra', and the skill editor card (Settings → Skills). | alert_notify, checks, core, incident_actions, incidents, log_anomaly, skills_api, skills_store | http_app |
 | `loadtest_gate.py` | 100 | during a load test only a few alerts of each alarm kind reach the AI. | core | http_app |
@@ -92,6 +93,8 @@ Authelia also blocks them from browsers. Super-admin paths are checked by Authel
 | GET | `/downloads/zabbix-hydra.yaml` | `zabbix_mediatype_yaml()` | The ready Zabbix media type 'Hydra' with this Hydra's URL and key (super admins). |
 | GET | `/api/skills` | `list_skills()` | The skills the AI uses (the SKILLS panel of every chat). |
 | GET | `/api/status` | `ask_queue_state()`, `is_admin()`, `is_superadmin()`, `snapshot()` | Everything the page shows: components, numbers, incidents with AI state and inventory, the user's role. |
+| GET | `/api/integrations` | — | INTEGRATIONS tab: who is told about an alert (notify.conf), the webhooks (no addresses), the delivery log. |
+| GET | `/api/export/incidents.csv` | `_qs()` | INTEGRATIONS → Export: incidents of the last N days with their AI analysis as CSV (read-only, hydra_ro). |
 | POST | `/api/ask/stream` | — | A chat question to the AI, answered as a stream of steps and the answer (same Origin). |
 | POST | `/api/rating` | — | Stars and a note for an AI analysis (same Origin). |
 | POST | `/internal/ask` | — | hydra-intake's alert question to the AI through the shared queue (needs the HolmesGPT API key). |
@@ -119,7 +122,7 @@ Hydra AIOps portal: starts the background loops and the HTTP server (the code is
 
 | Name | What it does | Used in |
 |---|---|---|
-| `main` | Starts the background loops (status, Zabbix sync, inventory, skills, unusual logs, vectors) and the HTTP server. | zabbix_sync, ai_report |
+| `main` | Starts the background loops (status, Zabbix sync, inventory, skills, unusual logs, vectors) and the HTTP server. | zabbix_sync, notify, ai_report |
 
 ### `http_app.py`
 
@@ -147,6 +150,8 @@ The HTTP handler: the route tables (GET_ROUTES / POST_ROUTES), role checks (supe
 | `Handler._get_api_settings` | Settings page: values from .env by group, webhook state, skills, backups (super admins). | — |
 | `Handler._get_api_inventory` | Settings → Inventory: what is loaded, imports and their history (super admins). | — |
 | `Handler._get_api_inventory_template_csv` | A CSV template for a device list (super admins). | — |
+| `Handler._get_api_integrations` | INTEGRATIONS tab: who is told about an alert (notify.conf), the webhooks (no addresses), the delivery log. | — |
+| `Handler._get_api_export_incidents_csv` | INTEGRATIONS → Export: incidents of the last N days with their AI analysis as CSV (read-only, hydra_ro). | — |
 | `Handler._get_downloads_zabbix_hydra_yaml` | The ready Zabbix media type 'Hydra' with this Hydra's URL and key (super admins). | — |
 | `Handler._get_api_skills` | The skills the AI uses (the SKILLS panel of every chat). | — |
 | `Handler._get_api_status` | Everything the page shows: components, numbers, incidents with AI state and inventory, the user's role. | — |
@@ -184,8 +189,8 @@ Shared base of the portal: settings from the environment, Docker secrets, TLS wi
 | Name | What it does | Used in |
 |---|---|---|
 | `_env_bool` | A true/false setting from the environment; anything but 'false' counts as true. | checks, zabbix_sync |
-| `read_secret` | Reads a Docker secret; empty string if it does not exist. | http_app, checks, incident_actions, ai_queue, memory, inventory_api, zabbix_sync, zabbix_events, alert_notify, settings_api, llm_relay, ai_report |
-| `build_ssl_context` | TLS context: the system CAs plus the internal CAs from certs/trusted/; verify=False only when a setting asks for it. | llm_relay |
+| `read_secret` | Reads a Docker secret; empty string if it does not exist. | http_app, checks, incident_actions, ai_queue, memory, inventory_api, zabbix_sync, zabbix_events, alert_notify, notify, settings_api, llm_relay, ai_report |
+| `build_ssl_context` | TLS context: the system CAs plus the internal CAs from certs/trusted/; verify=False only when a setting asks for it. | notify, llm_relay |
 | `http_probe` | Returns (success, http_code, latency_ms, body). ClickHouse answers can be large (50 incidents x 6000 characters of AI analysis), so callers pass a bigger max_bytes. | checks, incidents |
 | `tcp_probe` | Can a TCP connection to host:port be opened? (reachable, milliseconds). | checks |
 | `result` | The state of one component as /api/status reports it: ok \| warn \| down \| disabled, a short detail, the latency. | http_app, checks, holmes, light_mode, host_history, inventory_api, alert_notify |
@@ -196,12 +201,12 @@ Shared base of the portal: settings from the environment, Docker secrets, TLS wi
 | `_groups` | Authelia (through Traefik) sends the user's groups; the client cannot fake them. | — |
 | `is_superadmin` | Super admins: Settings and the Users page. | http_app |
 | `is_admin` | Administrators (Dismiss …); a super admin is also an administrator. | http_app |
-| `_ch_query` | SELECT as hydra_ro. Values typed by people go ONLY through params ({name:Type} in the SQL, sent as param_<name>), never into the SQL text. | incidents, incident_actions, host_history, memory, inventory_api, unusual, logs_api, zabbix_sync, ai_report |
+| `_ch_query` | SELECT as hydra_ro. Values typed by people go ONLY through params ({name:Type} in the SQL, sent as param_<name>), never into the SQL text. | incidents, incident_actions, host_history, memory, inventory_api, unusual, logs_api, zabbix_sync, notify, ai_report |
 | `_utc` | lastReceived as the media type sends it (YYYY.MM.DD HH:MM:SS); Hydra stores UTC. | zabbix_sync |
 
 ### `checks.py`
 
-Component checks and the status round every REFRESH_SECONDS: what /api/status answers (map, tiles, WEB cards, incidents). Checks change nothing; checks of other servers run at most once a minute.
+Component checks and the status round every REFRESH_SECONDS: what /api/status answers (map, tiles, PIPELINE cards, incidents). Checks change nothing; checks of other servers run at most once a minute.
 
 | Name | What it does | Used in |
 |---|---|---|
@@ -215,7 +220,7 @@ Component checks and the status round every REFRESH_SECONDS: what /api/status an
 | `probe_siem` | The optional SIEM endpoint accepts connections (Vector keeps the logs in its buffer when not). | — |
 | `probe_ldap` | Active Directory reachable on its LDAP / LDAPS port. | — |
 | `probe_clickhouse` | ClickHouse answers and hydra_ro can read: the live numbers and the open incidents in one round. | — |
-| `tool_urls` | Web addresses of the tools for the WEB cards and the map (only those installed). | — |
+| `tool_urls` | Web addresses of the tools for the PIPELINE cards and the map (only those installed). | — |
 | `_every_minute` | Wraps a check of ANOTHER server so it runs at most once a minute while it is ok. | — |
 | `incidents_error` | Why Hydra cannot see the incidents now ('' when it can) — shown at the top of INCIDENTS. | — |
 | `collect` | One status round: every component check in parallel, numbers, incidents, AI queue, sync and Drain3 state. | — |
@@ -339,7 +344,7 @@ History of a host: what Hydra already saw on it, for every alert question (full 
 | Name | What it does | Used in |
 |---|---|---|
 | `history_on` | Host history on? (HOST_HISTORY, default on). | — |
-| `_hours` | How far back the history looks (HOST_HISTORY_HOURS, 1-168, default 24). | — |
+| `_hours` | How far back the history looks (HOST_HISTORY_HOURS, 1-168, default 24). | notify |
 | `_ago` | '40 min ago', '6 h ago', '2 days ago'. | — |
 | `_conclusion` | The first lines of an analysis as one short line (headings and Hydra notes left out). | memory |
 | `facts` | What Hydra knows about this host before the analysis (empty dict when off, unknown or ClickHouse is down). | skills_api, skills_store, settings_api |
@@ -381,7 +386,7 @@ Hydra AIOps — semantic memory: turns texts into vectors with a small embedding
 | `case_text` | What a rated case is remembered as (the conclusion and the engineer's note carry the meaning). | memory |
 | `query_text` | What a new alert looks like before any analysis. | memory |
 | `embed` | Vectors for texts, or None (server down, model missing). Never raises. | memory |
-| `status` | State of the embedding client for the portal (on, address, model, last result). | http_app, core, holmes, zabbix_sync, zabbix_events, llm_relay |
+| `status` | State of the embedding client for the portal (on, address, model, last result). | http_app, core, holmes, zabbix_sync, zabbix_events, notify, llm_relay |
 
 ### `skills_api.py`
 
@@ -390,7 +395,7 @@ Rule-based skill choice: facts about an alert (Zabbix host groups, templates, ta
 | Name | What it does | Used in |
 |---|---|---|
 | `_zbx_host_facts` | Host groups, templates and tags of a Zabbix host (read-only API, cached 5 min) for the skill rules. | — |
-| `alert_facts` | Everything the skill rules can match on. Never raises: missing data = fewer facts. | http_app, incident_actions, settings_api |
+| `alert_facts` | Everything the skill rules can match on. Never raises: missing data = fewer facts. | http_app, incident_actions, alert_notify, settings_api |
 | `skill_hint` | → (text for the AI question, [{name, reasons}] for the editor test). | http_app, incident_actions, settings_api |
 | `skills_loop` | Keep runtime/skills/active in step with the standard skills (hydra update) and the editor. | server |
 
@@ -477,7 +482,7 @@ Hydra AIOps — inventory (a pipeline stage between the alert and the AI).
 | `_header_row` | Which of the first rows is the header (the one with a device-name column). | — |
 | `_parse_devices` | Any device list (Excel or CSV with a header row) → device records. | — |
 | `_stem` | File name without folder and extension (part of the import scope). | — |
-| `parse` | → {scope, source, records, warnings}. Raises InventoryError with a readable message. | http_app, core, checks, incidents, incident_actions, memory, inventory_api, logs_api |
+| `parse` | → {scope, source, records, warnings}. Raises InventoryError with a readable message. | http_app, core, checks, incidents, incident_actions, memory, inventory_api, logs_api, notify |
 | `_short` | Host name without the domain (an IP stays as it is), for matching. | holmes |
 | `Index` | The inventory in memory: find a host by name or IP, the card line and the AI context. | inventory_api |
 | `Index.counts` | How many VMs, ESXi hosts, datastores and devices are loaded. | — |
@@ -579,6 +584,32 @@ the report and the email of a Zabbix alert, once its AI analysis is done.
 | `standby_watch` | One email to MAIL_TO when the standby copy goes stale, one when it is current again (called every round). | checks |
 | `send_email` | One email with Hydra's SMTP settings; nothing when SMTP is not set up. | — |
 | `finish` | After the analysis: archive + email (or the FAILED email). Never raises: problems go to the portal log. | http_app |
+| `host_groups` | The alert host's Zabbix host groups for the group= rules (read-only API, cached); [] when Zabbix is away. | — |
+
+### `notify.py`
+
+who is told about an analysed alert (runtime/notify/notify.conf: email rules by level, host group, host, days and hours; webhooks to other tools), the delivery log of every email and webhook, and the CSV export of the INTEGRATIONS tab. Read-only in the portal: the rules are edited on the server (hydra notify edit), webhook addresses are a Docker secret (hydra notify webhook add) because they often carry a token.
+
+| Name | What it does | Used in |
+|---|---|---|
+| `conf_path` | The rules file (runtime/notify/notify.conf on the server, mounted read-only). | — |
+| `log_path` | The delivery log (JSON lines in the portal's own data folder, newest at the end). | — |
+| `level_of` | A Zabbix level name (any case) as a number; unknown = 0. | — |
+| `_days` | mon-fri, sat,sun, mon,wed,fri → weekday numbers (Monday = 0); None = not understood. | — |
+| `_hours` | 08-16 → (8, 16): from 08:00 up to 15:59; 22-06 runs over midnight. None = not understood. | host_history |
+| `parse` | The rules file → rules and plain-words errors (a wrong line is left out, the others still count). | http_app, core, checks, incidents, incident_actions, memory, inventory_api, inventory, logs_api |
+| `rules` | The rules, read again only when the file changed (hydra notify edit needs no restart). | skills_store |
+| `webhooks` | Webhooks from the secret notify_webhooks: one per line, 'name url [text\|json]'. | — |
+| `matches` | Does one rule cover this alert at this time (level, host, host group, day, hour)? | skills_api |
+| `plan` | Who is told about one alert: the email addresses (MAIL_TO when no email rule matches) and the webhooks. | alert_notify |
+| `log` | One line in the delivery log (no message text, no secrets); the log keeps about the last 10 000 lines. | ai_queue, holmes, alert_notify |
+| `deliveries` | The newest deliveries first. | — |
+| `post_webhook` | POST one alert to a webhook: format text = {"text": …} (Mattermost, Slack, Rocket.Chat, Teams incoming webhooks), json = every alert field and the analysis. (ok, short answer); never raises. | alert_notify |
+| `_when` | Days and hours of a rule in short words: 'mon,tue,wed,thu,fri 08:00–16:00', or 'always'. | — |
+| `view` | The INTEGRATIONS tab: rules with errors, webhooks (name and server only), the default addresses, the log. | http_app |
+| `_cell` | A CSV cell that a spreadsheet will not run as a formula. | — |
+| `export_csv` | Incidents of the last N days (1-90) with their newest AI analysis, as CSV (Excel opens it: UTF-8 with BOM). | http_app |
+| `main` | hydra notify (in the portal container): check \| plan <level> <host> [group…] \| test <webhook>. | server, zabbix_sync, ai_report |
 
 ### `users.py`
 
@@ -654,7 +685,7 @@ hydra ai report: a plain-text export of what the AI did — every analysis with 
 | `pct` | p-th percentile of a list (0 when empty). | inventory |
 | `fmt_s` | Seconds as '95 s' or '6 min 20 s'. | — |
 | `build` | The whole report as text. | — |
-| `main` | Prints the report. | server, zabbix_sync |
+| `main` | Prints the report. | server, zabbix_sync, notify |
 
 ## 5. Portal page (UI)
 
@@ -668,7 +699,7 @@ Svelte 5 source in `ui/src/`, built into `config/portal/static/ui/hydra-ui.{js,c
 | `ui/src/Icon.svelte` | One icon from lib/icons.js (static SVG paths, never data from the server). |
 | `ui/src/InvestigationTab.svelte` | INVESTIGATION: free questions to the AI |
 | `ui/src/Pager.svelte` | The page bar under INCIDENTS and LOGS (the same in both): per page 10 · 20 · 50, "1–10 of 37", ‹ Prev / Next ›. |
-| `ui/src/WebTab.svelte` | WEB: quick access to the tools that have a web interface |
+| `ui/src/WebTab.svelte` | Top of PIPELINE: quick access to the tools that have a web interface (the former WEB tab) |
 | `ui/src/chat/AiWork.svelte` | What the AI did, the same everywhere (chat, automatic analysis, re-analysis, archive), in ONE line: |
 | `ui/src/chat/Chat.svelte` | HolmesGPT chat: log, example questions, composer (round send ↑ that becomes stop ■), skills on the side. |
 | `ui/src/chat/Inline.svelte` | Inline Markdown parts as text nodes (no HTML from the AI is ever parsed) |
@@ -680,6 +711,8 @@ Svelte 5 source in `ui/src/`, built into `config/portal/static/ui/hydra-ui.{js,c
 | `ui/src/incidents/IncidentMore.svelte` | The open part of an incident, the same in CARDS and TABLE: actions (Re-analyze, Dismiss, Close in Zabbix), |
 | `ui/src/incidents/IncidentTable.svelte` | INCIDENTS as a compact table (the TABLE view): one row per open incident, the same data as the cards. |
 | `ui/src/incidents/IncidentsTab.svelte` | INCIDENTS: open Zabbix problems (from /api/status) or, with ALL · 90 D, the archive search. |
+| `ui/src/integrations/IntegrationsTab.svelte` | INTEGRATIONS: who is told about an analysed alert (notify.conf on the server), the webhooks to other tools, |
+| `ui/src/integrations/demo.js` | Demo data for the INTEGRATIONS tab (?demo=1): example addresses only. |
 | `ui/src/lib/aiwork.js` | The AI timeline (AiWork.svelte): friendly names of tools and Hydra stages, and the sources a piece of work used. |
 | `ui/src/lib/api.js` | Talking to the portal (same origin, cookies of the Authelia session). Never throws. |
 | `ui/src/lib/chat.svelte.js` | One HolmesGPT conversation (main chat, one per incident, per archived incident, per machine in LOGS). |
@@ -693,7 +726,7 @@ Svelte 5 source in `ui/src/`, built into `config/portal/static/ui/hydra-ui.{js,c
 | `ui/src/logs/LogsTab.svelte` | LOGS tab: a table, one row per machine — what is suspicious, when, how many. Only suspicious machines by default. |
 | `ui/src/main.js` | Hydra UI entry: the whole portal page is one Svelte app (ui/src/App.svelte). |
 | `ui/src/pipeline/PipelineTab.svelte` | PIPELINE: interactive map of the Hydra components. States and numbers come from /api/status (every 10 s). |
-| `ui/src/pipeline/nodes.js` | The system map: components (boxes), links and the tool cards of the WEB tab. |
+| `ui/src/pipeline/nodes.js` | The system map: components (boxes), links and the tool cards on top of PIPELINE. |
 | `ui/src/settings/AnomalyCard.svelte` | Unusual logs (Drain3): how sensitive the check is, words to skip, check now, and a try on one machine |
 | `ui/src/settings/BackupCard.svelte` | Backups: status written by backup.sh (no button: the portal has no access to Docker; backups run on the server). |
 | `ui/src/settings/GroupCard.svelte` | One Settings card of values from .env (read-only, no passwords) and how to change them. |
@@ -731,6 +764,7 @@ Svelte 5 source in `ui/src/`, built into `config/portal/static/ui/hydra-ui.{js,c
 | `config/intake/` | hydra-intake: receives the Zabbix alerts, keeps them on disk, archives them and asks the portal for the AI analysis |
 | `config/llm/` | The optional local AI server (vLLM or Ollama) settings |
 | `config/netbox/` | The optional local NetBox settings |
+| `config/notify/` | INTEGRATIONS: the example of notify.conf (who gets the emails, webhooks); the real file is runtime/notify/notify.conf |
 | `config/portal/` | The Hydra portal (this map, above): Python standard library only, static/ and the built UI |
 | `config/postgres/` | PostgreSQL: databases and users for NetBox, Superset, Authelia |
 | `config/superset/` | Superset: sign-in through Authelia, the ClickHouse connection and the dashboards |

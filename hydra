@@ -111,6 +111,16 @@ ${B}Zabbix${N}
   hydra test zabbix         check URL, token, hosts, read-only
 EOF
     ;;
+    notify) cat <<EOF
+${B}Notifications${N} (who is told about an analysed alert; the INTEGRATIONS tab shows it)
+  hydra notify              check the rules (runtime/notify/notify.conf)
+  hydra notify edit         edit the rules (email by level, host group, host, days, hours; webhooks)
+  hydra notify plan <level> <host> [group]  who would be told about such an alert now
+  hydra notify webhook add <name> [text|json]   add a webhook (the address is asked, not shown)
+  hydra notify webhook list | remove <name>
+  hydra notify test <webhook>   send a test message
+EOF
+    ;;
     loadtest) cat <<EOF
 ${B}Load test${N} (TEST Zabbix only, group "Hydra loadtest")
   hydra loadtest setup      create the test hosts once (1200)
@@ -149,7 +159,7 @@ EOF
   esac
 }
 
-HELP_TOPICS=(install check manage ai zabbix loadtest backup)
+HELP_TOPICS=(install check manage ai zabbix notify loadtest backup)
 
 usage() {
   local t="${1:-}"
@@ -181,6 +191,7 @@ More commands, by topic — type:  ${B}hydra help <topic>${N}
   manage     start, stop, restart, addresses, passwords, 2FA
   ai         AI queue, stop, light mode, report, tunnel to the AI server
   zabbix     sync, level, token fix
+  notify     who gets the emails, webhooks
   loadtest   load test commands
   backup     backup, restore, standby server
 
@@ -826,6 +837,56 @@ cmd_test_email() {
   esac
 }
 
+# --- hydra notify: who is told about an analysed alert (INTEGRATIONS tab; runtime/notify/notify.conf) ---
+NOTIFY_CONF="${HYDRA_DIR}/runtime/notify/notify.conf"
+cmd_notify() {
+  need_env
+  local sub="${1:-check}" f="${HYDRA_DIR}/secrets/notify_webhooks" name url fmt rest
+  case "${sub}" in
+    check|"")
+      [[ -f "${NOTIFY_CONF}" ]] || die "No ${NOTIFY_CONF} yet — run: hydra update"
+      dc exec -T portal python /app/notify.py check || return 1 ;;
+    edit)
+      [[ -f "${NOTIFY_CONF}" ]] || install -D -m 644 "${HYDRA_DIR}/config/notify/notify.conf.example" "${NOTIFY_CONF}"
+      "${EDITOR:-$(command -v nano || command -v vi)}" "${NOTIFY_CONF}"
+      say ""; dc exec -T portal python /app/notify.py check || warn "Fix the lines marked with ! (hydra notify edit); the other rules already count." ;;
+    plan)
+      [[ $# -ge 3 ]] || die "Usage: hydra notify plan <level> <host> [host group …]   e.g. hydra notify plan high web01 \"Linux servers\""
+      dc exec -T portal python /app/notify.py plan "${@:2}" ;;
+    test)
+      [[ -n "${2:-}" ]] || die "Usage: hydra notify test <webhook>   (email: hydra test email <address>)"
+      dc exec -T portal python /app/notify.py test "$2" ;;
+    webhook)
+      touch "${f}"; chmod 644 "${f}"
+      case "${2:-list}" in
+        list)
+          if ! grep -qE '^[a-z0-9_-]+ https?://' "${f}"; then say "No webhooks. Add one: hydra notify webhook add <name> [text|json]"; return 0; fi
+          while read -r name url fmt; do
+            [[ "${url}" =~ ^https?:// ]] || continue
+            rest="${url#*://}"; say "  ${name}  → ${rest%%[/?]*}  (${fmt:-text})"
+          done < "${f}" ;;
+        add)
+          name="${3:-}"; fmt="${4:-text}"
+          [[ "${name}" =~ ^[a-z0-9_-]{1,32}$ ]] || die "Usage: hydra notify webhook add <name> [text|json]   (name: a-z 0-9 _ -)"
+          [[ "${fmt}" =~ ^(text|json)$ ]] || die "Format: text (Mattermost, Slack, Rocket.Chat, Teams) or json (every field, for your own tool)"
+          read -r -s -p "Webhook address (https://…, not shown while typing): " url; echo
+          [[ "${url}" =~ ^https?://[^[:space:]]+$ ]] || die "That is not a web address (https://…)."
+          # rewritten in place (not moved): the portal sees the same file through its Docker secret
+          { grep -vE "^${name} " "${f}" || true; printf '%s %s %s\n' "${name}" "${url}" "${fmt}"; } > "${f}.new"
+          cat "${f}.new" > "${f}"; rm -f "${f}.new"
+          ok "Webhook ${name} saved (secrets/notify_webhooks). Use it in a rule: webhook level=high name=${name}   (hydra notify edit)"
+          say "  Try it: hydra notify test ${name}" ;;
+        remove|rm)
+          name="${3:-}"
+          grep -qE "^${name} " "${f}" 2>/dev/null || die "No webhook '${name}' (hydra notify webhook list)"
+          { grep -vE "^${name} " "${f}" || true; } > "${f}.new"; cat "${f}.new" > "${f}"; rm -f "${f}.new"
+          ok "Webhook ${name} removed." ;;
+        *) die "Usage: hydra notify webhook [list | add <name> [text|json] | remove <name>]" ;;
+      esac ;;
+    *) die "Usage: hydra notify [check | edit | plan <level> <host> [group…] | test <webhook> | webhook list|add|remove]" ;;
+  esac
+}
+
 # --- hydra paste: runs paste/cmd.sh from git (prepared long commands) ---
 #     Does not move HEAD (git fetch + git show), so "hydra update" still sees all changes.
 cmd_paste() {
@@ -1252,6 +1313,7 @@ main() {
     stop|down)      cmd_stop ;;
     urls|url)       cmd_urls ;;
     paste)          cmd_paste "$@" ;;
+    notify)         cmd_notify "$@" ;;
     fix)            if [[ "${1:-}" == "zabbix" ]]; then shift; cmd_fix_zabbix "$@"; else warn "Known: hydra fix zabbix [user]"; exit 2; fi ;;
     move)           cmd_move "$@" ;;
     2fa|totp)       cmd_2fa "$@" ;;

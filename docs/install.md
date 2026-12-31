@@ -745,8 +745,8 @@ see troubleshooting.md §31.
 | Severity tiles | number of active problems per Zabbix severity (Disaster, High, Average, Warning, Information, Not classified); clicking one filters INCIDENTS, clicking again shows all |
 | INCIDENTS | current incidents with Zabbix severities and colors, repeats in the last 30 days, and the HolmesGPT analysis of each; rate each analysis with 1–5 stars |
 | INVESTIGATION | questions to HolmesGPT (e.g. "Why is switch X Gi1/0/24 down?") with live steps, follow-up questions, FAST/DEEP mode and a STOP button; skills list |
-| WEB | cards for NetBox, Superset and Zabbix |
-| PIPELINE | the system map: each tile is a component with a status light; dots move only on real events |
+| PIPELINE | on top the cards for NetBox, Superset and Zabbix; below a line, the system map: each tile is a component with a status light; dots move only on real events |
+| INTEGRATIONS | who gets the emails (rules by level, host group, days and hours), webhooks to other tools, the delivery log, CSV export (`hydra notify`) |
 | SETTINGS | administrators only: all settings (read-only), Zabbix media type download, backups, theme |
 
 **Status lights:** green = works · orange = warning · red = down · grey = off / not configured.

@@ -59,6 +59,7 @@ groups:
 | Zabbix | `zabbix_sync.py` | read-only sync of missed problems, resolutions, ACK and suppress ([zabbix.md](zabbix.md)) |
 | Zabbix | `zabbix_events.py` | a Zabbix message → one `hydra.alert_events` row (used by hydra-intake and the sync) |
 | AI reports | `alert_notify.py` | after an asynchronous analysis: report into `hydra.ai_reports`, the L2/L3 email (or the FAILED email) |
+| Integrations | `notify.py` | who is told (`runtime/notify/notify.conf`: email rules, webhooks), the delivery log, the CSV export — the INTEGRATIONS tab |
 | Admin | `users.py`, `settings_api.py` | local accounts in Authelia's `users.yml`; Settings cards |
 | Test phase | `loadtest_gate.py`, `llm_relay.py` | per-kind AI limit in a load test; cloud AI relay |
 

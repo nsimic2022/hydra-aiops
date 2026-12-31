@@ -1,4 +1,4 @@
-"""Hydra portal — checks: Component checks and the status round every REFRESH_SECONDS: what /api/status answers (map, tiles, WEB
+"""Hydra portal — checks: Component checks and the status round every REFRESH_SECONDS: what /api/status answers (map, tiles, PIPELINE
 cards, incidents). Checks change nothing; checks of other servers run at most once a minute."""
 from __future__ import annotations
 
@@ -234,7 +234,7 @@ def probe_clickhouse() -> tuple[dict[str, Any], dict[str, Any], tuple[list[dict[
 # List of components — ui/src/pipeline/nodes.js uses the same identifiers
 # -----------------------------------------------------------------------------
 def tool_urls() -> dict[str, str]:
-    """Web addresses of the tools for the WEB cards and the map (only those installed)."""
+    """Web addresses of the tools for the PIPELINE cards and the map (only those installed)."""
     netbox_web = ENV("NETBOX_WEB_URL", "") or f"https://netbox.{DOMAIN}"
     urls = {
         "zabbix": ENV("ZABBIX_WEB_URL", ""),

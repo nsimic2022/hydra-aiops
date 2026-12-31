@@ -327,6 +327,8 @@ services:
       - ai_cloud_key
       # The portal emails the AI reports
       - smtp_password
+      # INTEGRATIONS: webhook addresses (they often carry a token; hydra notify webhook add)
+      - notify_webhooks
     volumes:
       # Backup status for Settings (written by backup.sh; no secrets)
       - ./runtime/backup:/hydra/backup:ro
@@ -343,6 +345,8 @@ services:
       - ./runtime/skills:/hydra/skills-data
       # Settings saved in the portal (Settings → Unusual logs / Drain3); .env stays the default
       - ./runtime/portal:/hydra/portal-data
+      # Who is told about an alert (hydra notify edit; read again when it changes)
+      - ./runtime/notify:/hydra/notify:ro
       # Re-analyze asks the same question as hydra-intake (config/intake/alert_question.txt)
       - ./config/intake:/hydra/intake:ro
       # Settings → Users (super admins): local accounts, password HASHES only. The only file the
@@ -941,6 +945,8 @@ secrets:
   # The key the Zabbix media type sends to hydra-intake (X-API-KEY)
   zabbix_webhook_key:
     file: ./secrets/zabbix_webhook_key
+  notify_webhooks:
+    file: ./secrets/notify_webhooks
   authelia_jwt_secret:
     file: ./secrets/authelia_jwt_secret
   authelia_session_secret:

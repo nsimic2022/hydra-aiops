@@ -369,6 +369,8 @@ a { color: inherit; }
 
 /* ---------- PIPELINE: collapse / expand ---------- */
 .pipe { padding-bottom: 18px; }
+.pipeline-tab .quick { margin: 0; }
+.pipe-sep { border: 0; border-top: 1px solid var(--line-2); margin: 22px 0; }
 /* Collapsed: the content stays in the layout (visibility), so the map can measure its labels */
 .pipe-body { display: grid; grid-template-columns: minmax(0, 1fr); gap: 18px; margin-top: 4px; }
 .pipe-body.has-detail { grid-template-columns: minmax(0, 1fr) 360px; }
@@ -701,10 +703,18 @@ a.act-btn { text-decoration: none; display: inline-block; }
 @media (prefers-reduced-motion: reduce) { .tab-dot { animation: none; } }
 .tabpanel.off { display: none; }
 /* the map is measured while drawn: keep it laid out, just invisible */
-#pipe.tabpanel.off { display: block; height: 0; min-height: 0; padding: 0; margin: 0; border: 0; overflow: hidden; visibility: hidden; }
-.incidents.tabpanel, .quick.tabpanel { margin: 0 0 22px; }
+#panel-pipeline.tabpanel.off { display: block; height: 0; min-height: 0; padding: 0; margin: 0; border: 0; overflow: hidden; visibility: hidden; }
+.incidents.tabpanel, .pipeline-tab.tabpanel { margin: 0 0 22px; }
 .ask.tabpanel { margin: 0 0 22px; padding: 0; border-top: 0; }
 .settings-tab .set-grid { margin-top: 0; }
+/* INTEGRATIONS: the same cards as SETTINGS; tables of rules, webhooks and deliveries */
+.integrations-tab.tabpanel { margin: 0 0 22px; }
+.integ-tbl td { font-size: 12.5px; word-break: break-word; }
+.integ-filter { display: flex; flex-wrap: wrap; gap: 6px; }
+.integ-export { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; font-size: 13px; }
+.integ-export select { font: inherit; font-size: 12.5px; padding: 4px 8px; border-radius: 6px; border: 1px solid var(--line-d);
+  background: var(--panel-2, transparent); color: inherit; }
+a.act-btn { text-decoration: none; display: inline-block; }
 .pw-cell { white-space: nowrap; }
 .pw-inline { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
 .pw-inline input { font: inherit; font-size: 13px; padding: 4px 8px; border-radius: 6px; width: 170px;

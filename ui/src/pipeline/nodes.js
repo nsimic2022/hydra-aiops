@@ -1,4 +1,4 @@
-// The system map: components (boxes), links and the tool cards of the WEB tab.
+// The system map: components (boxes), links and the tool cards on top of PIPELINE.
 export const COLORS = { src: "#22d3ee", alert: "#f472b6", ai: "#a78bfa", data: "#60a5fa", auto: "#fbbf24" };
 export const RO_COLOR = "#7c6bbd";
 export const W = 178, H = 66;

@@ -8,11 +8,11 @@ The page engineers work in. It has these tabs:
 
 | Tab | What it shows |
 |---|---|
-| **PIPELINE** | the live system map, with packets moving along the links |
+| **PIPELINE** | the tool cards (NetBox, Superset, Zabbix) on top, a line, then the live system map with packets moving along the links |
 | **INCIDENTS** | CARDS (default) or TABLE (one row per incident; remembered in the browser) — a row opens the same part as a card: actions, live AI timeline, chat with the analysis; stars, archive search, problems resolved in the last hour under the open ones, the **LOAD TEST** badge for test hosts |
 | **LOGS** | a table with one row per machine with unusual logs: what, when, how many; a click opens the details and a chat |
 | **INVESTIGATION** | the AI chat |
-| **WEB** | links to the tools |
+| **INTEGRATIONS** | who is told about an analysed alert (`notify.conf` rules), webhooks, the delivery log, CSV export — read-only |
 | **SETTINGS** | admins only |
 
 The top bar shows the severity tiles and, when they apply, **PORTAL OFFLINE**, **AI PAUSED** and

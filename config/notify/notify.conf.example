@@ -1,0 +1,26 @@
+# =============================================================================
+#  Hydra AIOps — who is told about an analysed alert (INTEGRATIONS tab shows this file)
+#
+#  Edit on the server: hydra notify edit      check: hydra notify      (no restart needed)
+#  Kept by hydra update and in every backup (runtime/notify/notify.conf).
+#
+#  One rule per line:  email|webhook  key=value ...
+#    level=   lowest Zabbix level: information, warning, average, high, disaster (default: every level)
+#    group=   Zabbix host group, * and ? allowed; "quotes" for spaces (default: every group)
+#    host=    host name, * and ? allowed (default: every host)
+#    days=    mon-fri, sat,sun, mon,wed,fri (default: every day)
+#    hours=   08-16 = from 08:00 to 15:59, 22-06 = over midnight (server time zone, TZ)
+#    to=      email addresses, comma separated (email rules)
+#    name=    a webhook added with: hydra notify webhook add <name>   (webhook rules)
+#
+#  Every rule that matches an alert is used: the email goes to all their addresses together, and
+#  every matching webhook is called. When NO email rule matches, the email goes to MAIL_TO (.env),
+#  so no alert is ever left without an email. Load test alerts go only to LOADTEST_EMAIL.
+#
+#  Examples (remove the # to use them):
+# email   level=disaster                                  to=noc@example.lan,l3@example.lan
+# email   level=high    group="Linux servers"             to=l2-linux@example.lan
+# email   level=warning days=mon-fri hours=08-16          to=noc-day@example.lan
+# email   level=warning hours=16-08                       to=noc-night@example.lan
+# webhook level=high    name=mattermost
+# =============================================================================

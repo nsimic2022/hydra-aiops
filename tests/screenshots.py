@@ -91,6 +91,7 @@ with sync_playwright() as pw:
     shot("04-investigation", "investigation", ask)
     shot("05-logs", "logs")
     shot("06-logs-open", "logs", open_log_row)
+    shot("12-integrations", "integrations")
     shot("08-settings", "settings")
     shot("09-skills", "settings", scroll_to("#skills"), clip_sel="#skills")
     shot("10-inventory", "settings", scroll_to("#inventory"), clip_sel="#inventory")
@@ -106,7 +107,7 @@ from PIL import Image, ImageDraw, ImageFont  # noqa: E402
 
 NAMES = {"01-pipeline": "pipeline", "02-incidents": "incidents", "03-incident-open": "incident-open",
          "04-investigation": "investigation", "05-logs": "logs", "06-logs-open": "logs-open", "07-incidents-table": "incidents-table",
-         "08-settings": "settings", "09-skills": "skills", "10-inventory": "inventory", "11-drain3": "drain3"}
+         "08-settings": "settings", "09-skills": "skills", "10-inventory": "inventory", "11-drain3": "drain3", "12-integrations": "integrations"}
 
 
 def small(im):
@@ -135,7 +136,7 @@ if all(os.path.exists(f"{out}/theme-{t}.png") for t, _n in themes):
         sheet.paste(Image.open(f"{out}/theme-{t}.png").convert("RGB").resize((tw, thh), Image.LANCZOS), (x, y + lab))
         draw.text((x, y + 6), name, fill=(232, 235, 241), font=font)
     small(sheet).save(f"{IMG}/themes.png")
-tour = ["01-pipeline", "02-incidents", "03-incident-open", "04-investigation", "05-logs", "06-logs-open", "08-settings"]
+tour = ["01-pipeline", "02-incidents", "03-incident-open", "04-investigation", "05-logs", "06-logs-open", "12-integrations", "08-settings"]
 if all(os.path.exists(f"{out}/{n}.png") for n in tour):
     for i, n in enumerate(tour):
         Image.open(f"{out}/{n}.png").convert("RGB").resize((1200, 750), Image.LANCZOS).save(f"{out}/f{i:02d}.png")

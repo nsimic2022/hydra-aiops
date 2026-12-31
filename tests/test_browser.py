@@ -191,9 +191,25 @@ class Page(unittest.TestCase):
         pg.locator("#panel-logs tr.detail .mini-btn").click()
         self.assertEqual(pg.locator("#panel-logs tr.detail").count(), 0)
 
+    def test_integrations(self):
+        pg = self.open("integrations")
+        self.assertEqual(pg.locator("#integ-email tbody tr").count(), 3)
+        self.assertIn("l2-linux@example.lan", pg.locator("#integ-email").inner_text())
+        self.assertIn("chat.example.lan", pg.locator("#integ-webhooks").inner_text())
+        self.assertEqual(pg.locator("#integ-log-tbl tbody tr").count(), 5)
+        pg.get_by_role("button", name="Not sent").click()
+        self.assertEqual(pg.locator("#integ-log-tbl tbody tr").count(), 1)
+        self.assertIn("timed out", pg.locator("#integ-log-tbl").inner_text())
+        pg.select_option("#integ-days", "30")
+        self.assertEqual(pg.locator("#integ-csv").get_attribute("href"), "/api/export/incidents.csv?days=30")
+        self.assertEqual(self.errors, [])
+
     def test_web_and_pipeline_map(self):
-        pg = self.open("web")
+        pg = self.open("web")   # the old address opens PIPELINE, the cards on top, a line, then the map
+        self.assertEqual(pg.locator("#tab-pipeline").get_attribute("aria-selected"), "true")
+        self.assertEqual(pg.locator("#tab-web").count(), 0)
         self.assertEqual(pg.locator("#cards .card").count(), 3)
+        self.assertTrue(pg.locator("#panel-pipeline > #panel-web + hr.pipe-sep + #pipe").is_visible())
         for gone in ("RUNDECK", "ZAMMAD", "KEEP"):
             self.assertNotIn(gone, pg.locator("#cards").inner_text().upper())
         pg = self.open("pipeline")
@@ -288,7 +304,7 @@ class Page(unittest.TestCase):
                                                extra_http_headers={"Remote-User": "admin", "Remote-Groups": "Hydra-SuperAdmins"})
                 ctx.add_init_script(f"try {{ localStorage.setItem('hydra.theme', JSON.stringify({{id: '{theme}', size: '{size}'}})); }} catch (e) {{}}")
                 pg = ctx.new_page()
-                for tab in ("incidents", "investigation", "logs", "web", "pipeline", "settings"):
+                for tab in ("incidents", "investigation", "logs", "pipeline", "integrations", "settings"):
                     pg.goto(f"http://127.0.0.1:{self.port}/?demo=1#{tab}")
                     pg.wait_for_timeout(700)
                     if tab == "incidents":
