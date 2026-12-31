@@ -4,6 +4,7 @@
 #
 #    backup.sh backup [--quiet]     make a backup now
 #    backup.sh restore <file>       restore a backup (stops Hydra for a few minutes)
+#    backup.sh verify [file]        check a backup can be restored (read-only; the newest by default)
 #    backup.sh list                 list backups
 #
 #  Called by "hydra backup", automatically before every "hydra update", and every
@@ -151,9 +152,66 @@ do_backup() {
       | tail -n +"$((BACKUP_KEEP + 1))" | cut -d' ' -f2- | xargs -r rm -f
   fi
   local s; for s in "${skipped[@]}"; do warn "skipped: ${s}"; done
+  # read it back once: a backup nobody can restore is no backup
+  if ! ( do_verify "${out}" ) >/dev/null 2>&1; then
+    write_status failed "${name}" "${size}" "the backup failed its check — run: hydra backup verify"
+    die "The new backup failed its check: hydra backup verify ${name}"
+  fi
   write_status ok "${name}" "${size}" "${skipped[*]:-}"
   ok "Backup ready: ${out} ($(numfmt --to=iec "${size}" 2>/dev/null || echo "${size} B"))"
   say "  Copy it to a second place, e.g.: scp ${out} user@backup-host:"
+}
+
+# -----------------------------------------------------------------------------
+# hydra backup verify [file]: is the backup usable for a restore? Read-only: every archive inside is
+# read through (gzip -t), the parts a restore needs are there (.env, secrets, certificates, the
+# PostgreSQL dump), and how old it is. Runs by itself after every backup.
+do_verify() {
+  local file="${1:-}" vw bad=0 age p
+  if [[ -z "${file}" ]]; then
+    file="$(find "${BACKUP_DIR}" -maxdepth 1 -name 'hydra-backup-*.tar.gz' -printf '%T@ %p\n' 2>/dev/null | sort -rn | head -n 1 | cut -d' ' -f2-)"
+    [[ -n "${file}" ]] || die "No backup in ${BACKUP_DIR} — make one: hydra backup"
+  fi
+  [[ -f "${file}" ]] || file="${BACKUP_DIR}/${file}"
+  [[ -f "${file}" ]] || die "No such backup: ${file}   (list: hydra backup list)"
+  say "Checking ${file} …"
+  gzip -t "${file}" 2>/dev/null || { warn "the archive is damaged (gzip)"; return 1; }
+  vw="$(mktemp -d)"
+  # shellcheck disable=SC2064  # the folder name is fixed now
+  trap "rm -rf '${vw}'" RETURN
+  tar -C "${vw}" -xzf "${file}" || { warn "the archive cannot be unpacked"; return 1; }
+  [[ -s "${vw}/MANIFEST" ]] && ok "made $(grep -m1 '^created=' "${vw}/MANIFEST" | cut -d= -f2), Hydra $(grep -m1 '^hydra_version=' "${vw}/MANIFEST" | cut -d= -f2)" \
+    || { warn "MANIFEST is missing"; bad=1; }
+  while IFS= read -r p; do
+    gzip -t "${p}" 2>/dev/null || { warn "damaged inside: ${p#"${vw}/"}"; bad=1; }
+  done < <(find "${vw}" -name '*.gz' -type f)
+  if tar -tzf "${vw}/files.tar.gz" 2>/dev/null | grep -qE '^(\./)?\.env$' \
+     && tar -tzf "${vw}/files.tar.gz" 2>/dev/null | grep -qE '^(\./)?secrets/'; then
+    ok "settings and passwords (.env, secrets/, certificates)"
+  else
+    warn ".env or secrets/ is missing in files.tar.gz"; bad=1
+  fi
+  if [[ -f "${vw}/postgres.sql.gz" ]]; then
+    if zcat "${vw}/postgres.sql.gz" | head -c 4096 | grep -q "PostgreSQL database cluster dump"; then
+      ok "PostgreSQL dump ($(numfmt --to=iec "$(stat -c %s "${vw}/postgres.sql.gz")" 2>/dev/null))"
+    else
+      warn "the PostgreSQL dump does not look like pg_dumpall output"; bad=1
+    fi
+  elif grep -q "PostgreSQL is external" "${vw}/MANIFEST" 2>/dev/null; then
+    say "  PostgreSQL is external — its DBA backs it up"
+  else
+    warn "no PostgreSQL dump"; bad=1
+  fi
+  [[ -f "${vw}/volumes.tar.gz" ]] && ok "application data (Docker volumes)"
+  [[ -d "${vw}/clickhouse" ]] && ok "ClickHouse: $(find "${vw}/clickhouse" -name '*.native.gz' | wc -l) table(s)"
+  age=$(( ($(date +%s) - $(stat -c %Y "${file}")) / 3600 ))
+  if [[ "${age}" -gt 26 ]]; then warn "this backup is ${age} h old (BACKUP_DAILY makes one every night)"; else ok "${age} h old"; fi
+  if [[ "${bad}" -eq 0 ]]; then
+    ok "Usable for a restore: hydra restore $(basename "${file}")"
+  else
+    warn "NOT usable as it is — make a new one: hydra backup"
+  fi
+  return "${bad}"
 }
 
 # -----------------------------------------------------------------------------
@@ -231,5 +289,6 @@ case "${1:-backup}" in
            if ! ( do_backup ); then write_status failed "" 0 "backup failed — run: hydra backup"; exit 1; fi ;;
   restore) do_restore "${2:-}" ;;
   list)    do_list ;;
-  *)       die "Usage: backup.sh backup|restore <file>|list" ;;
+  verify)  do_verify "${2:-}" ;;
+  *)       die "Usage: backup.sh backup|restore <file>|list|verify [file]" ;;
 esac

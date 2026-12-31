@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+**Faster and steadier (step 8)**
+- Alerts reach INCIDENTS within about a second: Vector writes alert states every 1 s (it waited up to 10 s, like
+  the logs, which made every alert look 10 s late). The AI was never delayed.
+- The AI queue goes by priority: Disaster first, a person waiting (chat, Re-analyze) next, then High, Average,
+  Warning; load test alerts after every real one.
+- Alert storms: the same alert on many hosts within `AI_GROUP_SECONDS` (180) is analysed once; the other hosts
+  get that analysis with a note naming all of them. Re-analyze on a card still analyses that host alone.
+- `hydra ai parallel [n]`: how many analyses run at once (1 on CPU, up to 8 on a GPU server); install asks too.
+- Every backup is read back once after it is written; `hydra backup verify [file]` checks any backup.
+  docs/install.md describes the recovery onto a new machine.
+
 **Clean-up**
 - The documentation files in `docs/` have lowercase names (`docs/configuration.md`, `docs/zabbix-integration.md` …);
   every link is fixed. README, CHANGELOG, LICENSE and NOTICE stay as they are.

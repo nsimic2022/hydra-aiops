@@ -93,6 +93,7 @@ ${B}AI (HolmesGPT and the model)${N}
   hydra ai stop             stop every analysis now and free the model
   hydra ai pause            no new analyses (alerts are still stored and shown); running ones finish
   hydra ai start            resume after a pause (and start HolmesGPT and the model if they are down)
+  hydra ai parallel [n]     how many analyses run at once (1 on CPU, 2–8 on a GPU); the rest wait, Disaster first
   hydra ai full [on|off]    full analyses (on) — off = light mode
   hydra ai light [on|off]   light mode for tests: short analyses on a small model (off = full)
   hydra ai report [h|loadtest]  what the AI did, as a text file in logs/ (default: last 24 hours)
@@ -132,6 +133,7 @@ EOF
 ${B}Backup${N} (automatic before every update and every night; settings: BACKUP_* in .env)
   hydra backup              make a backup now
   hydra backup list         list backups
+  hydra backup verify [file]  check that a backup can be restored (read-only; the newest by default)
   hydra restore <file>      restore a backup (asks first; makes a backup of the current state)
 EOF
     ;;
@@ -296,7 +298,25 @@ cmd_ai() {
       say "Alerts that came while it was paused: Re-analyze on their card."
       return 0 ;;
     report) cmd_ai_report "${2:-}"; return $? ;;
-    *) die "Usage: hydra ai [status | stop | pause | start | light on|off | full on|off | report [hours|loadtest] | cloud | local]" ;;
+    parallel)
+      local n="${2:-}" now
+      now="$(env_val HOLMES_PORTAL_PARALLEL)"; now="${now:-2}"
+      if [[ -z "${n}" ]]; then
+        say "AI analyses at once: ${B}${now}${N} (HOLMES_PORTAL_PARALLEL). The others wait in the AI queue, Disaster first."
+        say "${D}Change: hydra ai parallel <1-8> — 1 for a model on CPU, 2–4 on a GPU server, up to 8 on a big one.${N}"
+        return 0
+      fi
+      [[ "${n}" =~ ^[1-8]$ ]] || die "Usage: hydra ai parallel <1-8>   (now: ${now})"
+      env_set HOLMES_PORTAL_PARALLEL "${n}"
+      if [[ "$(env_val AI_ENGINE)" == "ollama" && "$(env_val AI_MODE)" == "local" ]]; then
+        env_set OLLAMA_NUM_PARALLEL "${n}"     # the local model must take as many requests at once
+      fi
+      dc up -d --pull never --no-build >/dev/null 2>&1 || warn "restart failed — run: hydra update"
+      ok "AI analyses at once: ${now} → ${n}. Running ones were not stopped; the new number counts from the next one."
+      [[ "${n}" -gt 1 && "$(env_val AI_ENGINE)" == "ollama" && "$(env_val OLLAMA_GPU)" != "true" ]] \
+        && warn "On a CPU model, more at once makes each one slower — 1 is usually best."
+      return 0 ;;
+    *) die "Usage: hydra ai [status | stop | pause | start | parallel [n] | light on|off | full on|off | report [hours|loadtest] | cloud | local]" ;;
   esac
   if [[ "$(env_val AI_LIGHT)" == "on" ]]; then
     say "${Y}LIGHT AI mode is on (test): short analyses, $(env_val AI_LIGHT_STEPS) model calls at most. Full analyses: hydra ai light off${N}"

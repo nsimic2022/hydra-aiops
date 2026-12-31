@@ -841,8 +841,27 @@ list: `hydra backup list`; restore: `hydra restore <file>`. Settings: `BACKUP_*`
 | ClickHouse on a Storage server | **not included** — `clickhouse-backup` or a disk snapshot there |
 | Local LLM models | **not included** — `models/` (can also be downloaded again while online) |
 
+Every backup is **read back once** right after it is written (`hydra backup verify`): every archive inside is
+checked and the parts a restore needs must be there (`.env`, `secrets/`, certificates, the PostgreSQL dump). A
+backup that fails the check is reported as FAILED on SETTINGS → Backup. `hydra backup verify [file]` checks any
+backup by hand (read-only).
+
 The backup contains passwords: it is `chmod 600` in a root-only folder. Copy it regularly
 to a second place (another disk or server).
+
+### When the Hydra server fails (one server)
+Hydra keeps working through restarts on its own: every container restarts after a crash or a reboot
+(`restart: unless-stopped`) and has a health check, hydra-intake keeps every alert on disk until it is handed on,
+and Vector buffers on disk while ClickHouse is away. When the server itself is lost:
+
+1. A new machine with Docker and the same IP (or update DNS and `ZABBIX_SOURCE_CIDRS`).
+2. The Hydra folder (git clone, or the offline bundle) and the newest backup from the second place.
+3. `sudo ./install.sh 1` (it offers the values from the backup's `.env` once restored), then
+   `hydra restore <file>` and `hydra status`. Alerts Zabbix sent meanwhile come in through the Zabbix
+   sync within a minute (`hydra zabbix sync`).
+
+Practise it once on a test machine: `hydra backup verify` says the backup is complete, the drill says how long
+the restore takes on your hardware.
 
 ---
 

@@ -368,8 +368,9 @@ date_time_best_effort = true
 auth.strategy = "basic"
 auth.user = "hydra_writer"
 auth.password = "SECRET[hydra.clickhouse_writer_password]"
+# Alerts are few and INCIDENTS reads them from here: written within a second (logs wait up to 10 s)
 batch.max_events = 5000
-batch.timeout_secs = 10
+batch.timeout_secs = 1
 request.retry_attempts = 1000
 request.retry_initial_backoff_secs = 2
 request.retry_max_duration_secs = 60

@@ -1080,6 +1080,12 @@ collect_configuration() {
     if [[ ! ( "${ctx_default}" == "16384" && "${ctx_old}" == "32768" ) ]]; then ctx_default="${ctx_old}"; fi
   fi
   ask AI_MAX_CONTEXT "Max context tokens" "${ctx_default}" '^[0-9]+$'
+  # How many AI analyses run at once: a CPU model does one; a GPU server (vLLM, Ollama on GPU) 2–4
+  local par_default=2
+  [[ "${AI_MODE}" == "local" && "${AI_ENGINE}" == "ollama" && "${OLLAMA_GPU:-false}" != "true" ]] && par_default=1
+  par_default="$(env_get HOLMES_PORTAL_PARALLEL "${par_default}")"
+  hint "AI analyses at once: 1 for a CPU model; 2–4 with a GPU, up to 8 on a big one (later: hydra ai parallel <1-8>)."
+  ask HOLMES_PORTAL_PARALLEL "AI analyses at once (1-8)" "${par_default}" '^[1-8]$'
 
   # ---------------------------------------------------------------- ClickHouse
   section "Archive (ClickHouse)"
@@ -1499,6 +1505,8 @@ OLLAMA_MODEL=${OLLAMA_MODEL}
 OLLAMA_GPU=${OLLAMA_GPU}
 # Parallel Ollama requests (each gets its own context in RAM): CPU 1, GPU 4
 OLLAMA_NUM_PARALLEL=${ollama_parallel}
+# AI analyses (and chat questions) the portal runs at once: 1 on CPU, 2–4 with a GPU (hydra ai parallel)
+HOLMES_PORTAL_PARALLEL=${HOLMES_PORTAL_PARALLEL:-$(env_get HOLMES_PORTAL_PARALLEL 2)}
 
 # ClickHouse: CLICKHOUSE_MODE = external (Storage server) | local (container)
 CLICKHOUSE_MODE=${CLICKHOUSE_MODE}
@@ -1581,6 +1589,8 @@ ZABBIX_SYNC_SEVERITY=${keep_zbx_sync_sev}
 # Lowest Zabbix level the AI analyses (information | warning | average | high | disaster);
 # warning = Warning, Average, High and Disaster. Zabbix's action must send at least this level.
 AI_MIN_SEVERITY=$(env_get AI_MIN_SEVERITY warning)
+# Alert storm: the same alert on other hosts within this many seconds gets the first host's analysis (0 = off)
+AI_GROUP_SECONDS=$(env_get AI_GROUP_SECONDS 180)
 # hydra-intake: minutes without the portal taking an alert, then the "AI analysis FAILED" email
 INTAKE_ASK_GIVE_UP_MINUTES=$(env_get INTAKE_ASK_GIVE_UP_MINUTES 15)
 
@@ -2584,6 +2594,7 @@ option_update() {
   _env_add_missing LOG_ANOMALY_IGNORE "" "Records containing any of these words are never reported as unusual (comma separated)"
   _env_add_missing ALERT_DEDUP_MINUTES "15" "Alert storms: the same host is investigated at most once in this many minutes"
   _env_add_missing HYDRA_SUPERADMINS_GROUP "Hydra-SuperAdmins" "Super admins: Settings and the Users page (the installation admin is always one)"
+  _env_add_missing AI_GROUP_SECONDS "180" "Alert storm: the same alert on other hosts within this many seconds gets the first analysis (0 = off)"
   _env_add_missing AI_MIN_SEVERITY "warning" "Lowest Zabbix level the AI analyses (warning = Warning, Average, High, Disaster)"
   _env_add_missing INTAKE_ASK_GIVE_UP_MINUTES "15" "hydra-intake: minutes without the portal taking an alert before the AI analysis FAILED email"
   _env_add_missing HYDRA_2FA "off" "Two-factor sign-in (TOTP): off | admin (Settings) | all (everything)"

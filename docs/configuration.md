@@ -112,7 +112,7 @@ when option 1 rewrites the file. After editing `.env` by hand: `hydra update`.
 | `OLLAMA_GPU` | `true` / `false` | local Ollama: GPU or CPU only |
 | `OLLAMA_NUM_PARALLEL` | `1` (CPU) / `4` (GPU) | parallel requests; each one reserves the whole context in RAM |
 | `OLLAMA_FLASH_ATTENTION` / `OLLAMA_KV_CACHE_TYPE` | `1` / `q8_0` | less memory per request, faster on CPU; Ollama falls back by itself if a model cannot use them |
-| `HOLMES_PORTAL_PARALLEL` | — | optional: how many questions the portal sends to HolmesGPT at once (default from `OLLAMA_NUM_PARALLEL`, otherwise 2) |
+| `HOLMES_PORTAL_PARALLEL` | 1 (CPU) / 2 | how many AI analyses run at once, 1–8 (install asks; later `hydra ai parallel <n>`); the others wait in the AI queue — Disaster first, a person (chat, Re-analyze) next, then High, Average, Warning, load test last |
 | `ZABBIX_SYNC_MINUTES` | `1` | Hydra reads the open problems from Zabbix (read-only token) and catches up on missed problems, resolutions, ACK and suppress; `0` = only the SYNC button / `hydra zabbix sync` |
 | `ZABBIX_SYNC_SEVERITY` | `warning` | lowest Zabbix level that is synced — keep it the same as the condition of the "Hydra AI triage" action; change with `hydra zabbix level <level>` |
 | `AI_ALERT_MODE` | *(empty)* | automatic and manual alert analyses: `fast` (no planning phase — fewer, shorter steps) or `deep`; empty = `fast` on a local CPU model, `deep` otherwise |
@@ -253,6 +253,7 @@ copies are dropped — the main flow (ClickHouse) never waits for the SIEM.
 | `BACKUP_ON_UPDATE` | `true` | backup before every `hydra update` |
 | `BACKUP_CLICKHOUSE_LOGS` | `false` | also the `hydra.logs` table (can be several GB) |
 | `AI_MIN_SEVERITY` | `warning` | lowest Zabbix level the AI analyses: `warning` = Warning, Average, High and Disaster (`information` … `disaster`); the Zabbix action must send at least this level |
+| `AI_GROUP_SECONDS` | `180` | alert storm: the same alert (numbers ignored) on other hosts within this many seconds gets the first host's analysis with a note naming the hosts, instead of a new one; Re-analyze on a card still analyses that host alone; `0` = off; not for load test hosts |
 | `INTAKE_ASK_GIVE_UP_MINUTES` | `15` | hydra-intake: after this long without the portal taking an alert's AI question, the "AI analysis FAILED" email goes out |
 | `MEM_<SERVICE>` | see `docker-compose.yml` | memory limit per service, e.g. `MEM_CLICKHOUSE=8g`, `MEM_HOLMES=3g` (name: service in capitals, `-` → `_`) |
 
@@ -910,7 +911,7 @@ the investigation steps live: which tool runs, the exact query and a short resul
 
 | What | How |
 |---|---|
-| **Queue** | a local CPU model answers one question at a time (`OLLAMA_NUM_PARALLEL`); chat questions and Zabbix alerts wait in one queue, shown in the chat and the header (HOLMESGPT BUSY · N min · K WAITING). Manual: `HOLMES_PORTAL_PARALLEL` in `.env`. |
+| **Queue** | a local CPU model answers one question at a time (`OLLAMA_NUM_PARALLEL`); chat questions and Zabbix alerts wait in one queue, shown in the chat and the header (HOLMESGPT BUSY · N min · K WAITING). More at once (GPU): `hydra ai parallel <n>`. |
 | **STOP** | closes the connection; the portal also stops HolmesGPT (after the current model step). |
 | **MODE: FAST / DEEP** | `behavior_controls`: fast = no planning phase; deep = HolmesGPT plans first. Remembered in the browser. |
 | **Answer display** | Markdown (headings, lists, tables, code) is parsed into data and drawn as text only (no HTML from the AI is ever used); COPY buttons. |

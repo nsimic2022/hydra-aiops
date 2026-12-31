@@ -678,7 +678,7 @@ hydra test links
 A local CPU model answers **one question at a time**. Chat questions and Zabbix alerts wait in one
 queue ("Queued: HolmesGPT is answering another question …"), and the state is shown in the
 INVESTIGATION header (*HOLMESGPT BUSY · 3 min · 1 WAITING*). A long question can be stopped with
-**STOP**. Number of parallel questions: `HOLMES_PORTAL_PARALLEL` in `.env`.
+**STOP**. Number of parallel questions: `hydra ai parallel <1-8>` (`HOLMES_PORTAL_PARALLEL`).
 
 ### 35. The AI is very slow (local model on CPU)
 

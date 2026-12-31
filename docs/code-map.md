@@ -34,13 +34,13 @@ Zabbix ──webhook──► intake ──/internal/ask (API key)──► port
 | File | Lines | What it does | Uses | Used by |
 |---|---|---|---|---|
 | `server.py` | 74 | Hydra AIOps portal: starts the background loops and the HTTP server (the code is in the files next to this one). | checks, core, http_app, inventory_api, memory, skills_api, unusual, zabbix_sync | — |
-| `http_app.py` | 910 | The HTTP handler: the route tables (GET_ROUTES / POST_ROUTES), role checks (super admin, admin), the Origin check on every POST from the page, the API key for /internal/*, static files and the security headers. | ai_queue, alert_notify, core, holmes, host_history, incident_actions, incidents, inventory, inventory_api, light_mode, llm_relay, loadtest_gate, logs_api, memory, semantic, settings_api, skills_api, skills_store, unusual, users, zabbix_sync | server |
+| `http_app.py` | 939 | The HTTP handler: the route tables (GET_ROUTES / POST_ROUTES), role checks (super admin, admin), the Origin check on every POST from the page, the API key for /internal/*, static files and the security headers. | ai_queue, alert_notify, core, holmes, host_history, incident_actions, incidents, inventory, inventory_api, light_mode, llm_relay, loadtest_gate, logs_api, memory, semantic, settings_api, skills_api, skills_store, unusual, users, zabbix_sync | server |
 | `core.py` | 209 | Shared base of the portal: settings from the environment, Docker secrets, TLS with the internal CAs, HTTP/TCP probes, ClickHouse queries (always with {name:Type} parameters), user roles from Authelia's headers, and the status round (read it through snapshot(), never keep a copy). | — | ai_queue, ai_report, alert_notify, checks, holmes, host_history, http_app, incident_actions, incidents, inventory_api, llm_relay, loadtest_gate, logs_api, memory, server, settings_api, unusual, users, zabbix_events, zabbix_sync |
 | `checks.py` | 396 | Component checks and the status round every REFRESH_SECONDS: what /api/status answers (map, tiles, WEB cards, incidents). Checks change nothing; checks of other servers run at most once a minute. | ai_queue, core, incidents, inventory_api, light_mode, llm_relay, unusual, zabbix_sync | server, settings_api |
 | `incidents.py` | 355 | Open incidents: the last state of each Zabbix event in hydra.alert_events (however old), with the saved AI analysis, counts per Zabbix level, silent log sources (Log Source Alert), the 90-day search and saved reports. | core, log_anomaly, unusual | checks, http_app, incident_actions, settings_api, zabbix_sync |
-| `incident_actions.py` | 315 | Manual actions on an incident: Re-analyze (the same question as hydra-intake's), Stop, Dismiss (Hydra only; Zabbix is not changed), and the details the chat commands inc / an show. | ai_queue, core, holmes, host_history, incidents, inventory_api, light_mode, memory, skills_api | http_app, settings_api |
-| `ai_queue.py` | 243 | The AI queue: every HolmesGPT question (chat, Zabbix alert, test, Re-analyze) waits here for one of HOLMES_MAX_PARALLEL slots; it can always be stopped; the outcome per Zabbix event is remembered. | core | ai_report, checks, holmes, http_app, incident_actions, zabbix_sync |
-| `holmes.py` | 566 | Talking to HolmesGPT: Zabbix alerts (one analysis per host at a time, reused for ALERT_DEDUP_MINUTES), the SSE stream turned into short JSON lines for the chat, live progress, and plain-words reasons when an analysis fails. | ai_queue, core, light_mode | http_app, incident_actions |
+| `incident_actions.py` | 317 | Manual actions on an incident: Re-analyze (the same question as hydra-intake's), Stop, Dismiss (Hydra only; Zabbix is not changed), and the details the chat commands inc / an show. | ai_queue, core, holmes, host_history, incidents, inventory_api, light_mode, memory, skills_api | http_app, settings_api |
+| `ai_queue.py` | 307 | The AI queue: every HolmesGPT question (chat, Zabbix alert, test, Re-analyze) waits here for one of HOLMES_MAX_PARALLEL slots; it can always be stopped; the outcome per Zabbix event is remembered. | core | ai_report, checks, holmes, http_app, incident_actions, zabbix_sync |
+| `holmes.py` | 640 | Talking to HolmesGPT: Zabbix alerts (one analysis per host at a time, reused for ALERT_DEDUP_MINUTES), the SSE stream turned into short JSON lines for the chat, live progress, and plain-words reasons when an analysis fails. | ai_queue, core, light_mode | http_app, incident_actions |
 | `light_mode.py` | 91 | Light AI mode for tests (AI_LIGHT=on, "hydra ai light on"): a short alert question with the light skill. | — | ai_report, checks, holmes, http_app, incident_actions |
 | `host_history.py` | 225 | History of a host: what Hydra already saw on it, for every alert question (full and light mode). | core | ai_report, http_app, incident_actions |
 | `memory.py` | 293 | Ratings and the memory of earlier cases: stars and notes go to hydra.ai_ratings; for a new alert the earlier analyses of the same kind (and, with vectors, of a similar meaning) become hints for the AI — every analysis, rated or not; a rating only says how far to trust it (correct, wrong, not rated). | core, inventory_api, semantic | http_app, incident_actions, server |
@@ -264,6 +264,12 @@ The AI queue: every HolmesGPT question (chat, Zabbix alert, test, Re-analyze) wa
 | `_max_run_s` | Hard limit for ONE investigation (AI_MAX_RUN_MINUTES, default 30): after it the portal stops it, so a stuck question never keeps the model busy for hours. | — |
 | `alert_behavior` | Automatic / manual alert analyses: AI_ALERT_MODE fast (no planning phase: fewer, shorter steps) or deep. Default: fast on a local CPU model, deep otherwise. | http_app, incident_actions |
 | `_holmes_parallel` | How many portal questions may run at once. A local CPU model does one at a time (OLLAMA_NUM_PARALLEL), so the portal keeps the others in a queue and shows it clearly. | — |
+| `PrioritySlots` | HolmesGPT slots handed out by priority, then in arrival order (not "whoever wakes first"). | — |
+| `PrioritySlots.ticket` | A place in the line for this priority (lower = sooner). | — |
+| `PrioritySlots.acquire` | True = this ticket got a slot (it is the first in line and a slot is free). | — |
+| `PrioritySlots.cancel` | The caller stopped waiting: it leaves the line. | — |
+| `PrioritySlots.release` | Frees a slot; the first in line gets it. | — |
+| `priority` | The place of a question in the AI queue (lower = sooner). | http_app, incident_actions |
 | `new_ctl` | Control of one AI question: its HTTP response, 'client gone' / 'done' events, stop reason, start time. | http_app, incident_actions |
 | `stop_ctl` | Stops one question: closing the stream makes HolmesGPT stop after its current step, and HolmesGPT closing its model request makes Ollama/vLLM stop generating. | http_app, incident_actions, holmes, zabbix_sync |
 | `ask_register` | Puts a question into the AI queue (waiting) and returns its number. | http_app, holmes |
@@ -296,6 +302,11 @@ Talking to HolmesGPT: Zabbix alerts (one analysis per host at a time, reused for
 | `_holmes_collect` | One HolmesGPT investigation over the stream (so it CAN be stopped), answered as one JSON. | — |
 | `_stopped_answer` | Closed/suppressed in Zabbix → a normal answer (no "AI analysis FAILED" email). | — |
 | `no_answer` | True when HolmesGPT came back without any answer text (a small model that stopped or ran out of room). | http_app |
+| `_group_s` | How long after the first alert the same alert on other hosts joins it (AI_GROUP_SECONDS; 0 = off). | — |
+| `group_key` | The alert name without its numbers (interface, slot, values), lower case: what is 'the same alert'. | — |
+| `group_join` | The leading analysis this alert joins (another host, same alert, within AI_GROUP_SECONDS), or None: this alert leads its own group (and is analysed). | http_app |
+| `group_done` | The leading analysis ended: the alerts waiting on it get its answer. | http_app |
+| `group_answer` | Waits for the leading analysis of the group and returns it for this host, with a note. | http_app |
 | `forget_alert` | Drops a remembered analysis (an empty one must not be reused for the next alert of the host). | http_app |
 | `ask_for_alert` | One Zabbix alert → HolmesGPT through the queue: at most one analysis per host at a time, reused for ALERT_DEDUP_MINUTES. | http_app, incident_actions |
 | `_sse_events` | Reads SSE (event:/data:) line by line and returns (name, data). | — |

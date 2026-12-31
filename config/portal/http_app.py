@@ -29,6 +29,7 @@ from ai_queue import (
     ASK_QUEUE_MAX_S,
     ClientGone,
     HOLMES_MAX_PARALLEL,
+    priority,
     _HOLMES_SLOTS,
     _shutdown_resp,
     ai_paused,
@@ -57,6 +58,9 @@ from holmes import (
     ask_for_alert,
     ask_holmes_stream,
     forget_alert,
+    group_answer,
+    group_done,
+    group_join,
     no_answer,
     with_ai_state,
 )
@@ -605,12 +609,34 @@ class Handler(BaseHTTPRequestHandler):
         if "behavior_controls" not in body and alert_behavior():
             body["behavior_controls"] = alert_behavior()
         ctl = new_ctl()
+        # its place in the AI queue: Disaster first, load test alerts after the real ones
+        ctl["prio"] = priority(str(info.get("severity") or ""), loadtest=loadtest) if kind == "alert" else priority(person=True)
         if kind == "alert":
             # What Hydra prepared, for the page's AI timeline (never sent to HolmesGPT)
             ctl["stages"] = history_stages(hist, inventory_index().card_line(inv_host, inv_ip), st_skills, st_mem, light)
         sock = self.connection
 
         def run() -> tuple[int, dict[str, Any]]:
+            # Alert storm: the same alert on another host a moment ago → that analysis, not a new one
+            storm = kind == "alert" and not loadtest and bool(lt_name)
+            g = group_join(lt_name, inv_host or dedup, event) if storm else None
+            if g is not None:
+                print(f"[hydra-portal] {inv_host or event}: same alert as on {g['host']} a moment ago "
+                      f"(alert storm) — waiting for that analysis", flush=True)
+                code, result = group_answer(g, inv_host or dedup, ctl)
+                ctl["done"].set()
+                return code, (history_footer(result, hist) if code == 200 else result)
+            try:
+                code, result = run_one()
+            except Exception:
+                if storm:
+                    group_done(lt_name, inv_host or dedup, 500, {"error": "the leading analysis failed"})
+                raise
+            if storm:
+                group_done(lt_name, inv_host or dedup, code, result)
+            return code, result
+
+        def run_one() -> tuple[int, dict[str, Any]]:
             code, result = ask_for_alert(body, dedup, ctl, kind, event if event.isdigit() else "")
             if code == 200 and no_answer(result) and not ctl.get("stopped") and not result.get("hydra_same_event"):
                 # The model stopped without writing anything (small models do): ask once more
@@ -877,9 +903,10 @@ class Handler(BaseHTTPRequestHandler):
 
         me = ask_register("chat", (self.headers.get("Remote-User") or "").strip(), ctl)
         got = False
+        ticket = _HOLMES_SLOTS.ticket(priority(person=True))
         try:
             t_wait = time.time()
-            while not _HOLMES_SLOTS.acquire(timeout=3):
+            while not _HOLMES_SLOTS.acquire(ticket, timeout=3):
                 if ctl.get("stopped"):
                     emit({"type": "error", "error": f"Stopped while waiting: {ctl['stopped']}"})
                     return
@@ -902,6 +929,8 @@ class Handler(BaseHTTPRequestHandler):
             ask_finished(me)
             if got:
                 _HOLMES_SLOTS.release()
+            else:
+                _HOLMES_SLOTS.cancel(ticket)
 
     def _method_not_allowed(self) -> None:
         """PUT, DELETE, PATCH: not used by the portal → 405."""

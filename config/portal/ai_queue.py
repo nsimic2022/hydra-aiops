@@ -2,6 +2,8 @@
 HOLMES_MAX_PARALLEL slots; it can always be stopped; the outcome per Zabbix event is remembered."""
 from __future__ import annotations
 
+import heapq
+import itertools
 import re
 import select
 import socket
@@ -65,13 +67,75 @@ def _holmes_parallel() -> int:
     if not raw and AI_MODE == "local" and AI_ENGINE == "ollama":
         raw = ENV("OLLAMA_NUM_PARALLEL", "1")
     try:
-        return max(1, min(4, int(raw or "2")))
+        return max(1, min(8, int(raw or "2")))
     except ValueError:
         return 2
 
 
+class PrioritySlots:
+    """HolmesGPT slots handed out by priority, then in arrival order (not "whoever wakes first").
+
+    A caller takes a ticket once, then waits in short steps (so it can notice "stop"), and gives the
+    ticket back when it stops waiting. Lower number = sooner (priority())."""
+
+    def __init__(self, n: int) -> None:
+        self._free = n
+        self._cv = threading.Condition()
+        self._heap: list[tuple[int, int]] = []
+        self._seq = itertools.count()
+
+    def ticket(self, prio: int = 5) -> tuple[int, int]:
+
+        """A place in the line for this priority (lower = sooner)."""
+        t = (int(prio), next(self._seq))
+        with self._cv:
+            heapq.heappush(self._heap, t)
+        return t
+
+    def acquire(self, ticket: tuple[int, int], timeout: float) -> bool:
+        """True = this ticket got a slot (it is the first in line and a slot is free)."""
+        end = time.monotonic() + timeout
+        with self._cv:
+            while True:
+                if self._free > 0 and self._heap and self._heap[0] == ticket:
+                    heapq.heappop(self._heap)
+                    self._free -= 1
+                    self._cv.notify_all()
+                    return True
+                left = end - time.monotonic()
+                if left <= 0:
+                    return False
+                self._cv.wait(left)
+
+    def cancel(self, ticket: tuple[int, int]) -> None:
+        """The caller stopped waiting: it leaves the line."""
+        with self._cv:
+            if ticket in self._heap:
+                self._heap.remove(ticket)
+                heapq.heapify(self._heap)
+                self._cv.notify_all()
+
+    def release(self) -> None:
+
+        """Frees a slot; the first in line gets it."""
+        with self._cv:
+            self._free += 1
+            self._cv.notify_all()
+
+
+# Order in the AI queue: Disaster first; a person waiting (chat, Re-analyze) right after; then High,
+# Average, Warning, the rest; load test alerts after every real one.
+_LEVEL_PRIO = {"disaster": 0, "high": 2, "average": 3, "warning": 4}
+
+
+def priority(severity: str = "", person: bool = False, loadtest: bool = False) -> int:
+    """The place of a question in the AI queue (lower = sooner)."""
+    p = 1 if person else _LEVEL_PRIO.get((severity or "").strip().lower(), 5)
+    return p + (10 if loadtest else 0)
+
+
 HOLMES_MAX_PARALLEL = _holmes_parallel()
-_HOLMES_SLOTS = threading.Semaphore(HOLMES_MAX_PARALLEL)
+_HOLMES_SLOTS = PrioritySlots(HOLMES_MAX_PARALLEL)
 _ASK_LOCK = threading.Lock()
 _ASK_ACTIVE: dict[int, float] = {}    # question id → start (duration only, no content)
 _ASK_WAITING: dict[int, float] = {}

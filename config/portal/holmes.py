@@ -186,6 +186,77 @@ def no_answer(result: dict[str, Any]) -> bool:
     return not text or text.startswith(NO_ANSWER)
 
 
+# Alert storms: the SAME alert on many hosts at once (a switch, a site, a storage) is one cause.
+# The first host is analysed; the others within AI_GROUP_SECONDS get that analysis (with a note
+# naming the hosts), so a slow model is not busy 20 times with the same question.
+_GROUP_LOCK = threading.Lock()
+_GROUPS: dict[str, dict[str, Any]] = {}
+
+
+def _group_s() -> int:
+    """How long after the first alert the same alert on other hosts joins it (AI_GROUP_SECONDS; 0 = off)."""
+    try:
+        return max(0, int(ENV("AI_GROUP_SECONDS", "180") or 0))
+    except ValueError:
+        return 180
+
+
+def group_key(alert_name: str) -> str:
+    """The alert name without its numbers (interface, slot, values), lower case: what is 'the same alert'."""
+    return re.sub(r"\s+", " ", re.sub(r"\d+", "#", alert_name or "")).strip().lower()[:200]
+
+
+def group_join(alert_name: str, host: str, event: str) -> dict[str, Any] | None:
+    """The leading analysis this alert joins (another host, same alert, within AI_GROUP_SECONDS),
+    or None: this alert leads its own group (and is analysed)."""
+    window = _group_s()
+    key = group_key(alert_name)
+    if not window or not key or not host:
+        return None
+    now = time.time()
+    with _GROUP_LOCK:
+        for k in [k for k, g in _GROUPS.items() if now - g["since"] > max(window, 3600)]:
+            _GROUPS.pop(k, None)
+        g = _GROUPS.get(key)
+        if g and now - g["since"] <= window and g["host"] != host.lower():
+            if host.lower() not in g["members"]:
+                g["members"].append(host.lower())
+            return g
+        _GROUPS[key] = {"since": now, "host": host.lower(), "event": event, "members": [],
+                        "done": threading.Event(), "result": None}
+        return None
+
+
+def group_done(alert_name: str, host: str, code: int, result: dict[str, Any]) -> None:
+    """The leading analysis ended: the alerts waiting on it get its answer."""
+    with _GROUP_LOCK:
+        g = _GROUPS.get(group_key(alert_name))
+        if g and g["host"] == (host or "").lower():
+            g["result"] = (code, dict(result))
+            g["done"].set()
+
+
+def group_answer(g: dict[str, Any], host: str, ctl: dict[str, Any]) -> tuple[int, dict[str, Any]]:
+    """Waits for the leading analysis of the group and returns it for this host, with a note."""
+    while not g["done"].wait(2):
+        if ctl.get("stopped"):
+            return _stopped_answer(ctl, waiting=True)
+        if time.time() - g["since"] > ALERT_QUEUE_MAX_S:
+            return 503, {"error": "the leading analysis of this alert storm did not finish — triage this alert manually"}
+    code, res = g["result"]
+    if code != 200:
+        return code, dict(res)
+    others = [h for h in g["members"] if h != host.lower()]
+    note = (f"Alert storm: the same alert came from {len(g['members']) + 1} hosts within {_group_s() // 60 or 1} min "
+            f"({', '.join([g['host']] + others[:9])}{' …' if len(others) > 9 else ''}). "
+            f"Hydra analysed it once, on {g['host']} (event {g['event']}); that analysis is shown here. "
+            "Re-analyze on this card analyses this host on its own.")
+    out = dict(res)
+    out["analysis"] = note + "\n\n" + str(res.get("analysis") or "")
+    out["hydra_group"] = g["host"]
+    return code, out
+
+
 def forget_alert(key: str) -> None:
     """Drops a remembered analysis (an empty one must not be reused for the next alert of the host)."""
     with _ALERT_LOCK:
@@ -222,9 +293,10 @@ def ask_for_alert(payload: dict[str, Any], key: str, ctl: dict[str, Any], kind: 
         return ask_for_alert(payload, key, ctl, kind, event, what)
     me = ask_register(kind, what or key, ctl, event)
     got = False
+    ticket = _HOLMES_SLOTS.ticket(int(ctl.get("prio", 5)))
     try:
         t0 = time.time()
-        while not (got := _HOLMES_SLOTS.acquire(timeout=2)):
+        while not (got := _HOLMES_SLOTS.acquire(ticket, timeout=2)):
             if ctl.get("stopped"):
                 return _stopped_answer(ctl, waiting=True)
             if time.time() - t0 > ALERT_QUEUE_MAX_S:
@@ -264,6 +336,8 @@ def ask_for_alert(payload: dict[str, Any], key: str, ctl: dict[str, Any], kind: 
         ask_finished(me)
         if got:
             _HOLMES_SLOTS.release()
+        else:
+            _HOLMES_SLOTS.cancel(ticket)
         if key:
             with _ALERT_LOCK:
                 ev = _ALERT_RUNNING.pop(key, None)

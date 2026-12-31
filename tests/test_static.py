@@ -575,6 +575,59 @@ AI_MIN_SEVERITY=warning
         self.assertIn("(the AI analyses warning and above", out.stdout)
 
 
+class BackupVerify(unittest.TestCase):
+    """hydra backup verify: a good backup passes; a damaged or incomplete one is reported (read-only)."""
+
+    def make(self, t, pg=True, damage=False):
+        import tarfile, gzip
+        w = f"{t}/w"
+        os.makedirs(f"{w}/in/secrets")
+        open(f"{w}/in/.env", "w").write("HYDRA_DOMAIN=example.lan\n")
+        open(f"{w}/in/secrets/holmes_api_key", "w").write("x")
+        with tarfile.open(f"{w}/files.tar.gz", "w:gz") as tf:
+            tf.add(f"{w}/in/.env", ".env")
+            tf.add(f"{w}/in/secrets", "secrets")
+        if pg:
+            with gzip.open(f"{w}/postgres.sql.gz", "wt") as fh:
+                fh.write("--\n-- PostgreSQL database cluster dump\n--\n")
+        open(f"{w}/MANIFEST", "w").write("created=2026-12-31T00:00:00Z\nhydra_version=abc\nskipped=\n")
+        out = f"{t}/b/hydra-backup-20261231-000000.tar.gz"
+        os.makedirs(f"{t}/b", exist_ok=True)
+        with tarfile.open(out, "w:gz") as tf:
+            for n in ("files.tar.gz", "MANIFEST") + (("postgres.sql.gz",) if pg else ()):
+                tf.add(f"{w}/{n}", n)
+        if damage:
+            with open(out, "r+b") as fh:
+                fh.seek(40)
+                fh.write(b"\0" * 64)
+        return out
+
+    def run_verify(self, t):
+        fn = re.search(r"(?ms)^do_verify\(\) \{.*?^\}", read("backup.sh")).group(0)
+        script = ('say(){ echo "$*"; }; ok(){ echo "OK $*"; }; warn(){ echo "WARN $*"; }; die(){ echo "DIE $*"; exit 1; }\n'
+                  f'BACKUP_DIR={t}/b\n' + fn + "\ndo_verify\n")
+        return subprocess.run(["bash", "-c", script], capture_output=True, text=True, timeout=60)
+
+    def test_good_backup(self):
+        with tempfile.TemporaryDirectory() as t:
+            self.make(t)
+            out = self.run_verify(t)
+        self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
+        self.assertIn("Usable for a restore", out.stdout)
+
+    def test_missing_postgres_and_damage(self):
+        with tempfile.TemporaryDirectory() as t:
+            self.make(t, pg=False)
+            out = self.run_verify(t)
+            self.assertNotEqual(out.returncode, 0)
+            self.assertIn("no PostgreSQL dump", out.stdout)
+        with tempfile.TemporaryDirectory() as t:
+            self.make(t, damage=True)
+            out = self.run_verify(t)
+            self.assertNotEqual(out.returncode, 0)
+            self.assertIn("WARN", out.stdout)
+
+
 class RetiredKeepCleanup(unittest.TestCase):
     """The one-time cleanup of Keep (install.sh): archive first, then only what is provably Hydra's;
     the old webhook key goes only when zabbix_webhook_key holds the same value."""

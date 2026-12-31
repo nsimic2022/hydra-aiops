@@ -18,6 +18,7 @@ from light_mode import light_on, light_question, mark as light_mark
 
 from ai_queue import (
     HOLMES_MAX_PARALLEL,
+    priority,
     _AI_RESULT,
     _ASK_ACTIVE,
     _ASK_INFO,
@@ -131,6 +132,7 @@ def reanalyze(event: str, who: str, skill: str = "") -> dict[str, Any]:
 
     def run() -> None:
         ctl = new_ctl()
+        ctl["prio"] = priority(person=True)   # a person asked for it: right after Disaster alerts
         threading.Thread(target=watchdog, args=(ctl,), name="reanalyze-guard", daemon=True).start()
         light = light_on()
         hist = history_facts(event, d["host"], d["name"])

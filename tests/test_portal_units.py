@@ -1074,3 +1074,71 @@ class EmailTextAndNoAnswer(unittest.TestCase):
         self.assertIn("a new load test is running — nothing cleaned", fin)
         purge = cli[cli.index("lt_purge() {"):cli.index("lt_leftovers() {")]
         self.assertNotIn("ai-report-loadtest-*.txt; do", purge, "the reports in logs/ are kept")
+
+
+class AiQueueOrderAndStorms(unittest.TestCase):
+    """The AI queue: Disaster first, a person next, load test last; an alert storm is analysed once."""
+
+    def test_priority_order(self):
+        from ai_queue import priority
+        self.assertEqual([priority("disaster"), priority(person=True), priority("high"), priority("average"),
+                          priority("warning"), priority("information")], [0, 1, 2, 3, 4, 5])
+        self.assertGreater(priority("disaster", loadtest=True), priority("warning"), "load test after every real alert")
+
+    def test_slots_go_by_priority_then_arrival(self):
+        from ai_queue import PrioritySlots
+        slots = PrioritySlots(1)
+        first = slots.ticket(4)
+        self.assertTrue(slots.acquire(first, 0.1))
+        order: list[str] = []
+        warning, disaster, warning2 = slots.ticket(4), slots.ticket(0), slots.ticket(4)
+
+        def wait(name, t):
+            while not slots.acquire(t, 0.05):
+                pass
+            order.append(name)
+            time.sleep(0.02)
+            slots.release()
+        threads = [threading.Thread(target=wait, args=a) for a in (("warning", warning), ("disaster", disaster), ("warning2", warning2))]
+        for th in threads:
+            th.start()
+        time.sleep(0.1)
+        slots.release()
+        for th in threads:
+            th.join(5)
+        self.assertEqual(order, ["disaster", "warning", "warning2"])
+
+    def test_cancelled_ticket_leaves_the_line(self):
+        from ai_queue import PrioritySlots
+        slots = PrioritySlots(1)
+        gone, next_one = slots.ticket(0), slots.ticket(4)
+        slots.cancel(gone)
+        self.assertTrue(slots.acquire(next_one, 0.1), "a caller who gave up does not block the others")
+
+    def test_storm_is_analysed_once(self):
+        import holmes
+        holmes._GROUPS.clear()
+        with mock.patch.dict(os.environ, {"AI_GROUP_SECONDS": "180"}):
+            self.assertEqual(holmes.group_key("Interface Gi1/0/24 down"), holmes.group_key("Interface Gi1/0/7 down"))
+            self.assertIsNone(holmes.group_join("ICMP ping lost", "sw-01", "100"), "the first host leads")
+            g = holmes.group_join("ICMP ping lost", "sw-02", "101")
+            self.assertIsNotNone(g)
+            self.assertIsNone(holmes.group_join("ICMP ping lost", "sw-01", "102"), "the leader's own next alert is its own")
+            holmes._GROUPS.clear()
+            self.assertIsNone(holmes.group_join("ICMP ping lost", "sw-01", "100"))
+            g = holmes.group_join("ICMP ping lost", "sw-02", "101")
+            holmes.group_join("ICMP ping lost", "sw-03", "103")
+            holmes.group_done("ICMP ping lost", "sw-01", 200, {"analysis": "Uplink of rack A3 is down."})
+            code, res = holmes.group_answer(g, "sw-02", {})
+        self.assertEqual(code, 200)
+        self.assertIn("Alert storm: the same alert came from 3 hosts", res["analysis"])
+        self.assertIn("sw-01 (event 100)", res["analysis"])
+        self.assertIn("Uplink of rack A3 is down.", res["analysis"])
+        self.assertEqual(res["hydra_group"], "sw-01")
+
+    def test_storm_grouping_can_be_turned_off(self):
+        import holmes
+        holmes._GROUPS.clear()
+        with mock.patch.dict(os.environ, {"AI_GROUP_SECONDS": "0"}):
+            holmes.group_join("ICMP ping lost", "sw-01", "100")
+            self.assertIsNone(holmes.group_join("ICMP ping lost", "sw-02", "101"))
