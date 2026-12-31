@@ -27,9 +27,18 @@ class Fake(BaseHTTPRequestHandler):
     """Answers like the portal (/internal/ask) and Vector (/); records every body."""
     got: list[tuple[str, dict]] = []
     ask_code = 202
+    status = "done"          # what /internal/ask/status says about a taken alert
 
     def log_message(self, *a):
         return
+
+    def do_GET(self):  # noqa: N802
+        Fake.got.append((self.path.split("?")[0], {}, dict(self.headers)))
+        body = json.dumps({"state": Fake.status}).encode()
+        self.send_response(200 if self.path.startswith("/internal/ask/status") else 404)
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
 
     def do_POST(self):  # noqa: N802
         body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
@@ -83,6 +92,7 @@ class Intake(unittest.TestCase):
     def setUp(self):
         Fake.got.clear()
         Fake.ask_code = 202
+        Fake.status = "done"
         with self.m._DB_LOCK:
             self.m.db().execute("DELETE FROM jobs")
             self.m.db().execute("DELETE FROM events")
@@ -96,20 +106,23 @@ class Intake(unittest.TestCase):
         except urllib.error.HTTPError as e:
             return e.code, json.loads(e.read())
 
-    def drain(self):
-        """Runs every job that is due, as the workers would (no threads in the test)."""
-        for _ in range(20):
+    def drain(self, passes=20):
+        """Runs every job that is due, as the workers would (no threads in the test); passes=1: each job once."""
+        for _ in range(passes):
             with self.m._DB_LOCK:
                 jobs = self.m.db().execute("SELECT id, kind, body, created FROM jobs WHERE due<=?", (time.time(),)).fetchall()
             if not jobs:
                 return
             for jid, kind, raw, created in jobs:
-                done = self.m.run_job(kind, json.loads(raw), time.time() - created)
+                body = json.loads(raw)
+                done = self.m.run_job(kind, body, time.time() - created)
                 with self.m._DB_LOCK:
                     if done:
                         self.m.db().execute("DELETE FROM jobs WHERE id=?", (jid,))
-                    else:
-                        self.m.db().execute("UPDATE jobs SET due=? WHERE id=?", (time.time() + 3600, jid))
+                    else:   # as the worker: the body is saved; a status check is due at once here, a retry later
+                        soon = body.pop("_due_in", None)
+                        self.m.db().execute("UPDATE jobs SET due=?, body=? WHERE id=?",
+                                            (time.time() + (0 if soon else 3600), json.dumps(body), jid))
 
     def asks(self):
         return [b for p, b, _h in Fake.got if p == "/internal/ask"]
@@ -198,6 +211,43 @@ class Intake(unittest.TestCase):
         self.assertIn("Zabbix event: 2001", text)
         with self.m._DB_LOCK:
             self.assertEqual(self.m.db().execute("SELECT COUNT(*) FROM jobs").fetchone()[0], 0)
+
+    def test_a_taken_alert_waits_until_the_portal_finished_it(self):
+        """Audit P5-05: intake forgot an alert as soon as the portal answered 202, so a portal restart lost the
+        analysis and its email. Now the job stays until the portal says "done"; "unknown" (the portal restarted)
+        hands it over again; no result long after it was taken = the FAILED email."""
+        def ask_jobs():
+            with self.m._DB_LOCK:
+                return self.m.db().execute("SELECT body FROM jobs WHERE kind='ask'").fetchall()
+        Fake.status = "accepted"
+        self.post(problem(eid="5001"))
+        self.drain(1)
+        self.assertEqual(len(self.asks()), 1)
+        self.assertEqual(len(ask_jobs()), 1, "kept while the portal is still working on it")
+        self.assertIn("accepted_at", json.loads(ask_jobs()[0][0]))
+        Fake.status = "unknown"                                  # the portal restarted and lost it
+        with self.m._DB_LOCK:
+            self.m.db().execute("UPDATE jobs SET due=0")
+        self.drain(1)
+        self.assertEqual(len(self.asks()), 2, "handed over again after a portal restart")
+        Fake.status = "done"
+        with self.m._DB_LOCK:
+            self.m.db().execute("UPDATE jobs SET due=0")
+        self.drain(1)
+        self.assertEqual(ask_jobs(), [], "forgotten only once the portal finished it")
+        # taken, but no result for longer than INTAKE_RESULT_WAIT_MINUTES: the FAILED email
+        Fake.status = "accepted"
+        self.post(problem(eid="5002"))
+        self.drain(1)
+        with self.m._DB_LOCK:
+            raw = self.m.db().execute("SELECT id, body FROM jobs WHERE kind='ask'").fetchone()
+            body = json.loads(raw[1])
+            body["accepted_at"] -= self.m.RESULT_WAIT + 60
+            self.m.db().execute("UPDATE jobs SET due=0, body=? WHERE id=?", (json.dumps(body), raw[0]))
+        with mock.patch.object(sys.modules["alert_notify"], "send_email") as send:
+            self.drain(1)
+        self.assertIn("(AI analysis FAILED)", send.call_args[0][1])
+        self.assertEqual(ask_jobs(), [])
 
     def test_jobs_survive_a_restart(self):
         Fake.ask_code = 503

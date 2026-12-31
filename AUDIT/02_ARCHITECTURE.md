@@ -42,7 +42,7 @@ Status: **[OK]** consistent · **[RIZIK]** inconsistent in a way that can mislea
 - **Status:** [GREŠKA]
 - **Location:** `docs/modules/intake.md:19`; code `config/portal/http_app.py:686-702`, `config/intake/intake.py:213,241`
 - **Evidence:** intake deletes the job when the portal answers 202. The portal then runs the analysis in a daemon thread from memory, so a portal restart loses the queued analyses and their emails (03_SECURITY P5-05).
-- **Fix:** fix the code (intake keeps the job until the portal reports it finished). Until then, correct the sentence.
+- **Fix:** done. Intake now keeps the job until the portal reports it finished (P5-05), and the sentence describes that.
 
 ### A-05 README security table overstates two measures
 - **Status:** [GREŠKA]

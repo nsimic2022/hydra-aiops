@@ -34,12 +34,12 @@ Zabbix ──webhook──► intake ──/internal/ask (API key)──► port
 | File | Lines | What it does | Uses | Used by |
 |---|---|---|---|---|
 | `server.py` | 74 | Hydra AIOps portal: starts the background loops and the HTTP server (the code is in the files next to this one). | checks, core, http_app, inventory_api, memory, skills_api, unusual, zabbix_sync | — |
-| `http_app.py` | 962 | The HTTP handler: the route tables (GET_ROUTES / POST_ROUTES), role checks (super admin, admin), the Origin check on every POST from the page, the API key for /internal/*, static files and the security headers. | ai_queue, alert_notify, core, holmes, host_history, incident_actions, incidents, inventory, inventory_api, light_mode, llm_relay, loadtest_gate, logs_api, memory, notify, semantic, settings_api, skills_api, skills_store, unusual, users, zabbix_sync | server |
+| `http_app.py` | 1006 | The HTTP handler: the route tables (GET_ROUTES / POST_ROUTES), role checks (super admin, admin), the Origin check on every POST from the page, the API key for /internal/*, static files and the security headers. | ai_queue, alert_notify, core, holmes, host_history, incident_actions, incidents, inventory, inventory_api, light_mode, llm_relay, loadtest_gate, logs_api, memory, notify, semantic, settings_api, skills_api, skills_store, unusual, users, zabbix_sync | server |
 | `core.py` | 209 | Shared base of the portal: settings from the environment, Docker secrets, TLS with the internal CAs, HTTP/TCP probes, ClickHouse queries (always with {name:Type} parameters), user roles from Authelia's headers, and the status round (read it through snapshot(), never keep a copy). | — | ai_queue, ai_report, alert_notify, checks, holmes, host_history, http_app, incident_actions, incidents, inventory_api, llm_relay, loadtest_gate, logs_api, memory, notify, server, settings_api, unusual, users, zabbix_events, zabbix_sync |
 | `checks.py` | 401 | Component checks and the status round every REFRESH_SECONDS: what /api/status answers (map, tiles, PIPELINE cards, incidents). Checks change nothing; checks of other servers run at most once a minute. | ai_queue, alert_notify, core, incidents, inventory_api, light_mode, llm_relay, unusual, zabbix_sync | server, settings_api |
 | `incidents.py` | 356 | Open incidents: the last state of each Zabbix event in hydra.alert_events (however old), with the saved AI analysis, counts per Zabbix level, silent log sources (Log Source Alert), the 90-day search and saved reports. | core, log_anomaly, unusual | checks, http_app, incident_actions, settings_api, zabbix_sync |
 | `incident_actions.py` | 317 | Manual actions on an incident: Re-analyze (the same question as hydra-intake's), Stop, Dismiss (Hydra only; Zabbix is not changed), and the details the chat commands inc / an show. | ai_queue, core, holmes, host_history, incidents, inventory_api, light_mode, memory, skills_api | http_app, settings_api |
-| `ai_queue.py` | 307 | The AI queue: every HolmesGPT question (chat, Zabbix alert, test, Re-analyze) waits here for one of HOLMES_MAX_PARALLEL slots; it can always be stopped; the outcome per Zabbix event is remembered. | core | ai_report, checks, holmes, http_app, incident_actions, zabbix_sync |
+| `ai_queue.py` | 332 | The AI queue: every HolmesGPT question (chat, Zabbix alert, test, Re-analyze) waits here for one of HOLMES_MAX_PARALLEL slots; it can always be stopped; the outcome per Zabbix event is remembered. | core | ai_report, checks, holmes, http_app, incident_actions, zabbix_sync |
 | `holmes.py` | 647 | Talking to HolmesGPT: Zabbix alerts (one analysis per host at a time, reused for ALERT_DEDUP_MINUTES), the SSE stream turned into short JSON lines for the chat, live progress, and plain-words reasons when an analysis fails. | ai_queue, core, light_mode | http_app, incident_actions |
 | `light_mode.py` | 91 | Light AI mode for tests (AI_LIGHT=on, "hydra ai light on"): a short alert question with the light skill. | — | ai_report, checks, holmes, http_app, incident_actions |
 | `host_history.py` | 225 | History of a host: what Hydra already saw on it, for every alert question (full and light mode). | core | ai_report, http_app, incident_actions |
@@ -79,6 +79,7 @@ Authelia also blocks them from browsers. Super-admin paths are checked by Authel
 | GET | `/api/users` | `users_list()` | Settings → Users: the accounts and their roles (super admins). |
 | GET | `/healthz` | — | Liveness check for Docker and diag: 'ok'. |
 | GET | `/internal/ai` | — | The AI questions running and waiting (hydra ai; needs the HolmesGPT API key). |
+| GET | `/internal/ask/status` | `_qs()`, `alert_ask_state()`, `read_secret()` | hydra-intake: is the alert it handed over finished? accepted \| done \| unknown (needs the HolmesGPT API key). After a portal restart an event is "unknown" here unless its AI report is already stored (then "done"). |
 | GET | `/internal/llm/v1/models` | `read_secret()` | Cloud AI relay (test phase, AI_CLOUD=on): HolmesGPT's model calls go to the cloud through the request brake. |
 | GET | `/api/incidents/search` | `_qs()`, `incident_report()`, `incidents_search()`, `logs_host()` | LOGS table and one machine's details, the 90-day incident search, a saved AI report. |
 | GET | `/api/incident/report` | `_qs()`, `incident_report()`, `incidents_search()`, `logs_host()` | LOGS table and one machine's details, the 90-day incident search, a saved AI report. |
@@ -130,6 +131,8 @@ The HTTP handler: the route tables (GET_ROUTES / POST_ROUTES), role checks (supe
 
 | Name | What it does | Used in |
 |---|---|---|
+| `alert_ask_state` | accepted \| done \| unknown for hydra-intake. Not seen since this portal started, but its AI report was stored in the last day = done (the analysis finished before a restart), so intake does not ask a second time. | — |
+| `_tracked` | The background work of an accepted alert; whatever happens, the event is "done" for hydra-intake afterwards (the report and the email, or the FAILED email, were sent by fn). | — |
 | `Handler` | The portal's HTTP handler: route tables, role and Origin checks, static files, security headers. | server |
 | `Handler.log_message` | Access log: only answers with an error (4xx, 5xx). | — |
 | `Handler._send` | Sends an answer with the security headers (CSP and others) on every response. | — |
@@ -142,6 +145,7 @@ The HTTP handler: the route tables (GET_ROUTES / POST_ROUTES), role checks (supe
 | `Handler._get_api_settings_skill` | One skill for the editor, its saved versions, or one version (super admins). | — |
 | `Handler._get_api_users` | Settings → Users: the accounts and their roles (super admins). | — |
 | `Handler._get_healthz` | Liveness check for Docker and diag: 'ok'. | — |
+| `Handler._get_internal_ask_status` | hydra-intake: is the alert it handed over finished? accepted \| done \| unknown (needs the HolmesGPT API key). After a portal restart an event is "unknown" here unless its AI report is already stored (then "done"). | — |
 | `Handler._get_internal_ai` | The AI questions running and waiting (hydra ai; needs the HolmesGPT API key). | — |
 | `Handler._get_api_logs` | LOGS table and one machine's details, the 90-day incident search, a saved AI report. | — |
 | `Handler._get_api_incident_ai` | What the AI did for one incident: Hydra's stages, the model's steps and tools with times (AI timeline). | — |
@@ -201,7 +205,7 @@ Shared base of the portal: settings from the environment, Docker secrets, TLS wi
 | `_groups` | Authelia (through Traefik) sends the user's groups; the client cannot fake them. | — |
 | `is_superadmin` | Super admins: Settings and the Users page. | http_app |
 | `is_admin` | Administrators (Dismiss …); a super admin is also an administrator. | http_app |
-| `_ch_query` | SELECT as hydra_ro. Values typed by people go ONLY through params ({name:Type} in the SQL, sent as param_<name>), never into the SQL text. | incidents, incident_actions, host_history, memory, inventory_api, unusual, logs_api, zabbix_sync, notify, ai_report |
+| `_ch_query` | SELECT as hydra_ro. Values typed by people go ONLY through params ({name:Type} in the SQL, sent as param_<name>), never into the SQL text. | http_app, incidents, incident_actions, host_history, memory, inventory_api, unusual, logs_api, zabbix_sync, notify, ai_report |
 | `_utc` | lastReceived as the media type sends it (YYYY.MM.DD HH:MM:SS); Hydra stores UTC. | zabbix_sync |
 
 ### `checks.py`
@@ -293,6 +297,8 @@ The AI queue: every HolmesGPT question (chat, Zabbix alert, test, Re-analyze) wa
 | `behavior_for` | Fast = no planning phase (TodoWrite); deep = with planning. | holmes |
 | `ClientGone` | The user stopped (STOP button or closed page). | http_app, holmes |
 | `_shutdown_resp` | Stops reading the answer from another thread (the user clicked STOP). | http_app |
+| `async_mark` | Remember where an accepted alert stands; finished ones are kept 6 h for intake to see. | http_app |
+| `async_state` | accepted (in the queue or running) \| done \| unknown (not seen since the portal started). | http_app |
 
 ### `holmes.py`
 
@@ -671,7 +677,7 @@ Cloud AI relay (TEST phase only): HolmesGPT → portal → a cloud LLM, with a b
 | `_int` | A whole-number setting (at least 1). | inventory |
 | `slot` | Waits for a free request slot. Returns "" when the call may go, or why it may not (daily limit / waited too long). | — |
 | `retry_after` | How long the cloud asks to wait after a 429: the Retry-After header or Gemini's "retryDelay": "17s". | — |
-| `state` | For /api/status and hydra ai: on/off, model, requests in the last minute / day, counters. | core, incidents, ai_queue, holmes, skills_store |
+| `state` | For /api/status and hydra ai: on/off, model, requests in the last minute / day, counters. | http_app, core, incidents, ai_queue, holmes, skills_store |
 | `forward` | Sends one model request to the cloud and passes the answer (also a stream) back unchanged. | http_app |
 | `_error` | An OpenAI-style error answer (LiteLLM shows the message). | — |
 

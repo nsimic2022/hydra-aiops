@@ -17,8 +17,10 @@ Zabbix media type ──HTTPS──► Traefik (Zabbix IPs only) ──► intak
 
 1. It checks the webhook key and answers **202 at once**, so Zabbix never waits. The message is written to disk
    before the answer, so a restart of intake, or a portal that is away, loses nothing: the job waits on disk.
-   **Known gap (audit P5-05):** once the portal has taken an alert (HTTP 202), intake forgets it. The analysis
-   then waits in the portal's memory, so a portal restart in that time loses the analysis and its email.
+   The job also stays **after the portal has taken the alert** (HTTP 202). Intake asks the portal every minute
+   whether it is finished (`/internal/ask/status`). If the portal restarted and no longer knows the alert, intake
+   hands it over again; if its AI report is already stored, it counts as finished, so it is not analysed twice.
+   No result `INTAKE_RESULT_WAIT_MINUTES` (90) after the portal took it means the FAILED email.
 2. **Exact repeats are dropped**: the same event in the same state (status, update, ACK, level). An older media
    type sends every message to two addresses; it is kept once.
 3. **Every state change is archived** in `hydra.alert_events` through Vector (problem, update, recovery). That

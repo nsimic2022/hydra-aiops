@@ -1863,6 +1863,36 @@
   },
   {
    "answer": {
+    "event": "401",
+    "state": "unknown"
+   },
+   "status": 200,
+   "step": "GET /internal/ask/status?event=401 [super]"
+  },
+  {
+   "answer": {
+    "event": "999999",
+    "state": "unknown"
+   },
+   "status": 200,
+   "step": "GET /internal/ask/status?event=999999 [super]"
+  },
+  {
+   "answer": {
+    "error": "event is a Zabbix event ID"
+   },
+   "status": 400,
+   "step": "GET /internal/ask/status?event=x [super]"
+  },
+  {
+   "answer": {
+    "error": "API key required"
+   },
+   "status": 401,
+   "step": "GET /internal/ask/status?event=401 [super]"
+  },
+  {
+   "answer": {
     "bytes_sha1": "da39a3ee5e6b",
     "content_type": "",
     "location": "/#settings"

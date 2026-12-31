@@ -3,6 +3,9 @@
 ## Unreleased
 
 **Audit fixes (AUDIT/03_SECURITY.md)**
+- P5-05: hydra-intake keeps an alert until the portal reports it finished (`/internal/ask/status`): after a portal
+  restart it is handed over again (or counted finished when its AI report is stored); no result after
+  `INTAKE_RESULT_WAIT_MINUTES` (90) = the FAILED email. A portal restart no longer loses alerts.
 - P3-16: a control or line-separator character in an alert name or host no longer stops the email (headers are
   cleaned).
 - P5-06: alert-storm grouping no longer orphans the waiting alerts when the leading analysis outlives

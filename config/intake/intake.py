@@ -29,6 +29,7 @@ import sys
 import threading
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any
@@ -42,6 +43,10 @@ PORT = int(ENV("INTAKE_PORT", "8090") or 8090)
 DATA = ENV("INTAKE_DATA_DIR", "/data")
 PORTAL = ENV("PORTAL_URL", "http://portal:8080").rstrip("/")
 GIVE_UP = float(ENV("INTAKE_ASK_GIVE_UP_MINUTES", "15") or 15) * 60
+# After the portal took an alert (202): how long intake waits for "done" before the FAILED email. Longer than the
+# portal's own limits (queue 45 min + a run of AI_MAX_RUN_MINUTES), so it fires only when something is stuck.
+RESULT_WAIT = float(ENV("INTAKE_RESULT_WAIT_MINUTES", "90") or 90) * 60
+CHECK_EVERY = 60                      # seconds between two "is it finished?" questions to the portal
 ARCHIVE_GIVE_UP = 24 * 3600
 KEEP_DAYS = int(ENV("INTAKE_KEEP_DAYS", "30") or 30)
 MAX_BODY = 256 * 1024
@@ -183,12 +188,23 @@ def post_ask(body: dict[str, str]) -> int:
         return exc.code
 
 
+def ask_status(event: str) -> str:
+    """The portal's answer for an alert it took: accepted | done | unknown, or "error" when it cannot be asked."""
+    req = urllib.request.Request(f"{PORTAL}/internal/ask/status?event={urllib.parse.quote(event)}",
+                                 headers={"X-API-Key": read_secret("holmes_api_key")})
+    try:
+        with urllib.request.urlopen(req, timeout=15) as resp:
+            return str(json.loads(resp.read(4096) or b"{}").get("state") or "error")
+    except (OSError, ValueError):
+        return "error"
+
+
 def failed_email(info: dict[str, str], why: str) -> None:
     loadtest = is_loadtest(info["host"], info["environment"])
     subject, text = message(info, None, loadtest)
 
     def logged(ok: bool, detail: str) -> None:
-        log(f"event {info['event']} ({info['host']}): the portal did not take it ({why}) — "
+        log(f"event {info['event']} ({info['host']}): no AI analysis ({why}) — "
             + ("FAILED email sent" if ok else f"the FAILED email was not sent: {detail}"))
     send_retrying(recipients(loadtest), subject, text, logged)
 
@@ -204,6 +220,21 @@ def run_job(kind: str, body: dict[str, Any], age: float) -> bool:
                 log(f"event {body.get('zabbix_event_id')}: Vector did not take it for a day — dropped ({exc})")
                 return True
             return False
+    event = str(body.get("body", {}).get("hydra_event") or "")
+    if body.get("accepted_at"):
+        # the portal took it: the job stays until the portal says "done" (a portal restart loses nothing; audit P5-05)
+        state = ask_status(event)
+        if state == "done":
+            return True
+        if state == "unknown":
+            log(f"event {event}: the portal no longer knows it (restarted?) — handing it over again")
+            body.pop("accepted_at", None)
+        else:                                      # accepted (still working) or the portal cannot be asked
+            if time.time() - float(body["accepted_at"]) > RESULT_WAIT:
+                failed_email(body["info"], f"no result from the portal {int(RESULT_WAIT // 60)} min after it took the alert")
+                return True
+            body["_due_in"] = CHECK_EVERY
+            return False
     try:
         code = post_ask(body["body"])
     except OSError as exc:
@@ -211,7 +242,11 @@ def run_job(kind: str, body: dict[str, Any], age: float) -> bool:
     else:
         why = f"HTTP {code}"
     if 200 <= code < 300:
-        return True
+        if not event:
+            return True
+        body["accepted_at"] = time.time()
+        body["_due_in"] = CHECK_EVERY
+        return False
     if code in (400, 401, 403, 413):
         failed_email(body["info"], why)       # will never work: tell people now
         return True
@@ -231,8 +266,9 @@ def worker(kind: str) -> None:
             _WAKE.clear()
             continue
         jid, raw, tries, created = job
+        body = json.loads(raw)
         try:
-            done = run_job(kind, json.loads(raw), time.time() - created)
+            done = run_job(kind, body, time.time() - created)
         except Exception as exc:  # noqa: BLE001 — a broken job must not stop the worker
             log(f"{kind} job {jid}: {exc!r} — dropped")
             done = True
@@ -240,8 +276,9 @@ def worker(kind: str) -> None:
             if done:
                 db().execute("DELETE FROM jobs WHERE id=?", (jid,))
             else:
-                db().execute("UPDATE jobs SET tries=tries+1, due=? WHERE id=?",
-                             (time.time() + min(60, 5 * 2 ** min(tries, 4)), jid))
+                wait = body.pop("_due_in", None) or min(60, 5 * 2 ** min(tries, 4))
+                db().execute("UPDATE jobs SET tries=tries+1, due=?, body=? WHERE id=?",
+                             (time.time() + wait, json.dumps(body, ensure_ascii=False), jid))
 
 
 def housekeeping() -> None:

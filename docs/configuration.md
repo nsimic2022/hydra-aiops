@@ -256,8 +256,9 @@ copies are dropped — the main flow (ClickHouse) never waits for the SIEM.
 | `STANDBY_PEER` | — | the other Hydra server (on a standby: the primary; on a primary: the standby's IP) |
 | `STANDBY_SYNC_MINUTES` | `15` | minutes between copies to the standby (5–60); an email when none came for twice as long |
 | `AI_MIN_SEVERITY` | `warning` | lowest Zabbix level the AI analyses: `warning` = Warning, Average, High and Disaster (`information` … `disaster`); the Zabbix action must send at least this level |
-| `EMAIL_RETRY_MINUTES` | `1,5,15` | after an SMTP failure the email (report or FAILED) is tried again after these waits; every try is in the INTEGRATIONS delivery log; `""` = no retry. The retries live in memory: a restart in between drops them |
+| `EMAIL_RETRY_MINUTES` | `1,5,15` | after an SMTP failure the email (report or FAILED) is tried again after these waits; every try is in the INTEGRATIONS delivery log; `""` = no retry. The retries live in memory: a portal restart in between drops them (the analysis itself is kept by hydra-intake) |
 | `AI_GROUP_SECONDS` | `180` | alert storm: the same alert (numbers ignored) on other hosts within this many seconds gets the first host's analysis with a note naming the hosts, instead of a new one; Re-analyze on a card still analyses that host alone; `0` = off; not for load test hosts |
+| `INTAKE_RESULT_WAIT_MINUTES` | `90` | hydra-intake keeps an alert the portal took until the portal reports it finished; no result this long after = the FAILED email (longer than the portal's queue + run limits) |
 | `INTAKE_ASK_GIVE_UP_MINUTES` | `15` | hydra-intake: after this long without the portal taking an alert's AI question, the "AI analysis FAILED" email goes out |
 | `MEM_<SERVICE>` | see `docker-compose.yml` | memory limit per service, e.g. `MEM_CLICKHOUSE=8g`, `MEM_HOLMES=3g` (name: service in capitals, `-` → `_`) |
 

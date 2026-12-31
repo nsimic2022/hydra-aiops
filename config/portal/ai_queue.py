@@ -305,3 +305,28 @@ def _shutdown_resp(resp: Any) -> None:
         sock.shutdown(socket.SHUT_RDWR)
     except Exception:  # noqa: BLE001
         pass
+
+
+# --- hydra-intake keeps an alert until the portal says it is finished (audit P5-05) ---------------------------
+# The portal answers 202 at once and analyses in the background; intake asks /internal/ask/status?event=…
+# until "done". After a portal restart the event is "unknown" here, and intake asks again, so no alert is lost.
+_ASYNC_LOCK = threading.Lock()
+_ASYNC: dict[str, tuple[str, float]] = {}       # Zabbix event -> ("accepted" | "done", time)
+
+
+def async_mark(event: str, state: str) -> None:
+    """Remember where an accepted alert stands; finished ones are kept 6 h for intake to see."""
+    if not event:
+        return
+    now = time.time()
+    with _ASYNC_LOCK:
+        _ASYNC[event] = (state, now)
+        for k in [k for k, (s, t) in _ASYNC.items() if s == "done" and now - t > 6 * 3600]:
+            _ASYNC.pop(k, None)
+
+
+def async_state(event: str) -> str:
+    """accepted (in the queue or running) | done | unknown (not seen since the portal started)."""
+    with _ASYNC_LOCK:
+        return _ASYNC.get(event, ("unknown", 0.0))[0]
+

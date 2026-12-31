@@ -593,6 +593,29 @@ class EmailRetries(unittest.TestCase):
         self.assertEqual(alert_notify.retry_minutes(), [1.0, 5.0, 15.0])
 
 
+class AcceptedAlertState(unittest.TestCase):
+    """Audit P5-05, portal side: what /internal/ask/status tells hydra-intake about an alert it handed over."""
+
+    def test_accepted_done_unknown(self):
+        import http_app
+        from unittest import mock
+        http_app.async_mark("61001", "accepted")
+        self.assertEqual(http_app.alert_ask_state("61001"), "accepted")
+        seen = []
+        http_app._tracked("61001", lambda *a: seen.append(a))("x")
+        self.assertEqual((seen, http_app.alert_ask_state("61001")), ([("x",)], "done"))
+        boom = http_app._tracked("61002", lambda: 1 / 0)
+        http_app.async_mark("61002", "accepted")
+        with self.assertRaises(ZeroDivisionError):
+            boom()
+        self.assertEqual(http_app.alert_ask_state("61002"), "done", "done even when the work failed")
+        with mock.patch.object(http_app, "_ch_query", lambda sql, p: [{"n": "1"}] if p["e"] == "61003" else [{"n": "0"}]):
+            self.assertEqual(http_app.alert_ask_state("61003"), "done", "its report is stored: finished before a restart")
+            self.assertEqual(http_app.alert_ask_state("61004"), "unknown")
+        with mock.patch.object(http_app, "_ch_query", lambda sql, p: None):
+            self.assertEqual(http_app.alert_ask_state("61005"), "unknown", "ClickHouse away: ask again")
+
+
 if __name__ == "__main__":
     unittest.main()
 

@@ -24,6 +24,8 @@ import llm_relay              # llm_relay.py: cloud AI relay with a request brak
 from alert_notify import finish, report_info
 
 from ai_queue import (
+    async_mark,
+    async_state,
     AI_MAX_RUN_S,
     ASK_MAX_BODY,
     ASK_MAX_CHARS,
@@ -46,6 +48,7 @@ from ai_queue import (
     watchdog,
 )
 from core import (
+    _ch_query,
     STATIC_DIR,
     _LOCK,
     is_admin,
@@ -153,6 +156,29 @@ SECURITY_HEADERS = {
 LLM_MAX_BODY = 8 * 1024 * 1024
 
 
+
+def alert_ask_state(event: str) -> str:
+    """accepted | done | unknown for hydra-intake. Not seen since this portal started, but its AI report was stored
+    in the last day = done (the analysis finished before a restart), so intake does not ask a second time."""
+    state = async_state(event)
+    if state == "unknown":
+        rows = _ch_query("SELECT count() AS n FROM hydra.ai_reports WHERE zabbix_event_id = {e:String} "
+                         "AND created_at > now() - INTERVAL 1 DAY FORMAT JSON", {"e": event})
+        if rows and int(rows[0].get("n") or 0) > 0:
+            state = "done"
+    return state
+
+
+def _tracked(event: str, fn: Any) -> Any:
+    """The background work of an accepted alert; whatever happens, the event is "done" for hydra-intake afterwards
+    (the report and the email, or the FAILED email, were sent by fn)."""
+    def run(*args: Any) -> None:
+        try:
+            fn(*args)
+        finally:
+            async_mark(event, "done")
+    return run
+
 class Handler(BaseHTTPRequestHandler):
     """The portal's HTTP handler: route tables, role and Origin checks, static files, security headers."""
     server_version = "HydraPortal"
@@ -200,6 +226,7 @@ class Handler(BaseHTTPRequestHandler):
         "/api/users": "_get_api_users",
         "/healthz": "_get_healthz",
         "/internal/ai": "_get_internal_ai",
+        "/internal/ask/status": "_get_internal_ask_status",
         "/internal/llm/v1/models": "_internal_llm",
         "/api/incidents/search": "_get_api_logs",
         "/api/incident/report": "_get_api_logs",
@@ -282,6 +309,20 @@ class Handler(BaseHTTPRequestHandler):
     def _get_healthz(self, path: str) -> None:
         """Liveness check for Docker and diag: 'ok'."""
         self._send(200, b"ok\n", "text/plain")
+
+    def _get_internal_ask_status(self, path: str) -> None:
+        """hydra-intake: is the alert it handed over finished? accepted | done | unknown (needs the HolmesGPT API key).
+        After a portal restart an event is "unknown" here unless its AI report is already stored (then "done")."""
+        key = read_secret("holmes_api_key")
+        given = self.headers.get("X-API-Key") or ""
+        if not key or not hmac.compare_digest(given.encode(), key.encode()):
+            self._json(401, {"error": "API key required"})
+            return
+        event = (_qs(self.path).get("event") or "").strip()[:32]
+        if not event.isdigit():
+            self._json(400, {"error": "event is a Zabbix event ID"})
+            return
+        self._json(200, {"event": event, "state": alert_ask_state(event)})
 
     def _get_internal_ai(self, path: str) -> None:
         """The AI questions running and waiting (hydra ai; needs the HolmesGPT API key)."""
@@ -577,8 +618,9 @@ class Handler(BaseHTTPRequestHandler):
         if kind == "alert" and ai_paused():
             # hydra ai pause: the alert is stored and shown (INCIDENTS), only not analysed
             if run_async:
-                threading.Thread(target=finish, args=(info, 200, paused_answer(), True), name="hydra-ai-paused",
-                                 daemon=True).start()
+                async_mark(event, "accepted")
+                threading.Thread(target=_tracked(event, finish), args=(info, 200, paused_answer(), True),
+                                 name="hydra-ai-paused", daemon=True).start()
                 self._json(202, {"accepted": True, "async": True, "paused": True})
             else:
                 self._json(200, paused_answer())
@@ -586,6 +628,7 @@ class Handler(BaseHTTPRequestHandler):
         if loadtest and not lt_take(lt_name, event=event, host=inv_host or dedup):
             # Load test: this alarm kind was already analysed — answer at once, the model stays free
             if run_async:
+                async_mark(event, "accepted")
                 self._json(202, {"accepted": True, "analysis": "load test: skipped"})
                 who = inv_host or dedup
 
@@ -593,7 +636,7 @@ class Handler(BaseHTTPRequestHandler):
                     # Hydra's history of the host goes into the skipped answer (no AI; looked up here, not in the request)
                     hs = history_section(history_facts(event, who, lt_name), who, compact=True)
                     finish(info, 200, skipped_answer(lt_name, who, hs), True)
-                threading.Thread(target=report_skipped,
+                threading.Thread(target=_tracked(event, report_skipped),
                                  name="alert-report", daemon=True).start()
             else:
                 self._json(200, skipped_answer(lt_name, inv_host or dedup))
@@ -684,6 +727,7 @@ class Handler(BaseHTTPRequestHandler):
         if run_async:
             # Nobody waits on the socket: only AI_MAX_RUN_MINUTES and "closed in Zabbix" stop it
             threading.Thread(target=watchdog, args=(ctl,), name="alert-guard", daemon=True).start()
+            async_mark(event, "accepted")
             self._json(202, {"accepted": True, "analysis": "queued in the Hydra AI queue"})
             def run_and_report() -> None:
                 try:
@@ -696,7 +740,7 @@ class Handler(BaseHTTPRequestHandler):
                     print(f"[hydra-portal] event {event} came again — already analysed, reported and emailed", flush=True)
                     return
                 finish(info, code, result, loadtest)
-            threading.Thread(target=run_and_report, name="alert-ai", daemon=True).start()
+            threading.Thread(target=_tracked(event, run_and_report), name="alert-ai", daemon=True).start()
             return
         threading.Thread(target=watchdog, args=(ctl, lambda: socket_closed(sock)), name="alert-guard", daemon=True).start()
         code, result = run()
