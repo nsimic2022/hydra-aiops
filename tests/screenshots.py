@@ -5,7 +5,7 @@ Run on a workstation with Playwright (Chromium), Pillow and ffmpeg:
 It starts the portal from config/portal on a free port (demo data, no ClickHouse) and writes
 docs/img/*.png (256 colours, so the repository stays small), docs/img/themes.png and docs/img/tour.gif.
 """
-import json, os, subprocess, sys, tempfile, time, urllib.request, socket
+import os, subprocess, sys, tempfile, time, urllib.request, socket
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from _common import PORTAL
 from playwright.sync_api import sync_playwright

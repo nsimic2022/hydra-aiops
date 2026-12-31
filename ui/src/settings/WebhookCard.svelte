@@ -6,7 +6,7 @@
     "Zabbix: Alerts → Media types → Import → choose the file → Update existing on → Import. Then click Test on “Hydra” (keep the defaults) — expect “Media type test successful”.",
     "Administration → Macros: {$ZABBIX.URL} = the Zabbix web address (e.g. https://zabbix.example.lan/zabbix) → Update.",
     "Users → Users → the user who receives alerts (e.g. Admin) → Media → Add: Type “Hydra”, Send to “hydra”, all severities → Add → Update.",
-    "Alerts → Actions → Trigger actions → Create action “Hydra AI triage”. Conditions: Trigger severity is greater than or equals Warning (Hydra shows Warning and up; the AI analyses High and Disaster by itself). For a first test add Host equals <one test host>, then remove it.",
+    "Alerts → Actions → Trigger actions → Create action “Hydra AI triage”. Conditions: Trigger severity is greater than or equals Warning (Hydra shows Warning and up, and the AI analyses them: Warning, Average, High, Disaster). For a first test add Host equals <one test host>, then remove it.",
     "Operations: Send to users → that user, Send only to → Hydra. Recovery operations and Update operations: Notify all involved. → Add.",
     "Check on the Hydra server: hydra test links. Later, widen the action from one host to more host groups.",
   ];

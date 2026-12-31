@@ -504,7 +504,7 @@ except Exception as e:
 }
 
 # hydra zabbix level <level> — the lowest Zabbix level Hydra syncs (keep it equal to the
-# condition of the Zabbix action "Hydra AI triage"). The AI analyses only High/Disaster by itself.
+# condition of the Zabbix action "Hydra AI triage"). The AI analyses from AI_MIN_SEVERITY up by itself.
 cmd_zabbix_level() {
   need_env
   local lvl="${1,,}"
@@ -522,7 +522,7 @@ cmd_zabbix_level() {
   ok "Hydra now syncs Zabbix problems from ${lvl} up."
   say "In Zabbix the action \"Hydra AI triage\" must have the same condition:"
   say "  Trigger severity is greater than or equals ${lvl^}"
-  say "Automatic AI analysis stays on High and Disaster; lower levels: Re-analyze on the card."
+  say "Automatic AI analysis: from $(env_val AI_MIN_SEVERITY | grep . || echo warning) up (AI_MIN_SEVERITY); lower levels: Re-analyze on the card."
 }
 
 cmd_zabbix() {

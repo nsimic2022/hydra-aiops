@@ -1930,7 +1930,8 @@ retire_automation_modules() {
     awk '/^#/ { buf = buf $0 "\n"; next }
          /^(HYDRA_MODULES|ZAMMAD_[A-Z_]+)=/ { buf = ""; next }
          { printf "%s%s\n", buf, $0; buf = "" }
-         END { printf "%s", buf }' "${ENV_FILE}" | grep -vE '^# zammad +=' > "${tmp}" \
+         END { printf "%s", buf }' "${ENV_FILE}" | grep -vE '^# zammad +=' \
+      | sed -E '/^# (Container|Compose) profiles/ s/, *zammad//' | cat -s > "${tmp}" \
       && chmod --reference="${ENV_FILE}" "${tmp}" && mv -f -- "${tmp}" "${ENV_FILE}" \
       || { rm -f -- "${tmp}"; warn "Could not take the Zammad settings out of .env"; }
     changed=1

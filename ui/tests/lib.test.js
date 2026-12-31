@@ -3,7 +3,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { parse, inline } from "../src/lib/markdown.js";
-import { incType, incCause, skillFor, aiWaitText, autoQuestion, incidentChat, archiveChat, zabbixEventUrl,
+import { incType, incCause, skillFor, aiWaitText, setAiFloor, autoQuestion, incidentChat, archiveChat, zabbixEventUrl,
   aiChip, aiProgress, logxText, isHydraCheck, sevOf } from "../src/lib/incidents.js";
 import { durShort, ageText, nfmt, kTok } from "../src/lib/format.js";
 
@@ -52,7 +52,11 @@ test("Hydra checks: silent source and unusual logs", () => {
 test("AI state texts tell the truth", () => {
   assert.match(aiWaitText({ ai_status: "queued", ai_pos: 2 }), /#2/);
   assert.match(aiWaitText({ ai_status: "failed", ai_msg: "timeout" }), /timeout/);
-  assert.match(aiWaitText({ severity: "warning" }), /only for High and Disaster/);
+  assert.match(aiWaitText({ severity: "warning" }), /No AI analysis is running/);
+  assert.match(aiWaitText({ severity: "information" }), /runs from Warning up/);
+  setAiFloor("high");
+  assert.match(aiWaitText({ severity: "average" }), /runs from High up/);
+  setAiFloor("warning");
   const p = aiProgress({ ai_step: 3, ai_max: 15, ai_idle: 700, ai_phase: "tools", ai_tool: "zabbix_request" });
   assert.equal(p.pct, 20);
   assert.equal(p.live, false);

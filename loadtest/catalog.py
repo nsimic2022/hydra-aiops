@@ -7,7 +7,7 @@ trigger on every host of that role. Its log lines are sent to Hydra's syslog por
 while the problem is open (on) and when it closes (off).
 
 Zabbix severities: 0 not classified, 1 information, 2 warning, 3 average, 4 high, 5 disaster.
-Hydra sends High and Disaster to the AI; lower ones only show in INCIDENTS (per `hydra zabbix level`).
+Hydra sends Warning and up to the AI (AI_MIN_SEVERITY); lower ones only show in INCIDENTS.
 """
 from __future__ import annotations
 

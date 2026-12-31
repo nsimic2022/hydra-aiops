@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+**Clean-up**
+- The documentation files in `docs/` have lowercase names (`docs/configuration.md`, `docs/zabbix-integration.md` …);
+  every link is fixed. README, CHANGELOG, LICENSE and NOTICE stay as they are.
+- The incident cards say from which level the AI analyses by itself (`AI_MIN_SEVERITY`), instead of "High and Disaster".
+- Updating from an old `.env` also cleans the profile comment and the blank lines left by removed settings (tested).
+- Unused code removed.
+
 **INCIDENTS as a table; calmer LOGS and SETTINGS**
 - INCIDENTS: CARDS / TABLE switch. TABLE shows one row per incident (time, level, host, problem, duration, ACK,
   AI state, environment); a click (or Enter) opens the same part as a card — actions, live AI timeline, the chat.

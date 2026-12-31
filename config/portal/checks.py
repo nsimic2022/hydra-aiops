@@ -370,6 +370,8 @@ def collect() -> dict[str, Any]:
         print(f"[hydra-portal] recently resolved: {type(exc).__name__}: {exc}", flush=True)
     if ai_paused():  # hydra ai pause: the page says why new alerts are not analysed
         snap["ai_paused"] = True
+    # the lowest level hydra-intake hands to the AI (the cards say which alerts are analysed by themselves)
+    snap["ai_min_severity"] = (ENV("AI_MIN_SEVERITY", "warning") or "warning").strip().lower()
     if light_on():   # tests: short analyses (light_mode.py) — the page shows it, so nobody takes them as full ones
         snap["ai_light"] = {"on": True, "steps": light_steps()}
     if cloud_on():   # test phase: the model is in the cloud (llm_relay.py) — the page shows a warning

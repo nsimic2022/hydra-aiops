@@ -21,6 +21,7 @@
     "age_s": "<v>",
     "ai_engine": "vllm",
     "ai_gpu": true,
+    "ai_min_severity": "warning",
     "ai_mode": "external",
     "anomaly": {
      "at": "<v>",
@@ -216,6 +217,7 @@
     "age_s": "<v>",
     "ai_engine": "vllm",
     "ai_gpu": true,
+    "ai_min_severity": "warning",
     "ai_mode": "external",
     "anomaly": {
      "at": "<v>",
@@ -2352,6 +2354,7 @@
     "age_s": "<v>",
     "ai_engine": "vllm",
     "ai_gpu": true,
+    "ai_min_severity": "warning",
     "ai_mode": "external",
     "anomaly": {
      "at": "<v>",

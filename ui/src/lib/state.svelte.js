@@ -1,6 +1,7 @@
 // Shared state of the whole portal: last /api/status, chosen tab, severity filter, loaded skills, answer mode.
 import { DEMO, getJSON, store } from "./api.js";
 import { demoStatus } from "./demo.js";
+import { setAiFloor } from "./incidents.js";
 
 export const POLL_MS = 10000;
 
@@ -29,6 +30,7 @@ export async function poll() {
   }
   const ms = Math.round(performance.now() - t0);
   app.status = s;
+  setAiFloor(s?.ai_min_severity);
   app.offline = false;
   const stale = (s.age_s || 0) > 60;
   app.liveText = stale ? `STALE · ${s.age_s} s` : `ONLINE · ${ms} ms`;

@@ -50,6 +50,12 @@ export function aiProgress(x) {
   };
 }
 
+// Lowest level the AI analyses by itself (AI_MIN_SEVERITY, sent with the status); default warning
+const RANK = { "not classified": 0, information: 1, warning: 2, average: 3, high: 4, disaster: 5 };
+let aiFloor = "warning";
+export function setAiFloor(level) { if (level && level in RANK) aiFloor = level; }
+const autoAi = (sev) => (RANK[sev] ?? 0) >= RANK[aiFloor];
+
 export function aiWaitText(x) {
   const min = Math.floor((x.ai_secs || 0) / 60);
   switch (x.ai_status) {
@@ -59,9 +65,9 @@ export function aiWaitText(x) {
     case "failed": return `The AI analysis failed.${x.ai_msg ? ` Why: ${x.ai_msg}.` : ""} Open the incident and use Re-analyze, or ask the AI below.`;
     case "stopped": return `The AI analysis was stopped${x.ai_msg ? `: ${x.ai_msg}` : ""}.`;
     default:
-      return (x.severity === "disaster" || x.severity === "high")
+      return autoAi(x.severity)
         ? "No AI analysis is running for this alert. Open it and use Re-analyze, or check with: hydra ai"
-        : "Automatic AI analysis runs only for High and Disaster — open it and use Re-analyze to analyze it now.";
+        : `Automatic AI analysis runs from ${aiFloor[0].toUpperCase() + aiFloor.slice(1)} up — open it and use Re-analyze to analyze it now.`;
   }
 }
 

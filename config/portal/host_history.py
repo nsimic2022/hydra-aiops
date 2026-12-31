@@ -97,11 +97,6 @@ def _ago(secs: float) -> str:
     return f"{secs // 86400} days ago"
 
 
-def _hhmm(ts: float) -> str:
-    """A Unix time as 'YYYY-MM-DD HH:MM UTC'."""
-    return time.strftime("%Y-%m-%d %H:%M UTC", time.gmtime(ts))
-
-
 def _conclusion(text: str, n: int = 260) -> str:
     """The first lines of an analysis as one short line (headings and Hydra notes left out)."""
     lines = [ln.strip(" -*•#_") for ln in str(text or "").splitlines()]
