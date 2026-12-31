@@ -2,7 +2,7 @@
   // LOGS tab: a table, one row per machine — what is suspicious, when, how many. Only suspicious machines by default.
   // A click opens the details under that row: Hydra's own count first, then a chat to investigate that machine's logs.
   import { onMount, tick } from "svelte";
-  import Pager from "./Pager.svelte";
+  import Pager from "../Pager.svelte";
   import Chat from "../chat/Chat.svelte";
   import { ChatModel } from "../lib/chat.svelte.js";
   import { DEMO, getJSON } from "../lib/api.js";
@@ -11,7 +11,6 @@
   import { demoHosts, demoHost } from "../lib/demo.js";
 
   let { visible = false } = $props();
-  const PAGE = 50;
   const chats = new Map();
 
   let hosts = $state([]);
@@ -19,6 +18,7 @@
   let sort = $state("prio");
   let only = $state("suspicious");
   let page = $state(0);
+  let pageSize = $state(10);
   let sel = $state("");
   let error = $state("");
   let loaded = $state(false);
@@ -27,8 +27,8 @@
 
   let view = $derived(logRows(hosts, { q, only, sort }));
   let nSusp = $derived(hosts.filter(isSuspicious).length);
-  let pages = $derived(Math.max(1, Math.ceil(view.length / PAGE)));
-  let shown = $derived(view.slice(Math.min(page, pages - 1) * PAGE, (Math.min(page, pages - 1) + 1) * PAGE));
+  let pages = $derived(Math.max(1, Math.ceil(view.length / pageSize)));
+  let shown = $derived(view.slice(Math.min(page, pages - 1) * pageSize, (Math.min(page, pages - 1) + 1) * pageSize));
 
   async function load() {
     const d = DEMO ? demoHosts() : await getJSON("/api/logs/hosts");
@@ -161,7 +161,7 @@
   </table>
 </div>
 
-<Pager bind:page {pages} total={view.length} />
+<Pager bind:page bind:size={pageSize} total={view.length} id="logs-pager" what="machines" />
 
 <style>
   .tools { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin: 0 0 12px; }

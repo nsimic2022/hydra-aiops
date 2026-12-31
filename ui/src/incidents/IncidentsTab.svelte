@@ -6,6 +6,7 @@
   import { agoTs } from "../lib/format.js";
   import IncidentCard from "./IncidentCard.svelte";
   import IncidentTable from "./IncidentTable.svelte";
+  import Pager from "../Pager.svelte";
   import ArchiveRow from "./ArchiveRow.svelte";
 
   let q = $state("");
@@ -141,20 +142,5 @@
     </section>
   {/if}
 
-  <div class="inc-pager mono" id="inc-pager">
-    {#if scope === "open" && list.length}
-      <div class="pg-sizes">
-        <span>Per page:</span>
-        {#each [10, 20, 50] as n}
-          <button type="button" class={["pg-btn", { on: n === pageSize }]} onclick={() => { pageSize = n; page = 0; }}>{n}</button>
-        {/each}
-      </div>
-      <span class="pg-info">{pg * pageSize + 1}–{Math.min(list.length, (pg + 1) * pageSize)} of {list.length}</span>
-      <div class="pg-nav">
-        <button type="button" class="pg-btn" disabled={pg === 0} onclick={() => (page = pg - 1)}>‹ Prev</button>
-        <span class="pg-info">Page {pg + 1} / {pages}</span>
-        <button type="button" class="pg-btn" disabled={pg >= pages - 1} onclick={() => (page = pg + 1)}>Next ›</button>
-      </div>
-    {/if}
-  </div>
+  {#if scope === "open"}<Pager bind:page bind:size={pageSize} total={list.length} id="inc-pager" />{/if}
 </div>

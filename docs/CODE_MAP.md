@@ -655,6 +655,7 @@ Svelte 5 source in `ui/src/`, built into `config/portal/static/ui/hydra-ui.{js,c
 | `ui/src/CopyButton.svelte` | A COPY button: puts a text (a query, a result, an answer) on the clipboard and says it did. |
 | `ui/src/Icon.svelte` | One icon from lib/icons.js (static SVG paths, never data from the server). |
 | `ui/src/InvestigationTab.svelte` | INVESTIGATION: free questions to the AI |
+| `ui/src/Pager.svelte` | The page bar under INCIDENTS and LOGS (the same in both): per page 10 · 20 · 50, "1–10 of 37", ‹ Prev / Next ›. |
 | `ui/src/WebTab.svelte` | WEB: quick access to the tools that have a web interface |
 | `ui/src/chat/AiWork.svelte` | What the AI did, the same everywhere (chat, automatic analysis, re-analysis, archive), in ONE line: |
 | `ui/src/chat/Chat.svelte` | HolmesGPT chat: log, example questions, composer (round send ↑ that becomes stop ■), skills on the side. |
@@ -678,7 +679,6 @@ Svelte 5 source in `ui/src/`, built into `config/portal/static/ui/hydra-ui.{js,c
 | `ui/src/lib/markdown.js` | Small, safe Markdown for AI answers: parsed into plain data and drawn by Markdown.svelte as text |
 | `ui/src/lib/state.svelte.js` | Shared state of the whole portal: last /api/status, chosen tab, severity filter, loaded skills, answer mode. |
 | `ui/src/logs/LogsTab.svelte` | LOGS tab: a table, one row per machine — what is suspicious, when, how many. Only suspicious machines by default. |
-| `ui/src/logs/Pager.svelte` | Page arrows under the LOGS table (page n of m, how many machines). |
 | `ui/src/main.js` | Hydra UI entry: the whole portal page is one Svelte app (ui/src/App.svelte). |
 | `ui/src/pipeline/PipelineTab.svelte` | PIPELINE: interactive map of the Hydra components. States and numbers come from /api/status (every 10 s). |
 | `ui/src/pipeline/nodes.js` | The system map: components (boxes), links and the tool cards of the WEB tab. |

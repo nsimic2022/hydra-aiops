@@ -7,6 +7,7 @@
   AI state, environment); a click (or Enter) opens the same part as a card — actions, live AI timeline, the chat.
   CARDS stays the default; the choice is remembered in the browser. Resolved problems stay listed under both.
 - LOGS and SETTINGS: no coloured strip on the left of each block; a neutral frame, the state stays in the badge.
+- LOGS has the same page bar as INCIDENTS under the table: per page 10 · 20 · 50 (10 by default).
 
 **Keep removed: hydra-intake does it all**
 - No Keep containers (keep-api, keep-ui, keep-state-init), no `keep.` route, no Keep database or workflows. The

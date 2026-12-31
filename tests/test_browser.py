@@ -125,6 +125,19 @@ class Page(unittest.TestCase):
         pg.locator("#inc-view-cards").click()
         self.assertEqual(pg.locator(".inc").count(), 7)
 
+    def test_logs_pager_like_incidents(self):
+        """LOGS: the same page bar as INCIDENTS (per page 10 · 20 · 50, 10 by default)."""
+        pg = self.open("logs")
+        pg.get_by_role("button", name="ALL · 36").click()
+        pg.wait_for_timeout(300)
+        bar = pg.locator("#logs-pager")
+        self.assertEqual(bar.locator(".pg-sizes .pg-btn.on").inner_text(), "10")
+        bar.get_by_role("button", name="Next ›").click()
+        self.assertIn("11–20 of 36", bar.inner_text())
+        bar.get_by_role("button", name="20").click()
+        self.assertEqual(pg.locator("#panel-logs tr.row").count(), 20)
+        self.assertIn("Page 1 / 2", bar.inner_text())
+
     def test_log_pattern_alert_card(self):
         pg = self.open()
         card = pg.locator(".inc", has_text="Power supply")
@@ -168,7 +181,8 @@ class Page(unittest.TestCase):
         self.assertEqual(pg.locator("#panel-logs .tile").count(), 0, "no tiles any more")
         pg.get_by_role("button", name="ALL · 36").click()
         pg.wait_for_timeout(200)
-        self.assertGreater(rows.count(), n_susp)
+        self.assertEqual(rows.count(), 10, "10 per page by default, as in INCIDENTS")
+        self.assertIn("of 36 machines", pg.locator("#logs-pager").inner_text())
         pg.get_by_role("button", name="SUSPICIOUS", exact=False).click()
         rows.first.click()
         pg.wait_for_timeout(500)
