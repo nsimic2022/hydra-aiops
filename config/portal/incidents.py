@@ -107,7 +107,8 @@ LEFT JOIN
 ) AS r ON r.zabbix_event_id = e.zabbix_event_id
 ORDER BY indexOf(['disaster', 'high', 'average', 'warning', 'information', 'not classified'], sev),
          e.started_at DESC
-LIMIT 50
+-- the newest 50 OF EACH LEVEL (not 50 in all): a click on a level tile always finds that level's incidents
+LIMIT 50 BY sev
 FORMAT JSON
 """
 

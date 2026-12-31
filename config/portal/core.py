@@ -79,7 +79,7 @@ def http_probe(url: str, *, ok_codes: tuple[int, ...] = (200,), method: str = "G
                data: bytes | None = None, headers: dict[str, str] | None = None,
                verify: bool = True, max_bytes: int = 262144) -> tuple[bool, int, float, bytes]:
     """Returns (success, http_code, latency_ms, body). ClickHouse answers can be large
-    (50 incidents x 6000 characters of AI analysis), so callers pass a bigger max_bytes."""
+    (up to 50 incidents per level x 6000 characters of AI analysis), so callers pass a bigger max_bytes."""
     start = time.monotonic()
     req = urllib.request.Request(url, data=data, method=method, headers=headers or {})
     ctx = SSL_VERIFY if verify else SSL_NOVERIFY

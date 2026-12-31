@@ -4,6 +4,7 @@
   import { DEMO, getJSON, postJSON } from "../lib/api.js";
   import { demoArchive } from "../lib/demo.js";
   import { agoTs } from "../lib/format.js";
+  import { SEV } from "../lib/incidents.js";
   import IncidentCard from "./IncidentCard.svelte";
   import IncidentTable from "./IncidentTable.svelte";
   import Pager from "../Pager.svelte";
@@ -31,6 +32,10 @@
   let list = $derived(all
     .filter((x) => !app.sevFilter || x.severity === app.sevFilter)
     .filter((x) => !words.length || words.every((w) => [x.id, x.host, x.host_ip, x.name, x.inv, x.environment].join(" ").toLowerCase().includes(w))));
+  // A click on a level tile starts again on page 1 (the page number of the whole list means nothing in one level)
+  $effect(() => { app.sevFilter; page = 0; });
+  let counts = $derived(s?.severity_counts || {});
+  let sevOpen = $derived(app.sevFilter ? counts[app.sevFilter] || 0 : 0);
   let pages = $derived(Math.max(1, Math.ceil(list.length / pageSize)));
   let pg = $derived(Math.min(page, pages - 1));
   let shown = $derived(list.slice(pg * pageSize, pg * pageSize + pageSize));
@@ -127,7 +132,8 @@
       {#each shown as x (x.id)}
         <IncidentCard {x} open={openIds.has(x.id)} ontoggle={() => toggle(x.id)} />
       {:else}
-        {#if words.length}<p class="empty-note">No open incident matches “{q.trim()}”. Try ALL · 90 D for closed ones.</p>{/if}
+        {#if words.length}<p class="empty-note">No open incident matches “{q.trim()}”. Try ALL · 90 D for closed ones.</p>
+        {:else if app.sevFilter}<p class="empty-note" id="inc-sev-empty">No open {SEV[app.sevFilter]?.label || app.sevFilter} incident now. Click the tile again to see every level.</p>{/if}
       {/each}
     {/if}
   </div>
@@ -142,5 +148,8 @@
     </section>
   {/if}
 
+  {#if scope === "open" && app.sevFilter && !words.length && sevOpen > list.length}
+    <p class="empty-note" id="inc-sev-more">{sevOpen} {SEV[app.sevFilter]?.label} open in Zabbix; the newest {list.length} are listed here. Search (host, alert) to find an older one.</p>
+  {/if}
   {#if scope === "open"}<Pager bind:page bind:size={pageSize} total={list.length} id="inc-pager" />{/if}
 </div>

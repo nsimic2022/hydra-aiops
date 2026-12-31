@@ -188,6 +188,22 @@ class RealClickHouse(ClickHouseFixture, unittest.TestCase):
         self.assertGreater(meaning[0]["similarity"], 0.3)
 
     # ------------------------------------------------------------------ the portal APIs on this database
+    def test_06b_incident_list_has_every_level(self):
+        """The open list keeps the newest 50 of EACH level: 60 Disaster do not push the one Information out."""
+        import incidents
+        vals = ",".join(f"(now64(3) - INTERVAL {i} SECOND, 'fl{i}', '{88000 + i}', '{9000 + i}', 'Storm {i}', 'lv-{i}', '',"
+                        " 'critical', 'Disaster', 'firing', 'test')" for i in range(60))
+        vals += ",(now64(3) - INTERVAL 1 HOUR, 'fl-info', '88999', '9999', 'Config changed', 'lv-info', '', 'info', 'Information', 'firing', 'test')"
+        self.sql("INSERT INTO hydra.alert_events (event_time, alert_fingerprint, zabbix_event_id, zabbix_trigger_id, alert_name,"
+                 " host, host_ip, severity, zabbix_severity, status, environment) VALUES " + vals, "hydra_writer", PW["writer"])
+        out = json.loads(self.sql(incidents._incident_sql(incidents._INCIDENTS_SQL), "hydra_ro", PW["ro"]))["data"]
+        mine = [r for r in out if str(r["host"]).startswith("lv-")]
+        self.assertEqual(sum(1 for r in mine if r["sev"] == "disaster"), 50)
+        self.assertIn("88999", {str(r["id"]) for r in mine}, "the Information incident is still listed")
+        counts = {r["sev"]: int(r["n"]) for r in json.loads(self.sql(incidents._incident_sql(incidents._COUNTS_SQL), "hydra_ro", PW["ro"]))["data"]}
+        self.assertGreaterEqual(counts["disaster"], 60, "the tile still counts all of them")
+        self.sql("ALTER TABLE hydra.alert_events DELETE WHERE host LIKE 'lv-%' SETTINGS mutations_sync = 1")
+
     def test_07_portal_end_to_end(self):
         """An alert in the database → INCIDENTS → memory → rating saved → search; inventory import; logs."""
         self.sql("INSERT INTO hydra.alert_events (event_time, alert_fingerprint, zabbix_event_id, zabbix_trigger_id, alert_name,"

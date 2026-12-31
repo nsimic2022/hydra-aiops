@@ -169,6 +169,23 @@ class Page(unittest.TestCase):
         pg.wait_for_timeout(300)
         self.assertIn("STOPPED", pg.locator("#panel-ask .msg-note").inner_text())
 
+    def test_level_tiles_toggle(self):
+        """A level tile shows only that level (from page 1), a second click every level; an empty level says so."""
+        pg = self.open("incidents")
+        cards = pg.locator("#inc-list article.inc")
+        n_all = cards.count()
+        for i in range(6):
+            tile = pg.locator("#sevbar .sev-tile").nth(i)
+            n = int(tile.locator(".sev-tile-v").inner_text())
+            tile.click()
+            pg.wait_for_timeout(200)
+            self.assertEqual(cards.count(), n, tile.inner_text())
+            self.assertEqual(pg.locator("#inc-sev-empty").count(), 0 if n else 1)
+            tile.click()
+            pg.wait_for_timeout(200)
+            self.assertEqual(cards.count(), n_all, "second click: every level again")
+        self.assertEqual(self.errors, [])
+
     def test_logs_tiles_and_cards(self):
         """On LOGS the top row counts machines by log state; a tile filters; TABLE or CARDS, remembered."""
         pg = self.open("incidents")

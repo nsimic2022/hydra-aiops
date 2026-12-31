@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+**Fix: level tiles in INCIDENTS**
+- INCIDENTS listed only the 50 most serious open problems in all, so with many Disaster/High open a click on
+  Warning showed only some of them, and Information or Not classified showed none although the tile counted them.
+  Now the newest 50 of each level are listed. A click on a tile starts on page 1; an empty level says so; when a level
+  has more than are listed, a line says how many and to search for older ones.
+
 **LOGS (step 10)**
 - While LOGS is open the top row counts machines by log state: NEW KIND, SURGE, STOPPED, ERRORS · WARN, SILENT,
   OK (each machine in one tile); a click shows only those. INCIDENTS keeps the Zabbix levels.
