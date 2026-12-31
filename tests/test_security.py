@@ -46,7 +46,7 @@ class Compose(unittest.TestCase):
                 self.assertLessEqual(nets, INTERNAL_NETS, f"{name} is on {nets - INTERNAL_NETS}")
 
     def test_what_runs_commands_shares_no_network_with_header_trusting_services(self):
-        """R3 (docs/MODULES.md): the load test (the only thing that writes to a Zabbix, a test one) never shares
+        """R3 (docs/modules.md): the load test (the only thing that writes to a Zabbix, a test one) never shares
         a network with the services that trust Authelia's identity headers."""
         svc = self.c["services"]
         nets = {n: set(s.get("networks") or []) for n, s in svc.items()}

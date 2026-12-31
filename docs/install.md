@@ -2,8 +2,8 @@
 
 This guide walks through the whole installation, step by step: from preparing the servers
 to the first AI report in the inbox. For the meaning of each setting after installation
-see **[CONFIGURATION.md](CONFIGURATION.md)**, and for diagrams and flows
-**[ARCHITECTURE.md](ARCHITECTURE.md)**. If something does not work: **[TROUBLESHOOTING.md](TROUBLESHOOTING.md)**.
+see **[configuration.md](configuration.md)**, and for diagrams and flows
+**[architecture.md](architecture.md)**. If something does not work: **[troubleshooting.md](troubleshooting.md)**.
 
 > **Convention in the examples:** domain `hydra.example.lan`, Hydra server `10.10.20.12`,
 > AI server `10.10.20.11`, Storage server `10.10.20.13`, Zabbix `10.10.20.5`.
@@ -43,7 +43,7 @@ see **[CONFIGURATION.md](CONFIGURATION.md)**, and for diagrams and flows
 | 2 | Storage server | ClickHouse reachable from the Hydra server (*skipped if ClickHouse runs locally*) | DBA / infra |
 | 3 | AD | service account + groups `Hydra-Users`, `Hydra-Admins` | AD administrator |
 | 4 | DNS | subdomains `*.hydra.example.lan` → Hydra server | network team |
-| 5 | Firewall | rules from REFERENCE.md §4 | network / security team |
+| 5 | Firewall | rules from reference.md §4 | network / security team |
 | 6 | Zabbix | read-only user and API token | Zabbix administrator |
 | 7 | Hydra server | Docker, `git clone`, **option 1**: guided installation (while the server is online, images are downloaded automatically) | you |
 | 8 | Storage server | run `clickhouse_init.sql` (*with a local ClickHouse the script does it*) | DBA / you |
@@ -260,7 +260,7 @@ Two possibilities:
 
 ## 5. Zabbix: read-only account for the AI
 
-> The complete, step-by-step Zabbix ↔ Hydra setup (API account, media type, action, sync, tests, moving to another Zabbix) is in **[ZABBIX_INTEGRATION.md](ZABBIX_INTEGRATION.md)**.
+> The complete, step-by-step Zabbix ↔ Hydra setup (API account, media type, action, sync, tests, moving to another Zabbix) is in **[zabbix-integration.md](zabbix-integration.md)**.
 
 In the Zabbix 7 web interface:
 
@@ -698,7 +698,7 @@ Option 4 asks for the token, saves it and restarts HolmesGPT.
 
 ### 13B. Zabbix → Hydra webhook
 
-> The complete, step-by-step Zabbix ↔ Hydra setup (API account, media type, action, sync, tests, moving to another Zabbix) is in **[ZABBIX_INTEGRATION.md](ZABBIX_INTEGRATION.md)**.
+> The complete, step-by-step Zabbix ↔ Hydra setup (API account, media type, action, sync, tests, moving to another Zabbix) is in **[zabbix-integration.md](zabbix-integration.md)**.
 The portal builds a ready media type for this Hydra (URL and API key already inside):
 
 1. Portal → **Settings → Zabbix → Hydra alerts → DOWNLOAD MEDIA TYPE FOR ZABBIX**
@@ -732,7 +732,7 @@ trust Hydra's certificate: the internal CA or `certs/ca/hydra-ca.crt` in the sys
 store on the Zabbix server (`update-ca-certificates` or `update-ca-trust`).
 
 If **Test** fails, the message says why (403 = IP filter, 401 = key, TLS, DNS) —
-see TROUBLESHOOTING.md §31.
+see troubleshooting.md §31.
 
 ---
 
@@ -754,7 +754,7 @@ see TROUBLESHOOTING.md §31.
 **Demo view** (invented data, clearly marked "DEMO DATA"):
 `https://portal.hydra.example.lan/?demo=1`, useful for a presentation before real alerts arrive.
 
-How it works and how to change it: [CONFIGURATION.md → Portal](CONFIGURATION.md#15-portal).
+How it works and how to change it: [configuration.md → Portal](configuration.md#15-portal).
 
 ---
 

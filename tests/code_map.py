@@ -1,8 +1,8 @@
-"""Writes docs/CODE_MAP.md from the code itself: every portal file and function with its one-line description
+"""Writes docs/code-map.md from the code itself: every portal file and function with its one-line description
 (the docstring) and where it is used; the HTTP routes; the UI files; the scripts; the config folders.
 
-    python3 tests/code_map.py            # rewrite docs/CODE_MAP.md
-    python3 tests/code_map.py --check    # exit 1 when docs/CODE_MAP.md is not up to date (hydra selftest runs this)
+    python3 tests/code_map.py            # rewrite docs/code-map.md
+    python3 tests/code_map.py --check    # exit 1 when docs/code-map.md is not up to date (hydra selftest runs this)
 
 The map is never edited by hand: a function without a docstring, or a file without a first-line description,
 is listed as "(no description)" and the static test fails."""
@@ -15,7 +15,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 PORTAL = ROOT / "config" / "portal"
-OUT = ROOT / "docs" / "CODE_MAP.md"
+OUT = ROOT / "docs" / "code-map.md"
 
 # Portal files in the order a request goes through them (server.py starts everything)
 ORDER = ["server", "http_app", "core", "checks", "incidents", "incident_actions", "ai_queue", "holmes", "light_mode", "host_history", "memory", "semantic",
@@ -151,17 +151,17 @@ def main() -> int:
                 desc = mm.group(1).strip().replace("|", "\\|")
                 break
         lines.append(f"| `{s}` | {desc} |")
-    lines += ["", "`hydra help` lists every command; [REFERENCE.md](REFERENCE.md) explains them.", "",
+    lines += ["", "`hydra help` lists every command; [reference.md](reference.md) explains them.", "",
               "## 7. Configuration folders", "", "| Folder | What it holds |", "|---|---|"]
     for d in sorted(p.name for p in (ROOT / "config").iterdir() if p.is_dir()):
         lines.append(f"| `config/{d}/` | {CONFIG.get(d, NONE)} |")
-    lines += ["", "## 8. Tests", "", "See [TESTING.md](TESTING.md).", "", "| File | What it checks |", "|---|---|"]
+    lines += ["", "## 8. Tests", "", "See [testing.md](testing.md).", "", "| File | What it checks |", "|---|---|"]
     for p in sorted((ROOT / "tests").glob("*.py")):
         lines.append(f"| `tests/{p.name}` | {first_line(ast.get_docstring(ast.parse(p.read_text(encoding='utf-8'))))} |")
     text = "\n".join(lines).rstrip() + "\n"
     if "--check" in sys.argv:
         if not OUT.exists() or OUT.read_text(encoding="utf-8") != text:
-            print("docs/CODE_MAP.md is out of date: run  python3 tests/code_map.py", file=sys.stderr)
+            print("docs/code-map.md is out of date: run  python3 tests/code_map.py", file=sys.stderr)
             return 1
         return 0
     OUT.write_text(text, encoding="utf-8")

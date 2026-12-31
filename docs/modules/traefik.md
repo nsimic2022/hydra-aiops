@@ -1,6 +1,6 @@
 # Traefik (entry)
 
-[← Modules](../MODULES.md)
+[← Modules](../modules.md)
 
 ## What it does
 
@@ -36,7 +36,7 @@ Traefik is the only way into Hydra from the network for web traffic:
 
 ## Rules
 
-* **The only web entry** ([R1](../MODULES.md#2-rules-that-hold-for-every-module)). No other service has a route
+* **The only web entry** ([R1](../modules.md#2-rules-that-hold-for-every-module)). No other service has a route
   or a published web port. HolmesGPT and Vector's internal ports have no route on purpose.
 * **Every browser route** has the middlewares `strip-identity-headers`, `authelia` and `security-headers`. The
   sign-in page itself has no `authelia`.
@@ -52,7 +52,7 @@ Traefik is the only way into Hydra from the network for web traffic:
 ## Configuration
 
 `HYDRA_DOMAIN`, `ZABBIX_SOURCE_CIDRS`, `NETBOX_MODE`, the certificate
-in `certs/` ([CONFIGURATION.md](../CONFIGURATION.md#7-traefik-entry-tls)).
+in `certs/` ([configuration.md](../configuration.md#7-traefik-entry-tls)).
 
 ## Maintenance
 

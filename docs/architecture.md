@@ -1,7 +1,7 @@
 # Hydra AIOps — architecture, data flows and ports
 
 > This document is the "picture" of the whole system. Every module on its own page, with the rules between
-> modules and who talks to whom, is in [MODULES.md](MODULES.md). Mermaid diagrams render automatically
+> modules and who talks to whom, is in [modules.md](modules.md). Mermaid diagrams render automatically
 > as graphics in GitLab/GitHub/Gitea, VS Code (Markdown Preview Mermaid), Obsidian and similar.
 > For places where Mermaid does not work, there is an ASCII version at the end.
 
@@ -349,7 +349,7 @@ flowchart LR
 | HolmesGPT | bash / internet | — | the `bash` and `internet` tools are **off** |
 | Superset | ClickHouse | user `hydra_ro` | the same read-only profile |
 | Portal | ClickHouse | users `hydra_ro`, `hydra_rating` | `hydra_ro` SELECT only; `hydra_rating` may only INSERT into `ai_ratings`, `incident_dismissals`, `inventory`, `inventory_imports`, `case_vectors` |
-| Load test *(test only)* | test Zabbix | its own user `hydra-loadtest` | may write ONLY to the host group `Hydra loadtest`; the generator refuses a Super admin or a token that can write elsewhere ([LOADTEST.md](LOADTEST.md)) |
+| Load test *(test only)* | test Zabbix | its own user `hydra-loadtest` | may write ONLY to the host group `Hydra loadtest`; the generator refuses a Super admin or a token that can write elsewhere ([loadtest.md](loadtest.md)) |
 | Vector | ClickHouse | user `hydra_writer` | only `INSERT` into `hydra.logs`, `hydra.ai_reports`, `hydra.alert_events`, `hydra.log_sources`; only from the Hydra server IP (local: only from the isolated `hydra_data` network) |
 | hydra-intake | ClickHouse | — | **no** ClickHouse account: it sends alert states to Vector (internal port 8689, with a password) |
 | hydra-intake | Zabbix | — | only **receives** the webhook; it never calls Zabbix |

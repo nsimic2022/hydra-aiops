@@ -1,6 +1,6 @@
 # Vector (logs)
 
-[← Modules](../MODULES.md)
+[← Modules](../modules.md)
 
 ## What it does
 
@@ -68,7 +68,7 @@ dropped events ─► counted and logged (dropped_events_log)
 ## Configuration
 
 `LOG_SOURCE_CIDRS`, `LOG_MAX_PER_MIN_PER_SOURCE`, `LOG_MIN_SEVERITY`, `SIEM_*`, `CLICKHOUSE_*`, `HYDRA_DOCKER_NET`
-([CONFIGURATION.md](../CONFIGURATION.md), "Logs, SIEM" and "11. Vector"). Applied with `hydra update`.
+([configuration.md](../configuration.md), "Logs, SIEM" and "11. Vector"). Applied with `hydra update`.
 
 ## Maintenance
 

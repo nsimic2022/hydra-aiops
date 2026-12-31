@@ -1,6 +1,6 @@
 # Skills (investigation procedures)
 
-[← Modules](../MODULES.md)
+[← Modules](../modules.md)
 
 ## What it does
 

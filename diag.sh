@@ -524,4 +524,4 @@ if [[ "$FAILS" -eq 0 ]]; then
 else
   printf '%sDone: failed checks %s%s (warnings: %s)\n' "$H" "$FAILS" "$N" "$WARNS"
 fi
-printf 'Report: %s    ·    Fixes: docs/TROUBLESHOOTING.md\n' "$REPORT"
+printf 'Report: %s    ·    Fixes: docs/troubleshooting.md\n' "$REPORT"

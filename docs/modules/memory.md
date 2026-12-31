@@ -1,6 +1,6 @@
 # Memory of earlier cases
 
-[← Modules](../MODULES.md)
+[← Modules](../modules.md)
 
 ## What it does
 
@@ -64,7 +64,7 @@ Zabbix alert ─► intake ─► portal: host_history.facts(event, host, name) 
 ## Configuration
 
 `HOST_HISTORY` (`on` / `off`), `HOST_HISTORY_HOURS` (24), `AI_MEMORY` (`on` / `off`), `AI_MEMORY_SEMANTIC`, `AI_MEMORY_MIN_SIMILARITY` (0.72), `EMBED_MODEL`, `EMBED_URL`
-([CONFIGURATION.md](../CONFIGURATION.md)).
+([configuration.md](../configuration.md)).
 
 ## Maintenance
 

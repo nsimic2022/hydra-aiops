@@ -1,6 +1,6 @@
 # Zabbix integration
 
-[← Modules](../MODULES.md)
+[← Modules](../modules.md)
 
 ## What it does
 
@@ -24,8 +24,8 @@ Keep") keeps working unchanged: both of its addresses lead to hydra-intake, and 
 once. To switch to the new one, import it again (Settings → Zabbix → Hydra alerts) and delete the old one.
 
 
-The step-by-step setup is in [ZABBIX_INTEGRATION.md](../ZABBIX_INTEGRATION.md). Triggers for unusual metrics
-are in [ZABBIX_ANOMALY_TRIGGERS.md](../ZABBIX_ANOMALY_TRIGGERS.md).
+The step-by-step setup is in [zabbix-integration.md](../zabbix-integration.md). Triggers for unusual metrics
+are in [zabbix-anomaly-triggers.md](../zabbix-anomaly-triggers.md).
 
 ## Where it lives
 
@@ -49,7 +49,7 @@ are in [ZABBIX_ANOMALY_TRIGGERS.md](../ZABBIX_ANOMALY_TRIGGERS.md).
 
 ## Rules
 
-* **Hydra never writes to Zabbix** ([R4](../MODULES.md#2-rules-that-hold-for-every-module)). Zabbix enforces this
+* **Hydra never writes to Zabbix** ([R4](../modules.md#2-rules-that-hold-for-every-module)). Zabbix enforces this
   through the role of the `hydra-read` user. A security test checks that the portal, `install.sh`, `hydra`,
   `diag.sh` and `testlinks.sh` call only `*.get` methods (and `apiinfo.version`).
 * **The API key is never logged.** The media type does not write it to the Zabbix log, not even at debug level.
@@ -68,7 +68,7 @@ are in [ZABBIX_ANOMALY_TRIGGERS.md](../ZABBIX_ANOMALY_TRIGGERS.md).
 ## Configuration
 
 `ZABBIX_API_URL`, `ZABBIX_WEB_URL`, `ZABBIX_VERIFY_SSL`, `ZABBIX_SOURCE_CIDRS`, `ZABBIX_SYNC_MINUTES`,
-`ZABBIX_SYNC_SEVERITY` ([ZABBIX_INTEGRATION.md](../ZABBIX_INTEGRATION.md#8-settings-at-a-glance-env)).
+`ZABBIX_SYNC_SEVERITY` ([zabbix-integration.md](../zabbix-integration.md#8-settings-at-a-glance-env)).
 
 ## Maintenance
 
@@ -78,7 +78,7 @@ are in [ZABBIX_ANOMALY_TRIGGERS.md](../ZABBIX_ANOMALY_TRIGGERS.md).
 | Incidents do not match Zabbix | `hydra zabbix sync`; TROUBLESHOOTING 50 |
 | Change the level that reaches Hydra | `hydra zabbix level warning` (and the same in the Zabbix action) |
 | New token | `./install.sh`, option 1, or `hydra test zabbix` (asks for it) |
-| Move to a production Zabbix | [ZABBIX_INTEGRATION.md](../ZABBIX_INTEGRATION.md#7-moving-to-another-production-zabbix-server) |
+| Move to a production Zabbix | [zabbix-integration.md](../zabbix-integration.md#7-moving-to-another-production-zabbix-server) |
 
 The usual problems are TROUBLESHOOTING 24–31.
 

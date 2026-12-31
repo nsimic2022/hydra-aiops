@@ -1,6 +1,6 @@
 # Cloud AI relay (test phase only)
 
-[← Modules](../MODULES.md)
+[← Modules](../modules.md)
 
 ## What it does
 
@@ -46,14 +46,14 @@ portal status round ──GET <AI_CLOUD_URL>/models──► cloud   (always "wa
 * **Off by default.** It is on only with `AI_CLOUD=on` and a URL. While it is off, the relay answers 503.
 * **The key never reaches HolmesGPT.** HolmesGPT authenticates to the portal with its own API key
   (`Authorization: Bearer`, compared in constant time).
-* **Explicit and visible** ([R12](../MODULES.md#2-rules-that-hold-for-every-module)): the command warns first, the
+* **Explicit and visible** ([R12](../modules.md#2-rules-that-hold-for-every-module)): the command warns first, the
   map shows a warning, the top bar shows **CLOUD AI · TEST ONLY**, and `hydra ai` repeats it.
 * **`https://` only** for the cloud URL (`hydra ai cloud` refuses anything else).
 
 ## Configuration
 
 `AI_CLOUD`, `AI_CLOUD_URL`, `AI_CLOUD_MODEL`, `AI_CLOUD_RPM`, `AI_CLOUD_RPD`, `AI_CLOUD_CONTEXT`
-([CONFIGURATION.md](../CONFIGURATION.md), "Cloud AI").
+([configuration.md](../configuration.md), "Cloud AI").
 
 ## Maintenance
 

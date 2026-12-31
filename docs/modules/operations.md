@@ -1,6 +1,6 @@
 # Operations (install, update, commands, backup)
 
-[← Modules](../MODULES.md)
+[← Modules](../modules.md)
 
 ## What it does
 
@@ -45,7 +45,7 @@ The scripts drive Docker Compose (`docker compose --project-directory <folder> -
 
 * **`hydra update` keeps everything local:** `.env` (extra keys too), secrets, certificates, `runtime/`. It makes a
   backup first, pulls git, applies the schema, renders the configs and restarts what changed.
-* **Secrets are generated, never typed into `.env`** ([R9](../MODULES.md#2-rules-that-hold-for-every-module)). The
+* **Secrets are generated, never typed into `.env`** ([R9](../modules.md#2-rules-that-hold-for-every-module)). The
   installer asks for the ones only a person knows: the Zabbix token, the AD password, the SMTP password. It reads
   them hidden and stores them in `secrets/`.
 * **The backup contains passwords.** It is `chmod 600` in a root-only folder (`BACKUP_DIR`). Copy it to a second,
@@ -56,7 +56,7 @@ The scripts drive Docker Compose (`docker compose --project-directory <folder> -
 ## Configuration
 
 `BACKUP_DIR`, `BACKUP_KEEP`, `BACKUP_DAILY`, `BACKUP_CLICKHOUSE_LOGS`, `MEM_*`
-([CONFIGURATION.md](../CONFIGURATION.md)).
+([configuration.md](../configuration.md)).
 
 ## Maintenance
 

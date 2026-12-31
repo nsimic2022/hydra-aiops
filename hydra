@@ -1077,7 +1077,7 @@ ${B}hydra loadtest${N} — fire hundreds of test incidents and syslog at Hydra (
   hydra loadtest leftovers    read-only: what of the load test is still anywhere (ClickHouse, intake, files, Zabbix)
 Settings in .env: LOADTEST_HOSTS (1200), LOADTEST_START_OPEN (20), LOADTEST_PEAK_OPEN (150),
 LOADTEST_MINUTES (120, max 1440), LOADTEST_LOGS_PER_SEC (40), LOADTEST_AI_PER_KIND (3), LOADTEST_AI_MAX (60).
-Guide: docs/LOADTEST.md
+Guide: docs/loadtest.md
 EOF
       ;;
   esac

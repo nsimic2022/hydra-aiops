@@ -15,7 +15,7 @@
 --    clickhouse-client --user default --password --multiquery < clickhouse_init.sql
 --
 --  Prerequisite: SQL access management must be enabled in ClickHouse
---  (access_management=1 for the admin account) — see docs/INSTALL.md.
+--  (access_management=1 for the admin account) — see docs/install.md.
 --
 --  Tuned for a spinning HDD:
 --    - daily partitions + ttl_only_drop_parts=1 → old data is removed

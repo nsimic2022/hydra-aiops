@@ -167,11 +167,11 @@
 - `hydra ai cloud` sends the chosen model one short question before saving it, shows the cloud's reason when
   it refuses (e.g. "gemini-2.5-flash is no longer available to new users") and asks for another; the default is
   now the newest plain "flash" model.
-- Load test: the "silent host" case stays silent 75 minutes (longer than `SILENT_LOG_MINUTES`); LOADTEST.md says
+- Load test: the "silent host" case stays silent 75 minutes (longer than `SILENT_LOG_MINUTES`); loadtest.md says
   that Drain3 "new" and "surge" need about a day of logs per test host.
 
 **Testing**
-- `hydra loadtest`: a load test against a **test** Zabbix ([docs/LOADTEST.md](docs/LOADTEST.md)):
+- `hydra loadtest`: a load test against a **test** Zabbix ([docs/loadtest.md](docs/loadtest.md)):
   - over 1000 test hosts and 82 alarm kinds at every level;
   - starts with about 20 open incidents and grows to a peak;
   - storms, flapping, ACK/suppress/close and hostile input;
@@ -183,7 +183,7 @@
   load test emails to `LOADTEST_EMAIL` only, and INCIDENTS shows a LOAD TEST badge.
 
 **Documentation**
-- [docs/MODULES.md](docs/MODULES.md) and one page per module in `docs/modules/`: what it does, where it lives, how it
+- [docs/modules.md](docs/modules.md) and one page per module in `docs/modules/`: what it does, where it lives, how it
   talks to the rest, its rules, maintenance and tests. It also covers the rules between all modules, who talks to
   whom, the networks and which container gets which secret.
 - `hydra selftest` fails when a service or a portal file has no module page. A new security test checks that
@@ -230,7 +230,7 @@ First published version of Hydra AIOps: a local, read-only AIOps platform for ai
 
 **Operations**
 - Installer with offline bundle, `hydra` command (update, status, diag, test, backup/restore, selftest), nightly backups.
-- `hydra selftest`: Hydra's own tests for scripts, configs, docs links, security rules and logic ([docs/TESTING.md](docs/TESTING.md)).
+- `hydra selftest`: Hydra's own tests for scripts, configs, docs links, security rules and logic ([docs/testing.md](docs/testing.md)).
 
 ### Known limits
 
@@ -241,4 +241,4 @@ First published version of Hydra AIOps: a local, read-only AIOps platform for ai
 | Some containers still run as root (Traefik, Vector, the portal and HolmesGPT do not) | partly done — the rest step by step, with a test on the server |
 | Docker images pinned by tag, not by `sha256` digest | recommendation — the offline bundle already checks `sha256` |
 | Semantic memory threshold `AI_MEMORY_MIN_SIMILARITY` (0.72) | to be checked on real rated cases |
-| Zabbix anomaly trigger recipes ([docs/ZABBIX_ANOMALY_TRIGGERS.md](docs/ZABBIX_ANOMALY_TRIGGERS.md)) | to be checked on a live Zabbix |
+| Zabbix anomaly trigger recipes ([docs/zabbix-anomaly-triggers.md](docs/zabbix-anomaly-triggers.md)) | to be checked on a live Zabbix |

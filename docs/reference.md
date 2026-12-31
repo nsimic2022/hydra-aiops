@@ -2,7 +2,7 @@
 
 Servers, components, flows, ports, the installer and the `hydra` command, security measures, daily
 operation and the repository layout, in one place. Start with the [README](../README.md); the
-step-by-step installation is in [INSTALL.md](INSTALL.md).
+step-by-step installation is in [install.md](install.md).
 
 ## Contents
 
@@ -176,8 +176,8 @@ Create a kubeconfig with that token. `install.sh` copies it to `secrets/kubeconf
 ## 6. Installation (online → offline)
 
 > This is a short overview. The complete guide with every question and the settings of
-> the other systems is in **[docs/INSTALL.md](INSTALL.md)**, and the meaning of each
-> setting in **[docs/CONFIGURATION.md](CONFIGURATION.md)**.
+> the other systems is in **[docs/install.md](install.md)**, and the meaning of each
+> setting in **[docs/configuration.md](configuration.md)**.
 
 The Hydra server is **online only until everything is up**, then it is isolated.
 
@@ -216,7 +216,7 @@ loadtest, backup) shows one topic; `hydra help all | less` shows everything.
 | `hydra status` | health check (option 3) |
 | `hydra diag [quick\|logs]` | full diagnostics with a report in `diag/` |
 | `hydra test` | end-to-end proof: coded log → database → HolmesGPT |
-| `hydra selftest` | Hydra's own tests: scripts, configs, docs links, security rules, logic (changes nothing; see [docs/TESTING.md](TESTING.md)) |
+| `hydra selftest` | Hydra's own tests: scripts, configs, docs links, security rules, logic (changes nothing; see [docs/testing.md](testing.md)) |
 | `hydra test zabbix` | Zabbix: URL, token, hosts, read-only |
 | `hydra test email [address]` | one test email with Hydra's SMTP settings, sent from the portal (the container that sends the real emails); says whether the sign-in, TLS or the network is the problem |
 | `hydra test links [--ai]` | every link between tools with a real call (HolmesGPT → Zabbix/NetBox through its tool, hydra-intake, portal, Vector, LLM, SMTP, webhook route); `--ai`: does the AI answer correctly |
@@ -241,7 +241,7 @@ loadtest, backup) shows one topic; `hydra help all | less` shows everything.
 | `hydra tunnel` | tunnel to the AI server at another site: settings, fingerprint, connected or not, model test ([llm-tunnel.md](modules/llm-tunnel.md)) |
 | `hydra tunnel client` | the script to run once as root on the AI server (holds the tunnel password: copy it only there) |
 | `hydra tunnel client --save` | the same script into `~/hydra-tunnel.sh` (owner only), to copy to the AI server as a file (`scp`) |
-| `hydra loadtest …` | test Zabbix only: test hosts, random incidents and syslog, report, clean ([LOADTEST.md](LOADTEST.md)) |
+| `hydra loadtest …` | test Zabbix only: test hosts, random incidents and syslog, report, clean ([loadtest.md](loadtest.md)) |
 
 ### Menu
 
@@ -342,16 +342,16 @@ cases are also found by meaning (`hydra.case_vectors`, local embedding model `no
 (`hydra.log_patterns_hourly`) and every 10 minutes the portal looks for a new kind, a surge or a record that
 stopped. Findings appear as *Log Pattern Alert* in INCIDENTS. Tune it in **Settings → Unusual logs (Drain3)**
 (admins), or click the **Drain3** block on the system map. Unusual metrics come from Zabbix itself:
-see [docs/ZABBIX_ANOMALY_TRIGGERS.md](ZABBIX_ANOMALY_TRIGGERS.md).
+see [docs/zabbix-anomaly-triggers.md](zabbix-anomaly-triggers.md).
 
 **F) Self-test.** `hydra selftest` after every update: Hydra's own tests, changes nothing
-([docs/TESTING.md](TESTING.md)).
+([docs/testing.md](testing.md)).
 
 ## 8. Security
 
 | Requirement | How it is solved |
 |---|---|
-| Read-only AI | All HolmesGPT accounts are read-only (table in ARCHITECTURE.md §8). HTTP tools allow only the listed hosts, paths and methods. The `bash` and `internet` tools are off. |
+| Read-only AI | All HolmesGPT accounts are read-only (table in architecture.md §8). HTTP tools allow only the listed hosts, paths and methods. The `bash` and `internet` tools are off. |
 | No hard-coded passwords | All secrets are in `secrets/` (`.gitignore`) and are passed as **Docker Secrets**. The `secrets/` folder is `chmod 700` (root only); files are `644` because Docker Compose mounts them with the same permissions, and some containers (PostgreSQL, NetBox, Superset, portal) do not run as root. For images without `*_FILE` support a small wrapper reads the secret at start. |
 | Network isolation | `hydra_internal` (`internal: true`): PostgreSQL and Redis have no way out. `hydra_data` (`internal: true`): optional local ClickHouse and LLM, no published ports. `hydra_edge`: Traefik and outgoing traffic. Nothing in Hydra runs commands on the infrastructure. |
 | One way in | Only 80/443 (Traefik) and 514, 8687 (logs) are exposed on the host. HolmesGPT and the internal Vector ports have no route; the internal Vector ports require a password. |
@@ -400,7 +400,7 @@ hydra backup list            # backups
 ## 10. Troubleshooting
 
 > First run **`hydra diag`** (diagnostics of the whole system, report in `diag/`).
-> The complete guide with steps for the most common errors: **[docs/TROUBLESHOOTING.md](TROUBLESHOOTING.md)**.
+> The complete guide with steps for the most common errors: **[docs/troubleshooting.md](troubleshooting.md)**.
 
 | Symptom | Cause / fix |
 |---|---|
@@ -433,18 +433,18 @@ hydra/                      (default /opt/hydra)
 ├── versions.env                  ← fixed Docker image versions
 ├── .env.example                  ← example settings (the real .env is written by install.sh)
 ├── docs/
-│   ├── INSTALL.md                ← step-by-step installation
-│   ├── CONFIGURATION.md          ← reference of all settings
-│   ├── ZABBIX_INTEGRATION.md     ← Zabbix ↔ Hydra setup guide
-│   ├── ZABBIX_ANOMALY_TRIGGERS.md ← unusual metrics: baseline/anomaly trigger recipes
-│   ├── TROUBLESHOOTING.md        ← common errors and how to fix them
-│   ├── ARCHITECTURE.md           ← diagrams, flows, ports, read-only guarantees
-│   ├── TESTING.md                ← Hydra's own tests (hydra selftest)
-│   ├── CODE_MAP.md               ← what every file, function and route does (generated by tests/code_map.py)
-│   ├── REFERENCE.md              ← servers, components, ports, commands, security, layout
-│   ├── MODULES.md                ← every module, the rules between modules, who talks to whom
+│   ├── install.md                ← step-by-step installation
+│   ├── configuration.md          ← reference of all settings
+│   ├── zabbix-integration.md     ← Zabbix ↔ Hydra setup guide
+│   ├── zabbix-anomaly-triggers.md ← unusual metrics: baseline/anomaly trigger recipes
+│   ├── troubleshooting.md        ← common errors and how to fix them
+│   ├── architecture.md           ← diagrams, flows, ports, read-only guarantees
+│   ├── testing.md                ← Hydra's own tests (hydra selftest)
+│   ├── code-map.md               ← what every file, function and route does (generated by tests/code_map.py)
+│   ├── reference.md              ← servers, components, ports, commands, security, layout
+│   ├── modules.md                ← every module, the rules between modules, who talks to whom
 │   ├── modules/                  ← one page per module: what it does, maintenance, communication, tests
-│   ├── LOADTEST.md               ← hydra loadtest user guide
+│   ├── loadtest.md               ← hydra loadtest user guide
 │   └── img/                      ← portal screenshots and the tour GIF (demo mode; tests/screenshots.py)
 ├── config/
 │   ├── traefik/traefik.yml       ← static configuration (entry :443)

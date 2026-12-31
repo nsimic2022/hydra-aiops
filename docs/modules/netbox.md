@@ -1,6 +1,6 @@
 # NetBox (source of truth, optional)
 
-[← Modules](../MODULES.md)
+[← Modules](../modules.md)
 
 ## What it does
 
@@ -39,14 +39,14 @@ a host is and what it runs.
 
 ## Rules
 
-* **Read-only for the AI** ([R4](../MODULES.md#2-rules-that-hold-for-every-module)): `GET` only in the HolmesGPT
+* **Read-only for the AI** ([R4](../modules.md#2-rules-that-hold-for-every-module)): `GET` only in the HolmesGPT
   tool, a token without write rights, and the tool forces its own `Authorization` header.
 * **Login required** for the page and the API. Signed-in users may read everything; changes only by admins or
   users an admin gives permissions.
 
 ## Configuration
 
-`NETBOX_MODE`, `NETBOX_URL`, `NETBOX_WEB_URL`, `NETBOX_VERIFY_SSL` ([CONFIGURATION.md](../CONFIGURATION.md),
+`NETBOX_MODE`, `NETBOX_URL`, `NETBOX_WEB_URL`, `NETBOX_VERIFY_SSL` ([configuration.md](../configuration.md),
 "NetBox"). The token for HolmesGPT is entered in option 4.
 
 ## Maintenance

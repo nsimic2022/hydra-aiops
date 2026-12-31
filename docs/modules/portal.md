@@ -1,6 +1,6 @@
 # Portal
 
-[← Modules](../MODULES.md)
+[← Modules](../modules.md)
 
 ## What it does
 
@@ -42,7 +42,7 @@ Behind the page it also does the following:
 
 ### Inside: 22 files with one job each
 
-The full list of files, functions and routes is in [CODE_MAP.md](../CODE_MAP.md), generated from the code. The
+The full list of files, functions and routes is in [code-map.md](../code-map.md), generated from the code. The
 groups:
 
 | Group | Files | Job |
@@ -98,7 +98,7 @@ module that owns a name, not the facade (checked by a static test).
 
 ## Rules
 
-* **The portal only looks** ([R10](../MODULES.md#2-rules-that-hold-for-every-module)). The only things it writes are
+* **The portal only looks** ([R10](../modules.md#2-rules-that-hold-for-every-module)). The only things it writes are
   what the page owns: ratings, dismissals, inventory, skills, local users and Drain3 settings. Zabbix is never
   changed. Dismiss hides an incident in Hydra only.
 * **Read the status through `snapshot()`.** The round replaces the whole snapshot every 10 seconds, so never import
@@ -112,7 +112,7 @@ module that owns a name, not the facade (checked by a static test).
   * Admin writes need a super admin and the portal Origin.
   * `/internal/*` need the key and are blocked for browsers by Authelia.
 * **Strict CSP.** The page has no inline code and loads nothing from outside.
-* **One AI queue** ([R11](../MODULES.md#2-rules-that-hold-for-every-module)). Nothing calls HolmesGPT around the
+* **One AI queue** ([R11](../modules.md#2-rules-that-hold-for-every-module)). Nothing calls HolmesGPT around the
   queue.
 
 ## Configuration
@@ -126,7 +126,7 @@ The main keys:
 - load test: `LOADTEST_AI_*`;
 - cloud AI: `AI_CLOUD*`.
 
-All keys are in [CONFIGURATION.md](../CONFIGURATION.md). The portal reads the whole `.env` (`env_file`), and
+All keys are in [configuration.md](../configuration.md). The portal reads the whole `.env` (`env_file`), and
 Settings shows the values, without passwords.
 
 ## Maintenance
@@ -141,7 +141,7 @@ Settings shows the values, without passwords.
 | Missed incidents | `hydra zabbix sync` |
 | Backup | its data lives in ClickHouse and `runtime/`, both in `hydra backup` |
 
-The usual problems are in [TROUBLESHOOTING.md](../TROUBLESHOOTING.md):
+The usual problems are in [troubleshooting.md](../troubleshooting.md):
 
 - 19 (changes not visible);
 - 34, 47 and 49 (queue);

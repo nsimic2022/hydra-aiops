@@ -177,7 +177,7 @@ class Links(unittest.TestCase):
 
     def test_contents_lists_every_section(self):
         """A doc with a numbered Contents list must list every numbered ### section."""
-        for rel in ("docs/TROUBLESHOOTING.md",):
+        for rel in ("docs/troubleshooting.md",):
             md = read(rel)
             heads = re.findall(r"^### (\d+)\. ", md, re.M)
             toc = re.findall(r"^(\d+)\. \[", md.split("\n---\n", 2)[1] if md.count("\n---\n") >= 2 else md, re.M)
@@ -229,7 +229,7 @@ class BackupCoversEveryTable(unittest.TestCase):
 
 
 class ModulesAreDocumented(unittest.TestCase):
-    """docs/MODULES.md and docs/modules/ keep up with the code: a new service or portal file needs a page."""
+    """docs/modules.md and docs/modules/ keep up with the code: a new service or portal file needs a page."""
 
     def pages(self) -> str:
         return "\n".join(read(f) for f in tracked_files() if f.startswith("docs/modules/") and f.endswith(".md"))
@@ -248,10 +248,10 @@ class ModulesAreDocumented(unittest.TestCase):
                          "mention these portal files on their module page")
 
     def test_index_lists_every_page(self):
-        index = read("docs/MODULES.md")
+        index = read("docs/modules.md")
         pages = sorted(f.split("/")[-1] for f in tracked_files() if f.startswith("docs/modules/") and f.endswith(".md"))
         self.assertTrue(pages)
-        self.assertEqual([p for p in pages if f"(modules/{p})" not in index], [], "list these pages in docs/MODULES.md")
+        self.assertEqual([p for p in pages if f"(modules/{p})" not in index], [], "list these pages in docs/modules.md")
 
     def test_every_page_has_the_template(self):
         for f in tracked_files():
@@ -284,10 +284,10 @@ class PortalFiles(unittest.TestCase):
         self.assertEqual(missing, [], "add the route to the walk in test_golden.py and record again")
 
     def test_code_map_is_up_to_date(self):
-        """docs/CODE_MAP.md is generated from the code (tests/code_map.py) and must match it."""
+        """docs/code-map.md is generated from the code (tests/code_map.py) and must match it."""
         r = subprocess.run([sys.executable, str(ROOT / "tests" / "code_map.py"), "--check"], capture_output=True, text=True)
         self.assertEqual(r.returncode, 0, r.stderr + "run: python3 tests/code_map.py")
-        self.assertNotIn("(no description)", read("docs/CODE_MAP.md"), "a function or file has no description")
+        self.assertNotIn("(no description)", read("docs/code-map.md"), "a function or file has no description")
 
     def test_every_portal_function_says_what_it_does(self):
         """Every function, class and method of the portal (not the small nested helpers) has a docstring."""
@@ -406,11 +406,11 @@ class Skills(unittest.TestCase):
 
 class SettingsAreDocumented(unittest.TestCase):
     def test_env_names_used_by_code_are_documented(self):
-        """Every .env setting the portal/installer reads is in .env.example or docs/CONFIGURATION.md."""
+        """Every .env setting the portal/installer reads is in .env.example or docs/configuration.md."""
         code = portal_code()
         names = set(re.findall(r'ENV\("([A-Z][A-Z0-9_]+)"', code)) | set(re.findall(r'_env\("([A-Z][A-Z0-9_]+)"', code))
         names |= {v[0] for v in __import__("log_anomaly").FIELDS.values()}
-        docs = read(".env.example") + read("docs/CONFIGURATION.md")
+        docs = read(".env.example") + read("docs/configuration.md")
         # set by docker-compose.yml for the container (wiring, not a user setting)
         compose = read("docker-compose.yml")
         internal = {n for n in names if re.search(rf"(?m)^\s+-?\s*{n}[:=]", compose)} | {

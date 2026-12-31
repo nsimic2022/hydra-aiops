@@ -526,7 +526,7 @@ Data, passwords and settings stay. Check: `hydra diag` → "Docker networks: 192
 
 ## Zabbix
 
-> Setup guide for the whole Zabbix ↔ Hydra chain: [ZABBIX_INTEGRATION.md](ZABBIX_INTEGRATION.md).
+> Setup guide for the whole Zabbix ↔ Hydra chain: [zabbix-integration.md](zabbix-integration.md).
 
 ### 24. Zabbix: "404 Not Found" or the link opens an empty Apache page
 
@@ -966,7 +966,7 @@ The line above `✗` names the test and the reason (file and line, or the route)
 - **After `hydra update`** → run `hydra update` again (a half-finished pull), then `hydra selftest`.
 - **`skipped`** levels are not failures (a tool such as Node or a test ClickHouse is not installed — that is expected on the server).
 - **A security test fails** → a config file was changed by hand on the server (`git -C /opt/hydra-aiops status`); `git diff` shows what.
-- Details and the table of typical messages: [TESTING.md](TESTING.md#4-when-a-test-fails).
+- Details and the table of typical messages: [testing.md](testing.md#4-when-a-test-fails).
 
 ### 62. Email: `hydra test email` fails (Gmail and other SMTP)
 
@@ -983,14 +983,14 @@ The line above `✗` names the test and the reason (file and line, or the route)
 
 - **"Load test refused: … Super admin" / "can also change other host groups"**: the token belongs to the wrong
   user. The load test user needs **Admin role** and a user group with Read-write on `Hydra loadtest` only
-  ([LOADTEST.md](LOADTEST.md#3-one-time-setup-in-the-test-zabbix)).
+  ([loadtest.md](loadtest.md#3-one-time-setup-in-the-test-zabbix)).
 - **"… hosts that are not load test hosts"**: someone put a real host into `Hydra loadtest`. Move it out.
 - **"Pool overlaps with other one on this address space"**: fixed in `hydra update`. The command now picks a free
   network itself.
 - **No LOAD TEST cards in INCIDENTS, and SYNC says "… on hosts the read-only token cannot see"**: Hydra's own
   read-only Zabbix user has no Read on `Hydra loadtest`. Zabbix then sends it nothing for those hosts and hides them
   from the sync. Add the group with Read to that user's user group
-  ([LOADTEST.md](LOADTEST.md#3-one-time-setup-in-the-test-zabbix), step 5). `hydra loadtest check` warns about it.
+  ([loadtest.md](loadtest.md#3-one-time-setup-in-the-test-zabbix), step 5). `hydra loadtest check` warns about it.
 - **No LOAD TEST cards in INCIDENTS** (the token sees the group): check the Zabbix action "Hydra AI triage" (Alerts → Actions → Trigger
   actions). It must not have a host group condition that leaves out `Hydra loadtest`, and its lowest severity
   decides what reaches Hydra.
@@ -1036,7 +1036,7 @@ and Vector, and the keys between the services (`pg_*`, `ch_*`, `redis_password`,
 `holmes_api_key`, …). `hydra update` never changes an existing one. If one is
 deleted, `hydra update` creates a new one, **but the database still expects the old one**, and those
 services stop working. There is no simple command for this: the password must also be changed in the
-database itself ([CONFIGURATION.md §4](CONFIGURATION.md#4-secrets--all-secrets), "Generated DB password").
+database itself ([configuration.md §4](configuration.md#4-secrets--all-secrets), "Generated DB password").
 Restoring the file from a backup (`hydra backup list`) is the easiest way back.
 
 ### 66. Tunnel to the AI server: not connected, or the model does not answer

@@ -1,6 +1,6 @@
 # Inventory (RVTools / device lists)
 
-[← Modules](../MODULES.md)
+[← Modules](../modules.md)
 
 ## What it does
 

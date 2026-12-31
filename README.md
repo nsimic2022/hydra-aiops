@@ -167,8 +167,8 @@ devices ──syslog :514──► Vector ──► ClickHouse ──► unusual
 | Reports | Superset 6.1 |
 | Optional | a SIEM copy of all logs |
 
-The complete flows, ports and per-component details are in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)
-and [docs/REFERENCE.md](docs/REFERENCE.md).
+The complete flows, ports and per-component details are in [docs/architecture.md](docs/architecture.md)
+and [docs/reference.md](docs/reference.md).
 
 ---
 
@@ -182,7 +182,7 @@ and [docs/REFERENCE.md](docs/REFERENCE.md).
 | Identity | Every route goes through Authelia; identity headers from clients are removed. Admin pages require the admin group, checked by Authelia and again by the portal. |
 | Logs | Vector writes with an `INSERT`-only account, so stored logs cannot be changed or deleted through it. |
 | Web | Strict CSP (no inline code, nothing loaded from outside), a read-only container file system for the portal, no privileged containers. |
-| Proof | `hydra selftest` checks these rules automatically: compose networks, routes, grants, SQL parameters, API methods. It also starts the portal and tries forbidden requests ([docs/TESTING.md](docs/TESTING.md)). |
+| Proof | `hydra selftest` checks these rules automatically: compose networks, routes, grants, SQL parameters, API methods. It also starts the portal and tries forbidden requests ([docs/testing.md](docs/testing.md)). |
 
 **Prompt injection:** log messages are text an attacker may control, and they reach the LLM.
 Read-only access prevents damage to the infrastructure, but an analysis is a suggestion to check,
@@ -196,7 +196,7 @@ not a fact.
   with the engineer. Hydra collects alerts, analyses them and tells the responsible people; it has no
   automation tool.
 - **It does not replace monitoring.** Zabbix stays the source of alerts and metrics. Unusual metrics come
-  from Zabbix's own baseline and anomaly functions ([recipes](docs/ZABBIX_ANOMALY_TRIGGERS.md)).
+  from Zabbix's own baseline and anomaly functions ([recipes](docs/zabbix-anomaly-triggers.md)).
 - **It does not send data out.** There is no telemetry and no external model. The one exception is the optional
   test-phase cloud AI (`hydra ai cloud`), which is off by default and shown as CLOUD AI · TEST ONLY while it is on.
 - **It is not high-availability yet.** It runs on a single Hydra server, with nightly backups and restore.
@@ -231,30 +231,30 @@ hydra selftest           # Hydra's own tests (changes nothing)
 hydra update             # update; passwords and settings are kept, a backup is made first
 ```
 
-The full guide is [docs/INSTALL.md](docs/INSTALL.md). It covers preparing the AI and storage servers,
+The full guide is [docs/install.md](docs/install.md). It covers preparing the AI and storage servers,
 Active Directory, the Zabbix read-only account and webhook, the offline bundle, and isolation.
 
 ## Documentation
 
 | Document | Contents |
 |---|---|
-| [INSTALL.md](docs/INSTALL.md) | Step-by-step installation, every installer question, end-to-end test, isolation, backup |
-| [CONFIGURATION.md](docs/CONFIGURATION.md) | Every setting: `.env`, secrets, components, the portal, what needs a restart |
-| [ZABBIX_INTEGRATION.md](docs/ZABBIX_INTEGRATION.md) | Zabbix ↔ Hydra: read-only account, media type, actions, sync |
-| [ZABBIX_ANOMALY_TRIGGERS.md](docs/ZABBIX_ANOMALY_TRIGGERS.md) | Unusual metrics in Zabbix: ready trigger recipes |
-| [ARCHITECTURE.md](docs/ARCHITECTURE.md) | Diagrams, flows, port tables, read-only guarantees |
-| [MODULES.md](docs/MODULES.md) | Every module on its own page (what it does, how it is maintained, how it talks to the rest), the rules between modules, who talks to whom |
-| [CODE_MAP.md](docs/CODE_MAP.md) | What every file, function and route of the code does and where it is used (generated from the code) |
-| [REFERENCE.md](docs/REFERENCE.md) | Servers, components, the `hydra` command, security measures, daily operation, repository layout |
-| [TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md) | Common problems with exact steps to fix them |
-| [TESTING.md](docs/TESTING.md) | `hydra selftest`: what is checked and how |
-| [LOADTEST.md](docs/LOADTEST.md) | `hydra loadtest`: hundreds of test incidents and syslog from a test Zabbix, with safety checks and a report |
+| [install.md](docs/install.md) | Step-by-step installation, every installer question, end-to-end test, isolation, backup |
+| [configuration.md](docs/configuration.md) | Every setting: `.env`, secrets, components, the portal, what needs a restart |
+| [zabbix-integration.md](docs/zabbix-integration.md) | Zabbix ↔ Hydra: read-only account, media type, actions, sync |
+| [zabbix-anomaly-triggers.md](docs/zabbix-anomaly-triggers.md) | Unusual metrics in Zabbix: ready trigger recipes |
+| [architecture.md](docs/architecture.md) | Diagrams, flows, port tables, read-only guarantees |
+| [modules.md](docs/modules.md) | Every module on its own page (what it does, how it is maintained, how it talks to the rest), the rules between modules, who talks to whom |
+| [code-map.md](docs/code-map.md) | What every file, function and route of the code does and where it is used (generated from the code) |
+| [reference.md](docs/reference.md) | Servers, components, the `hydra` command, security measures, daily operation, repository layout |
+| [troubleshooting.md](docs/troubleshooting.md) | Common problems with exact steps to fix them |
+| [testing.md](docs/testing.md) | `hydra selftest`: what is checked and how |
+| [loadtest.md](docs/loadtest.md) | `hydra loadtest`: hundreds of test incidents and syslog from a test Zabbix, with safety checks and a report |
 | [CHANGELOG.md](CHANGELOG.md) | Contents of version 2.0 and known limits |
 
 ## License
 
 The code of this repository is licensed under [Apache 2.0](LICENSE) ([NOTICE](NOTICE)). Every component
 runs as its own unmodified Docker image under its own open-source license. A full table is in
-[REFERENCE.md](docs/REFERENCE.md#12-licenses).
+[reference.md](docs/reference.md#12-licenses).
 
 *Screenshots are from the portal's demo mode (`?demo=1`).*

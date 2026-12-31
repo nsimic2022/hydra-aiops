@@ -1,6 +1,6 @@
 # ClickHouse (data)
 
-[← Modules](../MODULES.md)
+[← Modules](../modules.md)
 
 ## What it does
 
@@ -58,9 +58,9 @@ IP and the admin workstation. The local container is reachable only on `hydra_da
 
 ## Rules
 
-* **One account per role, the least rights** ([R6](../MODULES.md#2-rules-that-hold-for-every-module)).
+* **One account per role, the least rights** ([R6](../modules.md#2-rules-that-hold-for-every-module)).
   `GRANT ALL` or `ALTER` grants are forbidden, and a security test checks the grants.
-* **Typed text only as parameters** ([R7](../MODULES.md#2-rules-that-hold-for-every-module)).
+* **Typed text only as parameters** ([R7](../modules.md#2-rules-that-hold-for-every-module)).
 * **The pattern view runs as its definer** (`DEFINER = CURRENT_USER`, `SQL SECURITY DEFINER`), so `hydra_writer`
   stays INSERT-only although its inserts fill `log_patterns_hourly`.
 * **Queries filter by host and time.** The tables are sorted that way, and the HolmesGPT tool instructions say so.
@@ -70,7 +70,7 @@ IP and the admin workstation. The local container is reachable only on `hydra_da
 ## Configuration
 
 `CLICKHOUSE_MODE` (`external` / `local`), `CLICKHOUSE_HOST`, `CLICKHOUSE_HTTP_PORT`, `CLICKHOUSE_SECURE`,
-`BACKUP_CLICKHOUSE_LOGS` ([CONFIGURATION.md](../CONFIGURATION.md)).
+`BACKUP_CLICKHOUSE_LOGS` ([configuration.md](../configuration.md)).
 
 ## Maintenance
 
@@ -80,7 +80,7 @@ IP and the admin workstation. The local container is reachable only on `hydra_da
 | Query by hand (local) | `docker compose exec clickhouse clickhouse-client` (admin password in `secrets/ch_admin_password`) |
 | Backup | local ClickHouse: `hydra backup` saves every Hydra table except `logs` (`BACKUP_CLICKHOUSE_LOGS=true` adds it; then the Drain3 kinds are rebuilt from the logs). A static test checks that a new table is added to the backup. On a Storage server ClickHouse is backed up there |
 | Disk | logs are the big table (90 days TTL); TROUBLESHOOTING 42 for growing the disk |
-| Speed | `tests/bench_queries.py` measures the portal's heavy queries on 20 M rows ([TESTING.md](../TESTING.md)) |
+| Speed | `tests/bench_queries.py` measures the portal's heavy queries on 20 M rows ([testing.md](../testing.md)) |
 
 ## Tests
 

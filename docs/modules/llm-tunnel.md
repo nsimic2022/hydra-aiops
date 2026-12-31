@@ -1,6 +1,6 @@
 # LLM tunnel: the AI server at another site (optional)
 
-[← Modules](../MODULES.md)
+[← Modules](../modules.md)
 
 ## What it does
 

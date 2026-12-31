@@ -1,6 +1,6 @@
 # Model (LLM and embeddings)
 
-[← Modules](../MODULES.md)
+[← Modules](../modules.md)
 
 ## What it does
 
@@ -56,7 +56,7 @@ The LLM never opens a connection to anything. The AI server only receives connec
 ## Configuration
 
 `AI_MODE`, `AI_ENGINE`, `AI_LLM_BASE_URL`, `AI_LLM_MODEL`, `AI_MAX_CONTEXT`, `AI_MAX_OUTPUT`, `AI_MAX_STEPS`,
-`VLLM_*`, `OLLAMA_*`, `EMBED_MODEL`, `EMBED_URL` ([CONFIGURATION.md](../CONFIGURATION.md), "LLM" and
+`VLLM_*`, `OLLAMA_*`, `EMBED_MODEL`, `EMBED_URL` ([configuration.md](../configuration.md), "LLM" and
 "HolmesGPT"). Change the variant with `./install.sh`, option 1. The model can be changed in the same place.
 
 ### Light AI mode (tests on a small model)

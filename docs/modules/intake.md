@@ -1,6 +1,6 @@
 # hydra-intake: receiving the Zabbix alerts
 
-[← Modules](../MODULES.md)
+[← Modules](../modules.md)
 
 ## What it does
 

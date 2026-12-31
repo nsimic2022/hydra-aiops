@@ -1,6 +1,6 @@
 # Load test (test Zabbix only)
 
-[← Modules](../MODULES.md)
+[← Modules](../modules.md)
 
 ## What it does
 
@@ -14,7 +14,7 @@ how the whole chain reacts under load:
 - the portal's response times.
 
 At the end it reports what was sent and what Hydra received. The user guide (Zabbix setup, commands, settings,
-report) is [LOADTEST.md](../LOADTEST.md). This page is for maintainers.
+report) is [loadtest.md](../loadtest.md). This page is for maintainers.
 
 ## Where it lives
 
@@ -51,7 +51,7 @@ These are the safety gates. The generator checks every gate before every step. I
    8 hours.
 6. **Stop closes everything.** `hydra loadtest stop`, Ctrl+C or the end of the time first sends OK to every open
    test problem.
-7. **Hydra's own Zabbix token is never used here**, and stays read-only ([R4](../MODULES.md#2-rules-that-hold-for-every-module)).
+7. **Hydra's own Zabbix token is never used here**, and stays read-only ([R4](../modules.md#2-rules-that-hold-for-every-module)).
 
 Real alerts never pass through the AI gate. Only `environment=loadtest` alerts do, and 30 minutes without one
 start the counters again.

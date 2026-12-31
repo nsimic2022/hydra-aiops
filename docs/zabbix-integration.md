@@ -5,7 +5,7 @@ Zabbix. This guide records **what was configured, where and why**, so it can be 
 new Zabbix server or checked when something stops working.
 
 Applies to: Zabbix 7.0–7.4, Hydra AIOps 2.0 (hydra-intake receives the alerts).
-Related: [CONFIGURATION.md](CONFIGURATION.md), [TROUBLESHOOTING.md](TROUBLESHOOTING.md) (items 24–32, 49–53).
+Related: [configuration.md](configuration.md), [troubleshooting.md](troubleshooting.md) (items 24–32, 49–53).
 
 ---
 
@@ -297,4 +297,4 @@ also needs a new media type import (download again, *Update existing*).
 Fixed limits ("CPU > 90 %") miss values that are wrong only **for this hour** or that **drop**.
 Zabbix can compare a metric with its own history (baselinewma, baselinedev, trendstl). Ready
 recipes, the Hydra naming convention (`Unusual:` + tag `hydra=anomaly`) and how the AI handles them:
-**[ZABBIX_ANOMALY_TRIGGERS.md](ZABBIX_ANOMALY_TRIGGERS.md)**.
+**[zabbix-anomaly-triggers.md](zabbix-anomaly-triggers.md)**.

@@ -7,12 +7,12 @@ talks to whom. Each module has its own page in [`docs/modules/`](modules/), writ
 2. **Where it lives**: container, image, files, networks, ports, volumes, secrets.
 3. **How it talks to the rest**: everything it calls and everything that calls it, with the authentication.
 4. **Rules**: what this module must and must not do.
-5. **Configuration**: the `.env` keys that change it, with links to [CONFIGURATION.md](CONFIGURATION.md).
+5. **Configuration**: the `.env` keys that change it, with links to [configuration.md](configuration.md).
 6. **Maintenance**: health, logs, updates, backup, common problems.
 7. **Tests**: what `hydra selftest` checks for it.
 
-For the whole picture as diagrams, see [ARCHITECTURE.md](ARCHITECTURE.md). For every function and route of the
-portal, see [CODE_MAP.md](CODE_MAP.md), which is generated from the code.
+For the whole picture as diagrams, see [architecture.md](architecture.md). For every function and route of the
+portal, see [code-map.md](code-map.md), which is generated from the code.
 
 ## Contents
 
@@ -149,7 +149,7 @@ center's own networks (see TROUBLESHOOTING "Hosts in 172.17–172.31 are unreach
 | `superset_secret_key` | superset, superset-init |
 
 Generated secrets are 32 bytes of randomness, created by `install.sh` when they do not exist. The full list is in
-[CONFIGURATION.md](CONFIGURATION.md#4-secrets--all-secrets).
+[configuration.md](configuration.md#4-secrets--all-secrets).
 
 ## 6. Adding or changing a module
 
@@ -161,4 +161,4 @@ Generated secrets are 32 bytes of randomness, created by `install.sh` when they 
 4. **Portal code:** every function gets a docstring that says what it does. Then run `python3 tests/code_map.py`.
    A new route must appear in the golden walk (`tests/test_golden.py`).
 5. **Behaviour:** when a change should not alter what the portal answers, the golden test must stay identical. When
-   it should, re-record with `HYDRA_GOLDEN_UPDATE=1` and read the diff ([TESTING.md](TESTING.md)).
+   it should, re-record with `HYDRA_GOLDEN_UPDATE=1` and read the diff ([testing.md](testing.md)).

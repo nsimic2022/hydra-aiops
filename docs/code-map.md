@@ -707,7 +707,7 @@ Svelte 5 source in `ui/src/`, built into `config/portal/static/ui/hydra-ui.{js,c
 | `paste/cmd.sh` | hydra paste — prepared commands from git; the user only runs them |
 | `tests/run.sh` | Hydra AIOps — tests            hydra selftest   (or: tests/run.sh) |
 
-`hydra help` lists every command; [REFERENCE.md](REFERENCE.md) explains them.
+`hydra help` lists every command; [reference.md](reference.md) explains them.
 
 ## 7. Configuration folders
 
@@ -728,14 +728,14 @@ Svelte 5 source in `ui/src/`, built into `config/portal/static/ui/hydra-ui.{js,c
 
 ## 8. Tests
 
-See [TESTING.md](TESTING.md).
+See [testing.md](testing.md).
 
 | File | What it checks |
 |---|---|
 | `tests/_clickhouse.py` | Shared test fixture: a real ClickHouse server in a temp folder with Hydra's schema and accounts. Used by test_integration and test_golden; needs HYDRA_TEST_CLICKHOUSE (or `clickhouse` on PATH). |
 | `tests/_common.py` | Shared helpers for the Hydra test suite (standard library only; PyYAML is used when present). |
 | `tests/bench_queries.py` | Speed of the portal's ClickHouse queries on a realistic hydra.logs (not part of hydra selftest). |
-| `tests/code_map.py` | Writes docs/CODE_MAP.md from the code itself: every portal file and function with its one-line description (the docstring) and where it is used; the HTTP routes; the UI files; the scripts; the config folders. |
+| `tests/code_map.py` | Writes docs/code-map.md from the code itself: every portal file and function with its one-line description (the docstring) and where it is used; the HTTP routes; the UI files; the scripts; the config folders. |
 | `tests/screenshots.py` | README pictures: every page of the portal in demo mode, the tour GIF and the themes sheet. |
 | `tests/test_browser.py` | The page in a real browser (Chromium via Playwright), demo mode, every tab: what is shown, what the buttons do, and that the browser reports no error (a CSP violation is reported as an error). Skipped when Playwright is not installed (pip install playwright && playwright install chromium). |
 | `tests/test_golden.py` | Golden test: what every portal route answers today, and what the portal sends to Zabbix, HolmesGPT, Keep and Vector. Recorded once (HYDRA_GOLDEN_UPDATE=1); every later run must give the same answers, so a cleanup or a split of the code cannot silently change or switch off a function. |

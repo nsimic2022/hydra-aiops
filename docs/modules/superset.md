@@ -1,6 +1,6 @@
 # Superset (reports)
 
-[← Modules](../MODULES.md)
+[← Modules](../modules.md)
 
 ## What it does
 
@@ -33,14 +33,14 @@ Engineers sign in through Authelia and only read.
 
 ## Rules
 
-* **Read-only data source** ([R6](../MODULES.md#2-rules-that-hold-for-every-module)): `hydra_ro` cannot write or
+* **Read-only data source** ([R6](../modules.md#2-rules-that-hold-for-every-module)): `hydra_ro` cannot write or
   change the schema, even from SQL Lab.
 * **No password sign-in.** Superset requires a password for the admin, so a random one is set and never stored.
   Sign-in is through Authelia.
 
 ## Configuration
 
-`HYDRA_ADMIN_USER`, `SUPERSET_IMAGE`, `CLICKHOUSE_*` ([CONFIGURATION.md](../CONFIGURATION.md)).
+`HYDRA_ADMIN_USER`, `SUPERSET_IMAGE`, `CLICKHOUSE_*` ([configuration.md](../configuration.md)).
 
 ## Maintenance
 

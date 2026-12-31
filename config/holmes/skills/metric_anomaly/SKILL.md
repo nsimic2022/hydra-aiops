@@ -10,7 +10,7 @@ description: "Zabbix baseline and anomaly triggers (name starts with 'Unusual:',
   (`baselinedev`, `baselinewma`, `trendstl`), not because it crossed a fixed limit. Decide whether it is
   a real problem, planned or expected work, or a normal change of load — and if it is a problem, what caused it.
 - **Scope:** any host and any metric; the trigger name starts with `Unusual:` and has the tag `hydra=anomaly`
-  (Hydra's convention, docs/ZABBIX_ANOMALY_TRIGGERS.md).
+  (Hydra's convention, docs/zabbix-anomaly-triggers.md).
 - **Agent mandate:** follow the workflow steps **in order**, Step 0 first, and answer every
   checklist point before the conclusion. Use only the read-only tools: Zabbix (`zabbix_request`,
   `*.get` methods), NetBox (`netbox_request`, GET), ClickHouse (`hydra-clickhouse`, SELECT).
@@ -117,7 +117,7 @@ so the problem may have started up to an hour before the alert time.
   - Unusual drop of traffic or transactions on a production service with user impact → service owner and on-call L3.
 - **Post-remediation monitoring:**
   - Watch the same hour on the next days; one week of normal values confirms the fix.
-- **References:** Zabbix trend functions (baselinedev, baselinewma, trendstl); docs/ZABBIX_ANOMALY_TRIGGERS.md.
+- **References:** Zabbix trend functions (baselinedev, baselinewma, trendstl); docs/zabbix-anomaly-triggers.md.
 
 ## What you never do
 - Never run, schedule or propose an automatic change (restart, failover, config change, kill, delete).

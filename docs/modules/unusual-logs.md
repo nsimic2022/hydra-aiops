@@ -1,6 +1,6 @@
 # Unusual logs (Drain3) and silent sources
 
-[← Modules](../MODULES.md)
+[← Modules](../modules.md)
 
 ## What it does
 
@@ -51,7 +51,7 @@ portal: unusual loop every LOG_ANOMALY_EVERY_MIN ◄── SQL candidates (hydra
 `LOG_ANOMALY`, `LOG_ANOMALY_EVERY_MIN`, `LOG_ANOMALY_DAYS`, `LOG_ANOMALY_NEW_SEVERITY`, `LOG_ANOMALY_SURGE_RATIO`,
 `LOG_ANOMALY_SURGE_MIN`, `LOG_ANOMALY_STOP_HOURS`, `LOG_ANOMALY_STOP_MIN`, `LOG_ANOMALY_DRAIN_SIMILARITY`,
 `LOG_ANOMALY_IGNORE`, `LOG_ANOMALY_MAX`, `LOG_ANOMALY_MAX_PER_HOST`, `SILENT_LOG_MINUTES`
-([CONFIGURATION.md](../CONFIGURATION.md), "Logs, SIEM"; ranges are enforced).
+([configuration.md](../configuration.md), "Logs, SIEM"; ranges are enforced).
 
 ## Maintenance
 

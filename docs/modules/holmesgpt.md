@@ -1,6 +1,6 @@
 # HolmesGPT (AI investigation)
 
-[← Modules](../MODULES.md)
+[← Modules](../modules.md)
 
 ## What it does
 
@@ -79,7 +79,7 @@ The entrypoint reads the secrets from `/run/secrets` into the environment at sta
 | New HolmesGPT version | change `HOLMES_IMAGE` in `versions.env`, read the changelog for toolset changes, `hydra update`, `hydra test links --ai` |
 | Change a tool | edit `custom_toolsets.yaml`; keep `methods`, `extra_headers` and `read_only` as they are; `hydra update` |
 
-The usual problems are in [TROUBLESHOOTING.md](../TROUBLESHOOTING.md):
+The usual problems are in [troubleshooting.md](../troubleshooting.md):
 
 - 32 (0 hosts);
 - 33 (error 500);

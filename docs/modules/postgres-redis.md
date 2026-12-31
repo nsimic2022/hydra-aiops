@@ -1,6 +1,6 @@
 # PostgreSQL and Redis (application databases)
 
-[← Modules](../MODULES.md)
+[← Modules](../modules.md)
 
 ## What it does
 
@@ -29,7 +29,7 @@ Hydra's own data (logs, reports, ratings) is **not** here. It is in ClickHouse (
 | Files | `config/postgres/init/` (creates the databases and users at the first start) |
 | Data | volumes `pg_data`, `redis_data` |
 | Secrets | `pg_superuser_password`, `pg_authelia_password`, `pg_netbox_password`, `pg_superset_password`, `redis_password` |
-| Option | PostgreSQL on a separate DB server (`install.sh` asks "Where does PostgreSQL run?"); Redis always stays local ([ARCHITECTURE.md](../ARCHITECTURE.md#5-option-postgresql-on-a-separate-server)) |
+| Option | PostgreSQL on a separate DB server (`install.sh` asks "Where does PostgreSQL run?"); Redis always stays local ([architecture.md](../architecture.md#5-option-postgresql-on-a-separate-server)) |
 
 ## How it talks to the rest
 
@@ -37,13 +37,13 @@ Both databases only receive connections, and only from the applications on `hydr
 
 ## Rules
 
-* **No way out, no published port** ([R8](../MODULES.md#2-rules-that-hold-for-every-module)).
+* **No way out, no published port** ([R8](../modules.md#2-rules-that-hold-for-every-module)).
 * **One user per application.** Only `postgres` itself has the superuser password.
 * **Redis requires a password** (`redis_password`). Its data may be lost at any time without harm.
 
 ## Configuration
 
-`PG_HOST`, `PG_PORT` (external PostgreSQL), memory limits `MEM_*` ([CONFIGURATION.md](../CONFIGURATION.md)).
+`PG_HOST`, `PG_PORT` (external PostgreSQL), memory limits `MEM_*` ([configuration.md](../configuration.md)).
 
 ## Maintenance
 

@@ -1,6 +1,6 @@
 # Portal page (UI)
 
-[← Modules](../MODULES.md)
+[← Modules](../modules.md)
 
 ## What it does
 

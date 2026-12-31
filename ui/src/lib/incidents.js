@@ -119,7 +119,7 @@ export function incCause(x) {
 // The skill that fits the incident (the same mapping the AI gets in its instructions)
 export function skillFor(x) {
   const t = `${x.host} ${x.name}`.toLowerCase(), cause = incCause(x), type = incType(x).icon;
-  if (/^unusual:/i.test(x.name || "")) return "metric_anomaly";   // Zabbix baseline/anomaly trigger (docs/ZABBIX_ANOMALY_TRIGGERS.md)
+  if (/^unusual:/i.test(x.name || "")) return "metric_anomaly";   // Zabbix baseline/anomaly trigger (docs/zabbix-anomaly-triggers.md)
   if (/\b(ups|pdu|crac|crah|chiller)[-_\d]|on battery|runtime|humidity|leak|cooling|temperatur.*(room|aisle|rack)/.test(t) || type === "power") return "power_cooling";
   if (/\b(psu|power supply)\b|\bfan\b|raid|\becc\b|idrac|\bilo\b|\bxcc\b|ipmi|redfish|physical disk|virtual disk|predictive fail/.test(t)) return "hardware_oob";
   if (/netapp|pure|ceph|\bosd\b|\bsan\b|\bfc\b|fibre|aggregate|\blun\b|storage|brocade|\bmds\b/.test(t)) return "storage";
