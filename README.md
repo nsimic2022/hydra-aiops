@@ -191,6 +191,7 @@ and [docs/reference.md](docs/reference.md).
 | AI access | Read-only accounts everywhere: a Zabbix API role limited to `*.get`, a NetBox view-only token, a ClickHouse `SELECT`-only account, a Kubernetes `view` role. HTTP tools are limited to listed hosts, paths and methods; shell, internet and connectivity-probe tools are off. |
 | Secrets | No password in the code or in `.env`. Secrets are generated at install time (32 random bytes each) and passed as Docker Secrets. |
 | Network | Databases sit on `internal: true` Docker networks with no way out. Only Traefik (443; 80 only redirects) and Vector (514, 8687) publish ports, plus 2222 when the optional AI tunnel is on. Traefik does not use the Docker socket. |
+| Updates | `hydra signing trust` pins the release key on the server (outside the repository); after that `hydra update` installs and `hydra paste` runs only commits signed with it. |
 | Identity | Every route goes through Authelia; identity headers from clients are removed. Admin pages require the admin group, checked by Authelia and again by the portal. |
 | Logs | Vector writes with an `INSERT`-only account, so stored logs cannot be changed or deleted through it. |
 | Web | Strict CSP (no inline code, nothing loaded from outside), a read-only container file system for the portal, no privileged containers. |

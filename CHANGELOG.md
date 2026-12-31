@@ -3,6 +3,9 @@
 ## Unreleased
 
 **Audit fixes (AUDIT/03_SECURITY.md)**
+- P4-07 / P4-08: signed updates. `hydra signing trust` pins the release key in `/etc/hydra/allowed_signers`; then
+  `hydra update` (fetch → check → move) and `hydra paste` take only commits signed with a trusted key. `hydra paste`
+  always shows the commands before it asks.
 - P5-05: hydra-intake keeps an alert until the portal reports it finished (`/internal/ask/status`): after a portal
   restart it is handed over again (or counted finished when its AI report is stored); no result after
   `INTAKE_RESULT_WAIT_MINUTES` (90) = the FAILED email. A portal restart no longer loses alerts.

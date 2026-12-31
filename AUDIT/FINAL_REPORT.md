@@ -14,9 +14,9 @@ model holds end to end, there is no SQL injection, secrets are generated and pas
 isolated, and the edge (Traefik + Authelia) is configured strictly.
 
 10 P1 problems were found:
-- **Fixed (6):** P3-16, P5-06, P5-07, P3-02, P5-05 (approved), plus P4-11 (a P2 bug fixed with them).
-- **Open (4):** P1-04/P2-01, P1-08, P4-07/P4-08 (approved: SSH signing, in progress), P4-13. They change the
-  deployment or key management.
+- **Fixed (7):** P3-16, P5-06, P5-07, P3-02, P5-05 and P4-07/P4-08 (both approved), plus P4-11 (a P2 bug
+  fixed with them).
+- **Open (3):** P1-04/P2-01, P1-08, P4-13. They change the deployment or key management and wait for approval.
 
 Verdict: ready for a **pilot** with the known limits written down. Ready for **production** once the remaining
 P1 problems are fixed and the live tests in §7 (BLOCKED) have been run on a test installation.
@@ -66,6 +66,7 @@ Details are in 03_SECURITY.md.
 | P5-07 | P1 | SMTP failure lost the notification | **fixed** (`send_retrying`, `EMAIL_RETRY_MINUTES` 1,5,15; intake too) | `test_portal_units.EmailRetries` |
 | P3-02 | P1 | HolmesGPT `connectivity_check` on in full mode | **fixed** (`config/holmes/config.yaml`) | `test_security.HolmesToolsets` (fails before, passes after) |
 | P5-05 | P1 | A portal restart lost alerts it had accepted (intake had already forgotten them) | **fixed** (intake keeps the job until `/internal/ask/status` says done; re-hands over on "unknown") | `test_intake.test_a_taken_alert_waits_until_the_portal_finished_it`, `test_portal_units.AcceptedAlertState` (fails before, passes after) |
+| P4-07 / P4-08 | P1 / P2 | `hydra paste` and `hydra update` ran unsigned code from git as root | **fixed**: `hydra signing trust` pins a key in `/etc/hydra/allowed_signers`; update = fetch → verify → move; paste verifies and always shows the commands | `test_security.SignedUpdates` (real signed, foreign-key and unsigned commits) |
 | P4-11 | P2 | Backup rotation before verification | **fixed** (`backup.sh` verifies first) | `test_static.BackupVerify.test_rotation_only_after_a_good_backup` (fails before, passes after) |
 | P2-02 | P2 | Traefik headers middleware overwrites the portal's CSP | open — confirm live (`curl -skI https://portal.<domain>/`) | — |
 | P4-12 | P2 | Partial backups/restores reported as success | open | — |
@@ -79,7 +80,6 @@ The other 20 P2 (P4-11 among them, now fixed) and 28 P3 findings are listed with
 |---|---|
 | P1-04 / P2-01 | changes `docker-compose.yml` networks and Traefik (a proxy secret header the portal checks): needs approval and a live test |
 | P1-08 | changes where the CA key lives and what Traefik mounts: needs approval (re-issue / GPO impact) |
-| P4-07, P4-08 | need a signing key (GPG/SSH) and a decision who signs releases |
 | P4-13 | needs a recovery key pair (`age`) and a decision where the private key is kept |
 | P2/P3 hardening | Holmes non-root/read-only, Vector 8687 auth, 2FA default, digest pinning, split-brain fencing, email digest in storms: planned in 03_SECURITY.md |
 
@@ -154,7 +154,8 @@ Still open: a deprecation note for the legacy `keep-api` webhook route (A-06), a
 
 ## 10. Recommended next steps
 
-1. Finish the remaining P1 problems (§5): P4-07/P4-08 signing (approved), then P1-04/P2-01, P1-08, P4-13.
+1. Turn on signed updates on the server: `sudo hydra signing trust`. Then approve the remaining P1 problems (§5):
+   P1-04/P2-01, P1-08, P4-13.
 2. Run the BLOCKED tests of §7 on a test installation: restart drills, Zabbix scenarios, restore on a second
    machine (measure RPO/RTO), and the 10 → 1000-host load test.
 3. Live checks: `curl -skI` for the CSP, the container reachability matrix, the real token rights.

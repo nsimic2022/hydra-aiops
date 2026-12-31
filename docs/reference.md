@@ -239,6 +239,7 @@ loadtest, backup) shows one topic; `hydra help all | less` shows everything.
 | `hydra backup verify [file]` | check a backup without changing anything (runs by itself after every backup) |
 | `hydra standby [status\|setup <primary>\|allow <ip> '<key>'\|pull\|promote [--force]\|off]` | the optional second (standby) server ([install.md §17](install.md#17-moving-reinstalling-upgrading-backup)) |
 | `hydra notify [check\|edit\|plan <level> <host> [group]\|test <webhook>\|webhook list\|add <name> [text\|json]\|remove <name>]` | who is told about an analysed alert, webhooks ([configuration.md §15a](configuration.md#15a-integrations-who-is-told-webhooks-export)) |
+| `hydra signing [status\|trust ['<ssh-ed25519 key>' <name>]\|off]` | signed updates: once a key is trusted, `hydra update` installs and `hydra paste` runs only commits signed with it ([install.md §17](install.md#17-moving-reinstalling-upgrading-backup)) |
 | `hydra start` / `stop` / `restart` (`up` / `down`) | start, stop or restart the whole stack; `hydra version`, `hydra url`, `hydra menu` (the interactive menu) are shortcuts |
 | `hydra 2fa code` / `hydra 2fa reset <user>` | two-factor sign-in: phone registration code, lost phone |
 | `hydra admin-reset` | the installation admin forgot the password set in the portal → back to the one in `secrets/` |

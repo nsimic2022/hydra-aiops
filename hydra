@@ -153,6 +153,11 @@ ${B}Standby server${N} (a second Hydra that takes over by hand; docs/install.md 
   hydra standby pull        on the standby: fetch one copy now
   hydra standby promote     on the standby, when the primary is lost: Hydra starts here
   hydra standby off         back to one server
+
+${B}Signed updates${N} (hydra update and hydra paste run only signed code)
+  hydra signing             trusted keys, and whether the installed version is signed
+  hydra signing trust       trust Hydra's release key (or: trust '<ssh-ed25519 key>' <name>)
+  hydra signing off         stop checking
 EOF
     ;;
     *) return 1 ;;
@@ -900,24 +905,30 @@ cmd_paste() {
     [[ -f "${HYDRA_DIR}/paste/cmd.sh" ]] && src="$(cat "${HYDRA_DIR}/paste/cmd.sh")"
   fi
   [[ -n "${src}" ]] || die "No prepared commands (paste/cmd.sh)."
+  # Only commands from a commit signed with a trusted key run as root here (audit P4-07)
+  if [[ -n "${rev}" ]]; then
+    local sig=0; hydra_check_signature "${HYDRA_DIR}" FETCH_HEAD || sig=$?
+    case "${sig}" in
+      0) ok "Signed with a trusted key." ;;
+      1) die "These commands are NOT signed with a trusted key — nothing was run. (hydra signing)" ;;
+      *) warn "Signatures are not checked on this server yet (hydra signing trust)." ;;
+    esac
+  fi
 
   say ""
   say "${B}hydra paste${N}   ${D}${rev}${N}"
   say ""
   grep -E '^# (DESC|OPIS):' <<< "${src}" | sed -E 's/^# (DESC|OPIS):[[:space:]]*/  • /' || true
   say ""
-  if [[ "${1:-}" == "show" ]]; then
-    say "${D}--- commands ---${N}"; grep -vE '^#|^[[:space:]]*$' <<< "${src}" | sed 's/^/  /'; return 0
-  fi
+  # the commands are always shown before the question: nothing runs unseen
+  say "${D}--- commands ---${N}"; grep -vE '^#|^[[:space:]]*$' <<< "${src}" | sed 's/^/  /'
+  say ""
+  [[ "${1:-}" == "show" ]] && return 0
   sum="$(printf '%s' "${src}" | sha256sum | cut -c1-16)"
   if when="$(grep -E "^${sum} " "${done_file}" 2>/dev/null | tail -1 | cut -d' ' -f2-)" && [[ -n "${when}" ]]; then
     warn "These commands were already run: ${when}"
   fi
-  read -r -p "Run them? (show = list the commands) [y/N] " ans || true
-  if [[ "${ans}" == "show" ]]; then
-    grep -vE '^#|^[[:space:]]*$' <<< "${src}" | sed 's/^/  /'
-    read -r -p "Run them? [y/N] " ans || true
-  fi
+  read -r -p "Run them? [y/N] " ans || true
   [[ "${ans}" =~ ^[dDyY] ]] || { say "Nothing was run."; return 0; }
 
   mkdir -p "${HYDRA_DIR}/diag"
@@ -931,6 +942,52 @@ cmd_paste() {
   say ""
   if [[ "${rc}" -eq 0 ]]; then ok "Done. Output saved to: ${log}"
   else warn "Finished with an error (exit ${rc}). Output saved to: ${log}"; fi
+}
+
+# --- hydra signing: which key may sign the code that hydra update and hydra paste run (audit P4-07/P4-08) ---
+cmd_signing() {
+  local f ans key name fp
+  f="$(hydra_signers_file)"
+  case "${1:-status}" in
+    status)
+      if [[ -s "${f}" ]]; then
+        ok "Signed updates are required. Trusted keys (${f}):"
+        local ktype kdata
+        while read -r name ktype kdata; do
+          [[ -n "${kdata}" ]] || continue
+          fp="$(ssh-keygen -lf <(printf '%s %s\n' "${ktype}" "${kdata}") 2>/dev/null | awk '{print $2}')"
+          say "  ${name}  ${fp:-?}"
+        done < <(sed -E 's/ namespaces="git"//' "${f}")
+        local sig=0; hydra_check_signature "${HYDRA_DIR}" HEAD || sig=$?
+        if [[ "${sig}" -eq 0 ]]; then ok "The installed version is signed with a trusted key."
+        else warn "The installed version is NOT signed with a trusted key (an update will refuse unsigned code)."; fi
+      else
+        warn "Signatures are not checked yet: hydra update and hydra paste run any code from git."
+        say "  Turn it on: hydra signing trust   (Hydra's release key; or: hydra signing trust '<ssh-ed25519 key>' <name>)"
+      fi ;;
+    trust)
+      key="${2:-${HYDRA_RELEASE_KEY}}"; name="${3:-hydra-release}"
+      [[ "${key}" =~ ^ssh-ed25519\ [A-Za-z0-9+/]+=*$ ]] || die "That is not an ssh-ed25519 public key."
+      [[ "${name}" =~ ^[A-Za-z0-9@._-]{1,64}$ ]] || die "Name: letters, digits, @ . _ - only."
+      command -v ssh-keygen >/dev/null 2>&1 || die "ssh-keygen is missing (install openssh-client)."
+      fp="$(ssh-keygen -lf <(printf '%s\n' "${key}") | awk '{print $2}')"
+      say "Trust this key for hydra update and hydra paste: ${B}${name}${N}  ${fp}"
+      say "  After this, only commits signed with a trusted key are installed or run."
+      read -r -p "Trust it? [y/N] " ans || ans=""
+      [[ "${ans}" =~ ^[yYdD] ]] || die "Nothing was changed."
+      install -d -m 755 "$(dirname "${f}")"
+      { grep -vF "${key}" "${f}" 2>/dev/null || true; printf '%s namespaces="git" %s\n' "${name}" "${key}"; } > "${f}.new"
+      chmod 644 "${f}.new"; mv -f "${f}.new" "${f}"
+      ok "Trusted (${f})."
+      local sig=0; hydra_check_signature "${HYDRA_DIR}" HEAD || sig=$?
+      [[ "${sig}" -eq 0 ]] || warn "The installed version itself is not signed with this key — check: hydra signing" ;;
+    off)
+      [[ -s "${f}" ]] || { say "Signatures are not checked (nothing to turn off)."; return 0; }
+      read -r -p "Stop checking signatures (hydra update and hydra paste then run any code from git)? [y/N] " ans || ans=""
+      [[ "${ans}" =~ ^[yYdD] ]] || die "Nothing was changed."
+      rm -f "${f}"; warn "Signatures are no longer checked." ;;
+    *) die "Usage: hydra signing [status | trust ['<ssh-ed25519 key>' <name>] | off]" ;;
+  esac
 }
 
 # --- Two-factor sign-in (HYDRA_2FA in .env) ---------------------------------
@@ -1314,6 +1371,7 @@ main() {
     urls|url)       cmd_urls ;;
     paste)          cmd_paste "$@" ;;
     notify)         cmd_notify "$@" ;;
+    signing)        cmd_signing "$@" ;;
     fix)            if [[ "${1:-}" == "zabbix" ]]; then shift; cmd_fix_zabbix "$@"; else warn "Known: hydra fix zabbix [user]"; exit 2; fi ;;
     move)           cmd_move "$@" ;;
     2fa|totp)       cmd_2fa "$@" ;;

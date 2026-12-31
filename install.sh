@@ -2509,18 +2509,29 @@ option_update() {
         from="${applied}"
       fi
       info "Current version: $(_git log -1 --format='%h  %cd  %s' --date=format:'%Y-%m-%d %H:%M')"
-      if run_step "Fetching changes from git (git pull)" \
-           git -C "${SCRIPT_DIR}" -c safe.directory="${SCRIPT_DIR}" pull --ff-only --quiet; then
-        :
-      elif _git fetch -q origin main 2>/dev/null && ! _git merge-base HEAD FETCH_HEAD >/dev/null 2>&1; then
-        # The history on GitHub was replaced (e.g. Hydra 2.0 = one new commit): pull --ff-only cannot follow it.
-        # The tree is clean (checked above) and .env, secrets/, certs/, runtime/ are not tracked, so nothing local is lost.
-        warn "Hydra's git history was replaced by a new version — switching to it."
-        _git tag -f "before-$(_git rev-parse --short HEAD)" HEAD >/dev/null 2>&1 || true
-        run_step "Switching to the new version" _git reset --hard --quiet FETCH_HEAD \
-          || die "Could not switch to the new version (git reset). Nothing else was changed."
+      if run_step "Fetching changes from git" _git fetch -q origin main; then
+        # Only a commit signed with a key trusted on THIS server is installed (audit P4-08; hydra signing)
+        local sig=0; hydra_check_signature "${SCRIPT_DIR}" FETCH_HEAD || sig=$?
+        case "${sig}" in
+          0) ok "The new version is signed with a trusted key." ;;
+          1) die "The new version on git is NOT signed with a trusted key — nothing was installed. (hydra signing)" ;;
+          *) warn "Signatures are not checked on this server yet (turn it on: hydra signing trust)." ;;
+        esac
+        if _git merge-base --is-ancestor HEAD FETCH_HEAD 2>/dev/null; then
+          run_step "Moving to the new version" _git merge --ff-only --quiet FETCH_HEAD \
+            || die "Could not move to the new version (git merge). Nothing else was changed."
+        elif ! _git merge-base HEAD FETCH_HEAD >/dev/null 2>&1; then
+          # The history on GitHub was replaced (e.g. Hydra 2.0 = one new commit): a fast-forward cannot follow it.
+          # The tree is clean (checked above) and .env, secrets/, certs/, runtime/ are not tracked, so nothing local is lost.
+          warn "Hydra's git history was replaced by a new version — switching to it."
+          _git tag -f "before-$(_git rev-parse --short HEAD)" HEAD >/dev/null 2>&1 || true
+          run_step "Switching to the new version" _git reset --hard --quiet FETCH_HEAD \
+            || die "Could not switch to the new version (git reset). Nothing else was changed."
+        else
+          warn "This server has its own commits that are not on git — not changed. Applying the files already on the server."
+        fi
       else
-        warn "git pull failed (no internet or GitHub access?). Applying the files already on the server."
+        warn "git fetch failed (no internet or GitHub access?). Applying the files already on the server."
       fi
     else
       warn "This is not a git checkout — applying the files already on the server (e.g. copied manually)."

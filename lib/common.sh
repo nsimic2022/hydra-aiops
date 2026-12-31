@@ -76,3 +76,22 @@ hydra_ai_interrupt() {
   [[ "${n}" -gt 0 ]] && printf '    (written to runtime/ai-interrupted.log; ask again in the portal when Hydra is back)\n' >&2
   return 0
 }
+
+# --- Signed updates (audit P4-07 / P4-08) -----------------------------------------------------------------
+# hydra update and hydra paste run code from git as root. Once a key is trusted on this server
+# (/etc/hydra/allowed_signers, written by "hydra signing trust"), they run only commits signed with it.
+# The file lives outside the Hydra folder on purpose: a change in the repository cannot change who is trusted.
+# HYDRA_RELEASE_KEY is the key Hydra's commits are signed with (offered by "hydra signing trust").
+# shellcheck disable=SC2034  # used by the hydra CLI (hydra signing trust)
+HYDRA_RELEASE_KEY='ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIKy87HxSEheG8vEPhSs9u2KZCtVErAQfpmprtUJCZ2w7'
+hydra_signers_file() { printf '%s' "${HYDRA_SIGNERS_FILE:-/etc/hydra/allowed_signers}"; }
+
+# hydra_check_signature DIR REV → 0 = signed by a trusted key, 1 = NOT (refuse), 2 = no trusted key set (not checked)
+hydra_check_signature() {
+  local dir="$1" rev="$2" f
+  f="$(hydra_signers_file)"
+  [[ -s "${f}" ]] || return 2
+  command -v ssh-keygen >/dev/null 2>&1 || { printf '  ! ssh-keygen is missing (openssh-client): signatures cannot be checked\n' >&2; return 1; }
+  git -C "${dir}" -c safe.directory="${dir}" -c gpg.format=ssh -c gpg.ssh.program=ssh-keygen \
+      -c gpg.ssh.allowedSignersFile="${f}" verify-commit "${rev}" >/dev/null 2>&1
+}

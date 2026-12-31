@@ -7,11 +7,13 @@ import http.client
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
 import time
 import unittest
+from pathlib import Path
 
 from _common import (
     PORTAL,
@@ -266,6 +268,47 @@ class HolmesToolsets(unittest.TestCase):
         for name in self.MUST_BE_OFF:
             self.assertIn(name, ts, f"{name} must be listed (an unlisted toolset keeps its upstream default)")
             self.assertIs(ts[name].get("enabled"), False, f"{name} must be enabled: false")
+
+
+class SignedUpdates(unittest.TestCase):
+    """Audit P4-07/P4-08: hydra update and hydra paste run code from git as root. Once a key is trusted on the
+    server (/etc/hydra/allowed_signers), only commits signed with it are installed or run."""
+
+    def check(self, repo, rev, signers):
+        r = subprocess.run(["bash", "-c", f'. "{ROOT}/lib/common.sh"; hydra_check_signature "$1" "$2"', "x", repo, rev],
+                           env=dict(os.environ, HYDRA_SIGNERS_FILE=signers), capture_output=True, text=True)
+        return r.returncode
+
+    @unittest.skipUnless(shutil.which("ssh-keygen"), "needs ssh-keygen (openssh-client)")
+    def test_signed_unsigned_and_foreign_commits(self):
+        with tempfile.TemporaryDirectory() as t:
+            for k in ("release", "other"):
+                subprocess.run(["ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-C", k, "-f", f"{t}/{k}"], check=True)
+            repo = f"{t}/repo"
+            g = ["git", "-C", repo, "-c", "user.name=t", "-c", "user.email=t@example.lan", "-c", "gpg.format=ssh",
+                 "-c", "gpg.ssh.program=ssh-keygen", "-c", "commit.gpgsign=false"]
+            subprocess.run(["git", "init", "-q", repo], check=True)
+            subprocess.run(g + ["commit", "-q", "--allow-empty", "-m", "unsigned"], check=True)
+            subprocess.run(g + ["-c", f"user.signingkey={t}/other", "commit", "-q", "-S", "--allow-empty", "-m", "foreign"], check=True)
+            subprocess.run(g + ["-c", f"user.signingkey={t}/release", "commit", "-q", "-S", "--allow-empty", "-m", "signed"], check=True)
+            signers = f"{t}/allowed_signers"
+            Path(signers).write_text(f'hydra-release namespaces="git" {Path(t, "release.pub").read_text().strip()}\n')
+            self.assertEqual(self.check(repo, "HEAD", signers), 0, "signed with the trusted key")
+            self.assertEqual(self.check(repo, "HEAD~1", signers), 1, "signed with another key: refused")
+            self.assertEqual(self.check(repo, "HEAD~2", signers), 1, "unsigned: refused")
+            self.assertEqual(self.check(repo, "HEAD~2", f"{t}/none"), 2, "no trusted key on the server: not checked")
+
+    def test_update_and_paste_check_before_they_run(self):
+        inst = (ROOT / "install.sh").read_text(encoding="utf-8")
+        self.assertLess(inst.index('hydra_check_signature "${SCRIPT_DIR}" FETCH_HEAD'), inst.index("_git merge --ff-only"))
+        self.assertLess(inst.index('hydra_check_signature "${SCRIPT_DIR}" FETCH_HEAD'), inst.index("_git reset --hard --quiet FETCH_HEAD"))
+        self.assertNotIn("pull --ff-only", inst, "no git pull: fetch, check, then move")
+        cli = (ROOT / "hydra").read_text(encoding="utf-8")
+        paste = cli[cli.index("cmd_paste() {"):cli.index("\n}\n", cli.index("cmd_paste() {"))]
+        self.assertLess(paste.index("hydra_check_signature"), paste.index('bash -c "${src}"'))
+        self.assertLess(paste.index("--- commands ---"), paste.index("Run them?"), "the commands are shown before the question")
+        common = (ROOT / "lib/common.sh").read_text(encoding="utf-8")
+        self.assertIn("/etc/hydra/allowed_signers", common, "the trusted keys live outside the repository")
 
 
 class Licences(unittest.TestCase):

@@ -863,6 +863,21 @@ and Vector buffers on disk while ClickHouse is away. When the server itself is l
 Practise it once on a test machine: `hydra backup verify` says the backup is complete, the drill says how long
 the restore takes on your hardware.
 
+### Signed updates
+`hydra update` installs, and `hydra paste` runs, code from git as root. To make sure that code really comes from
+Hydra's releases, trust the release key once on the server:
+
+```
+sudo hydra signing trust      # shows the key's fingerprint, asks, writes /etc/hydra/allowed_signers
+hydra signing                 # trusted keys, and whether the installed version is signed
+```
+
+From then on an update or a `hydra paste` whose commit is not signed with a trusted key is refused, and nothing is
+changed. The file is outside the Hydra folder on purpose: a change in the repository cannot change who is trusted.
+Your own key can be added too: `hydra signing trust '<ssh-ed25519 …>' <name>`. An edit made in GitHub's web editor
+is not signed with Hydra's key, so it is refused until a signed commit follows it. To stop checking:
+`hydra signing off`. Without a trusted key nothing changes: updates work as before, with a warning.
+
 ### A second Hydra server (standby, optional)
 A standby server is a second machine with Hydra installed but **stopped**. Every 15 minutes it fetches a fresh
 copy of the primary (the same content as a backup), checks it and keeps the newest two. When the primary is lost,
