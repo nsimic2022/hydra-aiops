@@ -49,7 +49,7 @@
     let t;
     switch (id) {
       case "zabbix": t = m.alerts_15m !== undefined ? `${fmt(m.alerts_15m)} alerts / 15 min` : svc?.detail; break;
-      case "keep": t = m.alerts_active !== undefined ? `${fmt(m.alerts_active)} active alerts` : svc?.detail; break;
+      case "intake": t = svc?.state === "ok" && m.alerts_active !== undefined ? `${fmt(m.alerts_active)} active alerts · ${svc.detail}` : svc?.detail; break;
       case "holmes": t = busy ? "investigating…" : m.ai_reports_today !== undefined ? `${fmt(m.ai_reports_today)} analyses today` : svc?.detail; break;
       case "vllm": t = svc?.state === "ok" ? `${svc.detail} · ${svc.latency_ms} ms` : svc?.detail; break;
       case "devices": case "vector": t = m.logs_per_min !== undefined ? `${fmt(m.logs_per_min)} logs/min` : svc?.detail; break;
@@ -104,12 +104,12 @@
     if (!prev) { prev = { ...mm }; return; }
     const d = (k) => Math.max(0, (mm[k] || 0) - (prev[k] || 0));
     const newAlerts = d("alerts_firing_total"), newHigh = d("alerts_high_total"), newReports = d("ai_reports_total");
-    for (let i = 0; i < Math.min(newAlerts, 6); i++) chain([["zabbix-keep"]], i * 280);
-    for (let i = 0; i < Math.min(newHigh, 3); i++) chain([["zabbix-keep"], ["keep-holmes"]], 200 + i * 400);
+    for (let i = 0; i < Math.min(newAlerts, 6); i++) chain([["zabbix-intake"]], i * 280);
+    for (let i = 0; i < Math.min(newHigh, 3); i++) chain([["zabbix-intake"], ["intake-holmes"]], 200 + i * 400);
     for (let i = 0; i < Math.min(newReports, 3); i++) {
-      chain([["holmes-vllm", { reverse: true }], ["keep-holmes", { reverse: true }]], i * 500);
-      chain([["keep-email"]], 1900 + i * 500);
-      chain([["keep-vector"], ["vector-clickhouse"]], 2100 + i * 500);
+      chain([["holmes-vllm", { reverse: true }], ["intake-holmes", { reverse: true }]], i * 500);
+      chain([["intake-email"]], 1900 + i * 500);
+      chain([["intake-vector"], ["vector-clickhouse"]], 2100 + i * 500);
     }
     prev = { ...mm };
   }

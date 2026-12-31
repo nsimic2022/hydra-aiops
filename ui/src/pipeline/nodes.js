@@ -10,11 +10,11 @@ export const LANE = 54;   // "lane" above the first row for the links HolmesGPT 
 
 export const NODES = [
   { id: "zabbix", code: "H/01", name: "Zabbix", group: "src", x: C0, y: RA,
-    role: "Monitors network, servers and Kubernetes. When it detects a problem, it sends an alert to Keep via webhook.",
+    role: "Monitors network, servers and Kubernetes. When it detects a problem, it sends an alert to Hydra (intake) via webhook.",
     where: "Separate server (existing)", ports: "443 (web, API)" },
-  { id: "keep", code: "H/02", name: "Keep", group: "alert", x: C1, y: RA,
-    role: "Alert hub: merges duplicates, groups related alerts into incidents and runs workflows — AI investigation, email and archive.",
-    where: "Hydra server (container)", ports: "8080 API, 3000 UI" },
+  { id: "intake", code: "H/02", name: "Intake", group: "alert", x: C1, y: RA,
+    role: "Hydra's own alert intake. Receives every Zabbix alert, answers at once and keeps it on disk (nothing is lost when something restarts), drops repeats, archives every state change and hands each new High/Disaster problem to the AI queue. If the AI cannot take it for 15 minutes, it emails \"AI analysis FAILED\". No web UI: alerts appear under INCIDENTS.",
+    where: "Hydra server (container)", ports: "8090 (internal; Zabbix through Traefik 443)" },
   { id: "holmes", code: "H/03", name: "HolmesGPT", group: "ai", x: C2, y: RA,
     role: "AI investigator. For every High/Disaster alert it only READS Zabbix, NetBox, ClickHouse and Kubernetes and looks for the most likely root cause. It never changes anything. No web UI of its own: it runs in the background, and its analyses appear under INCIDENTS, in email and in Superset.",
     where: "Hydra server (container, no external route)", ports: "5050 (internal only)" },
@@ -34,7 +34,7 @@ export const NODES = [
     role: "Devices that SEND logs (syslog): switches, routers, firewalls, servers. Not the same as NetBox: NetBox is the inventory, these are the devices themselves and their logs arriving at Vector on port 514.",
     where: "Data center", ports: "514 udp/tcp → Hydra" },
   { id: "vector", code: "H/09", name: "Vector", group: "data", x: C1, y: RC,
-    role: "Receives logs, drops noise (INFO/DEBUG), buffers them on disk and writes them to ClickHouse in batches. Also records which device sent logs when (to detect silent sources) and receives AI reports from Keep. No web UI (runs in the background).",
+    role: "Receives logs, drops noise (INFO/DEBUG), buffers them on disk and writes them to ClickHouse in batches. Also records which device sent logs when (to detect silent sources) and receives the alert archive and the AI reports. No web UI (runs in the background).",
     where: "Hydra server (container)", ports: "514, 8687 (external) · 8688/8689 (internal)" },
   { id: "clickhouse", code: "H/10", name: "ClickHouse", group: "data", x: C2, y: RC,
     role: "Archive: logs (90 days), AI reports and alert history (2 years). Old data is deleted automatically. No web UI of its own: data is explored in Superset (SQL Lab, dashboards).",
@@ -57,11 +57,11 @@ export const NODE = Object.fromEntries(NODES.map((n) => [n.id, n]));
 // kind = flow (data flow) | ro (AI only reads)
 // r: h = horizontal (same row) | v = vertical (same column) | dh = down then horizontal | up = up over the lane
 export const EDGES = [
-  { id: "zabbix-keep", from: "zabbix", to: "keep", kind: "flow", label: "webhook", r: "h" },
-  { id: "keep-holmes", from: "keep", to: "holmes", kind: "flow", label: "/api/chat", r: "h" },
+  { id: "zabbix-intake", from: "zabbix", to: "intake", kind: "flow", label: "webhook", r: "h" },
+  { id: "intake-holmes", from: "intake", to: "holmes", kind: "flow", label: "AI queue", r: "h" },
   { id: "holmes-vllm", from: "holmes", to: "vllm", kind: "flow", label: "LLM", r: "h" },
-  { id: "keep-email", from: "keep", to: "email", kind: "flow", label: "report", r: "dh", off: -40 },
-  { id: "keep-vector", from: "keep", to: "vector", kind: "flow", label: "archive", r: "v", off: 30 },
+  { id: "intake-email", from: "intake", to: "email", kind: "flow", label: "report", r: "dh", off: -40 },
+  { id: "intake-vector", from: "intake", to: "vector", kind: "flow", label: "archive", r: "v", off: 30 },
   { id: "devices-vector", from: "devices", to: "vector", kind: "flow", label: "syslog :514", r: "h" },
   { id: "vector-clickhouse", from: "vector", to: "clickhouse", kind: "flow", label: "batch 10 s", r: "h" },
   { id: "clickhouse-superset", from: "clickhouse", to: "superset", kind: "flow", label: "SELECT", r: "h" },
