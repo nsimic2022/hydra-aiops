@@ -58,6 +58,8 @@ from holmes import (
     ai_stop_all,
     ask_for_alert,
     ask_holmes_stream,
+    forget_alert,
+    no_answer,
     with_ai_state,
 )
 from incident_actions import (
@@ -626,6 +628,15 @@ class Handler(BaseHTTPRequestHandler):
 
         def run() -> tuple[int, dict[str, Any]]:
             code, result = ask_for_alert(body, dedup, ctl, kind, event if event.isdigit() else "")
+            if code == 200 and no_answer(result) and not ctl.get("stopped") and not result.get("hydra_same_event"):
+                # The model stopped without writing anything (small models do): ask once more
+                print(f"[hydra-portal] {inv_host or event}: the model gave no answer — asking once more", flush=True)
+                forget_alert(dedup)
+                code, result = ask_for_alert(body, "", ctl, kind, event if event.isdigit() else "")
+                if code == 200 and no_answer(result):
+                    code, result = 502, {"error": "the model gave no answer twice (a small model that stopped early, or "
+                                                  "too little room for the answer: AI_MAX_OUTPUT / AI_LIGHT_OUTPUT). "
+                                                  "Re-analyze, or a larger model."}
             ctl["done"].set()
             if light and code == 200:
                 result = light_mark(result)

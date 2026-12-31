@@ -675,7 +675,7 @@ class AlertNotify(unittest.TestCase):
             self.assertEqual(self.n.recipients(True), [])
 
     def test_messages_match_keeps_templates(self):
-        subj, text = self.n.message(self.info, {"analysis": "## Summary\\nOld logs."}, False)
+        subj, text = self.n.message(self.info, {"analysis": "## Summary\nOld logs."}, False)
         self.assertEqual(subj, "[Hydra AI] High | app-linux-01 | Disk full")
         self.assertIn("HYDRA AIOps — AI incident analysis", text)
         self.assertIn("Old logs.", text)
@@ -1055,3 +1055,34 @@ class AiPause(unittest.TestCase):
         self.assertIn('rm -f "${HYDRA_DIR}/runtime/portal/ai-paused"', cli)
         for sub in ("status", "stop", "pause", "start", "light", "full", "report"):
             self.assertIn(f"  hydra ai {sub}", cli)
+
+
+class EmailTextAndNoAnswer(unittest.TestCase):
+    """The email shows the analysis as plain text; an empty model answer is asked once more."""
+
+    def test_plain_text(self):
+        import alert_notify
+        t = alert_notify.plain("## Summary\nCPU **busy** on `web01`.\n- check /var/log_file x_y\n\n_Light AI mode (test)._")
+        self.assertEqual(t, "SUMMARY\n-------\nCPU busy on web01.\n- check /var/log_file x_y\n\nLight AI mode (test).")
+        _subj, body = alert_notify.message({"name": "n", "host": "h", "ip": "", "severity": "High", "time": "t",
+                                            "event": "1", "description": ""}, {"analysis": "## Summary\n_x_"}, False)
+        self.assertNotIn("## ", body)
+        self.assertNotIn("_x_", body)
+
+    def test_no_answer_detected_and_retried(self):
+        import holmes
+        self.assertTrue(holmes.no_answer({"analysis": "The model ended its turn without an answer (finish_reason: stop)."}))
+        self.assertTrue(holmes.no_answer({"analysis": "  "}))
+        self.assertFalse(holmes.no_answer({"analysis": "## Summary\nok"}))
+        app = (ROOT / "config" / "portal" / "http_app.py").read_text(encoding="utf-8")
+        self.assertIn("asking once more", app)
+        self.assertIn("the model gave no answer twice", app)
+
+    def test_run_end_cleans_but_keeps_reports(self):
+        cli = (ROOT / "hydra").read_text(encoding="utf-8")
+        self.assertIn('setsid nohup "${HYDRA_DIR}/hydra" loadtest finish-run "${cid}"', cli)
+        fin = cli[cli.index("    finish-run)"):cli.index("    finish-run)") + 1500]
+        self.assertLess(fin.index("lt_save_reports"), fin.index("lt_purge data"), "reports first, then the data")
+        self.assertIn("a new load test is running — nothing cleaned", fin)
+        purge = cli[cli.index("lt_purge() {"):cli.index("lt_leftovers() {")]
+        self.assertNotIn("ai-report-loadtest-*.txt; do", purge, "the reports in logs/ are kept")

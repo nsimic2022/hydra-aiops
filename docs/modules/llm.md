@@ -72,7 +72,7 @@ ticket) and makes only the analysis short:
 | Fixed part from HolmesGPT | ~9000 tokens | ~1000 tokens (intro only, no skill catalog, no guidelines) |
 | Tools | Zabbix, NetBox, ClickHouse, Kubernetes, skills, planning | Zabbix and ClickHouse only |
 | Model calls | `AI_MAX_STEPS` (15–30) | `AI_LIGHT_STEPS` (3 = two lookups + the answer) |
-| Context / answer | `AI_MAX_CONTEXT` / `AI_MAX_OUTPUT` | `AI_LIGHT_CONTEXT` 4096 / `AI_LIGHT_OUTPUT` 1024 |
+| Context / answer | `AI_MAX_CONTEXT` / `AI_MAX_OUTPUT` | `AI_LIGHT_CONTEXT` 6144 / `AI_LIGHT_OUTPUT` 2048 |
 | Tool answer | up to 15 % of the context | `AI_LIGHT_TOOL_TOKENS` 700, the rest is cut |
 
 The **light skill** (in `config/portal/light_mode.py`) is one universal procedure: one Zabbix `event.get`, the

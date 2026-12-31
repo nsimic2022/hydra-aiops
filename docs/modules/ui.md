@@ -15,8 +15,8 @@ The page engineers work in. It has these tabs:
 | **WEB** | links to the tools |
 | **SETTINGS** | admins only |
 
-The top bar shows the severity tiles and, when they apply, **PORTAL OFFLINE**, **LIGHT AI · TEST** and
-**CLOUD AI · TEST ONLY**. Under the open incidents, problems Zabbix resolved in the last `RESOLVED_SHOW_MINUTES`
+The top bar shows the severity tiles and, when they apply, **PORTAL OFFLINE**, **AI PAUSED** and
+**CLOUD AI · TEST ONLY**. OPEN shows every problem that is still open in Zabbix, however old. Under the open incidents, problems Zabbix resolved in the last `RESOLVED_SHOW_MINUTES`
 stay greyed ("RESOLVED IN ZABBIX"), with their AI report.
 
 ### What the AI did — the same everywhere

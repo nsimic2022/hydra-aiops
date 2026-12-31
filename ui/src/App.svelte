@@ -83,7 +83,6 @@
     {#if DEMO}<span class="demo-flag mono">DEMO DATA</span>{/if}
     {#if app.offline}<span class="demo-flag mono" title={app.liveText}>PORTAL OFFLINE</span>{/if}
     {#if app.status?.ai_paused}<span class="demo-flag mono" title="hydra ai pause: new alerts are stored and shown, but not analysed. Resume: hydra ai start">AI PAUSED</span>{/if}
-    {#if app.status?.ai_light?.on}<span class="demo-flag mono" title={`Light AI mode (test): short analyses with at most ${app.status.ai_light.steps} model calls and only the Zabbix and ClickHouse tools. Full analyses again: hydra ai light off.`}>LIGHT AI · TEST</span>{/if}
     {#if app.status?.ai_cloud?.on}<span class="demo-flag mono" title={`The AI model is in the cloud (${app.status.ai_cloud.model}): alerts, Zabbix data and logs the AI reads leave the data center. Test phase only — back: hydra ai local. Requests: ${app.status.ai_cloud.minute}/${app.status.ai_cloud.rpm} this minute, ${app.status.ai_cloud.day}/${app.status.ai_cloud.rpd} today.`}>CLOUD AI · TEST ONLY</span>{/if}
   </div>
 </header>

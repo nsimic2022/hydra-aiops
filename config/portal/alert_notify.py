@@ -64,6 +64,22 @@ def _model() -> str:
     return ENV("AI_LLM_MODEL", "")
 
 
+def plain(text: str) -> str:
+    """The analysis (Markdown) as plain email text: headings in capitals, no _ * ` marks, bullets kept."""
+    out = []
+    for line in str(text or "").splitlines():
+        h = re.match(r"^\s*#{1,6}\s+(.*)$", line)
+        if h:
+            title = re.sub(r"[*_`]", "", h.group(1)).strip()
+            out += ["", title.upper(), "-" * min(60, len(title))]
+            continue
+        line = re.sub(r"\*\*(.+?)\*\*", r"\1", line)
+        line = re.sub(r"(?<![\w/])_(.+?)_(?![\w/])", r"\1", line)
+        line = re.sub(r"`([^`]*)`", r"\1", line)
+        out.append(line.rstrip())
+    return re.sub(r"\n{3,}", "\n\n", "\n".join(out)).strip()
+
+
 def message(info: dict[str, str], result: dict[str, Any] | None, loadtest: bool) -> tuple[str, str]:
     """Subject and text of the email (result None = the analysis failed), as Keep's templates."""
     tag = " LOAD TEST" if loadtest else ""
@@ -85,7 +101,7 @@ def message(info: dict[str, str], result: dict[str, Any] | None, loadtest: bool)
             f"{line}\n HYDRA AIOps — AI incident analysis\n{line}\n"
             f"Alert:        {info['name']}\nHost:         {info['host']} ({info['ip']})\n"
             f"Severity:     {info['severity']}\nTime:         {info['time']}\nZabbix event: {info['event']}\n\n"
-            f"{result.get('analysis') or ''}\n\n{'-' * 60}\n{links}Model:  {_model()}\n\n"
+            f"{plain(result.get('analysis') or '')}\n\n{'-' * 60}\n{links}Model:  {_model()}\n\n"
             "Note: this analysis was produced by an AI with read-only access.\n"
             "Verify the findings before making any change to the infrastructure.\n\n"
             "-- Hydra AIOps (automatic message)\n")

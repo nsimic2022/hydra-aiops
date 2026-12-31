@@ -169,6 +169,13 @@ stored stay on purpose: the next `hydra loadtest run` reuses the hosts, and `hyd
 `hydra ai report loadtest` still have the data. Load test alerts never open Zammad tickets, and their
 emails go only to `LOADTEST_EMAIL`.
 
+**Automatic clean-up after every run** (`LOADTEST_AUTO_CLEAN=on`, the default): when the run ends, Hydra
+waits until the closed problems are seen and the last test analyses are done (at most ~20 minutes), saves
+`logs/loadtest-report-<time>.txt` (sent vs. received) and `logs/ai-report-loadtest-<time>.txt` (every AI
+analysis), and then removes the test data from Hydra — the same as below, but the test hosts stay in Zabbix
+for the next run and the portal is not restarted. Its log: `logs/loadtest-finish.log`. `LOADTEST_AUTO_CLEAN=off`
+keeps the data until you clean.
+
 **When you are done with testing:**
 
 ```bash
@@ -182,7 +189,7 @@ test host from the test Zabbix, with its items, triggers and history. Then, in H
 |---|---|
 | ClickHouse (every table with a host: logs, alert_events, ai_reports, ai_ratings, case_vectors, log_sources, log_patterns_hourly, incident_dismissals) | rows of `lt-*` hosts — so test cases never become hints for real alerts |
 | Keep's database (`loadtest/keep_purge.sql`) | alerts with host `lt-*` **and** environment `loadtest`, their last state, enrichments, history, raw events and the workflow runs that ran only for them — one transaction |
-| Files | the run journals (`runtime/loadtest/`) and `logs/ai-report-loadtest-*.txt` |
+| Files | the run journals (`runtime/loadtest/`); the text reports in `logs/` are kept |
 | Portal | restarted, so its memory of the test analyses is empty |
 
 At the end it runs **`hydra loadtest leftovers`** (read-only, also on its own): how many test rows are still

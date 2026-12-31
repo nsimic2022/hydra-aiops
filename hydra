@@ -965,7 +965,7 @@ cmd_loadtest() {
   local sub="${1:-help}" st="${HYDRA_DIR}/runtime/loadtest" tok
   [[ $# -gt 0 ]] && shift
   mkdir -p "${st}"; chown 65534:65534 "${st}"; chmod 755 "${st}"
-  case "${sub}" in plan|check|setup|resolve|run|start|clean|leftovers) lt_subnet ;; esac
+  case "${sub}" in plan|check|setup|resolve|run|start|clean|leftovers|finish-run) lt_subnet ;; esac
   [[ -f "${HYDRA_DIR}/secrets/loadtest_zabbix_token" ]] || { : > "${HYDRA_DIR}/secrets/loadtest_zabbix_token"; chmod 644 "${HYDRA_DIR}/secrets/loadtest_zabbix_token"; }
   case "${sub}" in
     token)
@@ -1017,7 +1017,31 @@ cmd_loadtest() {
         die "The load test stopped at once — the reason is above (nothing was changed in Zabbix by a refusal)."
       fi
       ok "Load test started in the background."
+      if [[ "$(env_val LOADTEST_AUTO_CLEAN | grep . || echo on)" == "on" ]]; then
+        # When the run ends (time up, stop, Ctrl+C): reports to logs/, then the test data out of Hydra
+        mkdir -p "${HYDRA_DIR}/logs" && chmod 700 "${HYDRA_DIR}/logs"
+        local cid; cid="$(docker inspect -f '{{.Id}}' "${LT_NAME}" 2>/dev/null)"
+        setsid nohup "${HYDRA_DIR}/hydra" loadtest finish-run "${cid}" >> "${HYDRA_DIR}/logs/loadtest-finish.log" 2>&1 < /dev/null &
+        say "  When it ends: the reports are saved in logs/ and the test data is removed from Hydra (LOADTEST_AUTO_CLEAN=on)."
+      fi
       say "  watch: hydra loadtest watch    stop: hydra loadtest stop    result: hydra loadtest report" ;;
+    finish-run)
+      # (internal, started by run) wait for this run's generator, then: reports → logs/, test data → out of Hydra
+      local cid="${1:-}"
+      [[ -n "${cid}" ]] || die "Usage: hydra loadtest finish-run <container id> (started by hydra loadtest run)"
+      say "$(date -u '+%F %T') waiting for the load test ${cid:0:12} to end"
+      docker wait "${cid}" >/dev/null 2>&1 || true
+      if lt_running && [[ "$(docker inspect -f '{{.Id}}' "${LT_NAME}" 2>/dev/null)" != "${cid}" ]]; then
+        say "$(date -u '+%F %T') a new load test is running — nothing cleaned"; return 0
+      fi
+      say "$(date -u '+%F %T') the run ended; waiting for Hydra to see the closed problems and the AI to finish"
+      for _ in $(seq 1 40); do      # at most ~20 minutes for analyses of test alerts still running
+        sleep 30
+        hydra_ai "${HYDRA_DIR}" list 2>/dev/null | grep -q 'lt-' || break
+      done
+      lt_save_reports
+      lt_purge data
+      say "$(date -u '+%F %T') done" ;;
     ai)
       [[ "${1:-}" =~ ^[0-9]+$ && "${2:-60}" =~ ^[0-9]+$ ]] || die "Usage: hydra loadtest ai <analyses per alarm kind> [total] (now: $(env_val LOADTEST_AI_PER_KIND | grep . || echo 3) / $(env_val LOADTEST_AI_MAX | grep . || echo 60))"
       env_set LOADTEST_AI_PER_KIND "$1"; env_set LOADTEST_AI_MAX "${2:-60}"
@@ -1047,8 +1071,8 @@ cmd_loadtest() {
       lt_running && die "A load test is running — first: hydra loadtest stop"
       local ans=""
       say "This deletes: the test hosts (lt-*) in the test Zabbix; in Hydra their logs, alerts, AI reports, ratings,"
-      say "memory vectors and statistics; Keep's test alerts and workflow runs; the run journals and the load test"
-      say "AI reports in logs/. Real hosts and real alerts are never touched."
+      say "memory vectors and statistics; Keep's test alerts and workflow runs; the run journals."
+      say "The text reports in logs/ stay. Real hosts and real alerts are never touched."
       read -r -p "Delete ALL of it? [y/N] " ans || true
       [[ "${ans}" =~ ^[dDyY]$ ]] || { say "Nothing deleted."; return 0; }
       lt_run clean || exit $?
@@ -1067,7 +1091,8 @@ ${B}hydra loadtest${N} — fire hundreds of test incidents and syslog at Hydra (
   hydra loadtest stop         stop now; every open test problem is closed first
   hydra loadtest report       what was sent vs. what Hydra received, AI, logs, response times
   hydra loadtest resolve      close every test problem
-  hydra loadtest clean        delete the test hosts and EVERYTHING the tests left in Hydra (asks first)
+  hydra loadtest clean        delete the test hosts and EVERYTHING the tests left in Hydra (asks first; reports stay)
+                              (after every run the test data is removed by itself: LOADTEST_AUTO_CLEAN=on)
   hydra loadtest leftovers    read-only: what of the load test is still anywhere (ClickHouse, Keep, files, Zabbix)
 Settings in .env: LOADTEST_HOSTS (1200), LOADTEST_START_OPEN (20), LOADTEST_PEAK_OPEN (150),
 LOADTEST_MINUTES (120, max 1440), LOADTEST_LOGS_PER_SEC (40), LOADTEST_AI_PER_KIND (3), LOADTEST_AI_MAX (60).
@@ -1092,7 +1117,7 @@ lt_ch() {
 # ClickHouse rows (host lt-*), Keep's test alerts and workflow runs (loadtest/keep_purge.sql: only alerts
 # with host lt-* AND environment loadtest), the run journals and AI reports of the tests, the portal's memory.
 lt_purge() {
-  local t sql=""
+  local mode="${1:-all}" t sql=""
   if [[ "$(env_val CLICKHOUSE_MODE)" != "local" ]]; then
     say "ClickHouse is on the Storage server: ask its administrator to run (as an admin user):"
     for t in "${LT_CH_TABLES[@]}"; do
@@ -1121,15 +1146,28 @@ lt_purge() {
     say "Keep's database is on another PostgreSQL server: its administrator runs loadtest/keep_purge.sql there (database keep)."
   fi
   local n=0 f
-  for f in "${HYDRA_DIR}"/runtime/loadtest/*.jsonl "${HYDRA_DIR}"/runtime/loadtest/last-run "${HYDRA_DIR}"/logs/ai-report-loadtest-*.txt; do
+  for f in "${HYDRA_DIR}"/runtime/loadtest/*.jsonl "${HYDRA_DIR}"/runtime/loadtest/last-run; do
     [[ -e "${f}" ]] || continue
     rm -f -- "${f}" && n=$((n + 1))
   done
-  ok "Files: ${n} load test journal(s) and AI report(s) deleted (runtime/loadtest, logs/ai-report-loadtest-*)."
-  # The portal remembers recent analyses and the load test counters in memory: a restart forgets them
-  dc restart portal >/dev/null 2>&1 && ok "Portal restarted: its memory of the test analyses is empty."
+  ok "Files: ${n} load test journal(s) deleted (runtime/loadtest). The reports in logs/ are kept."
+  if [[ "${mode}" == "all" ]]; then
+    # The portal remembers recent analyses and the load test counters in memory: a restart forgets them
+    dc restart portal >/dev/null 2>&1 && ok "Portal restarted: its memory of the test analyses is empty."
+  fi
   say ""
   lt_leftovers
+}
+
+# The reports of the last run, as text files in logs/ (kept by every clean): the overview and every AI analysis
+lt_save_reports() {
+  local stamp f1 f2
+  stamp="$(date +%Y%m%d-%H%M)"
+  f1="${HYDRA_DIR}/logs/loadtest-report-${stamp}.txt"; f2="${HYDRA_DIR}/logs/ai-report-loadtest-${stamp}.txt"
+  mkdir -p "${HYDRA_DIR}/logs" && chmod 700 "${HYDRA_DIR}/logs"
+  ( umask 077; dc exec -T portal python3 -I /hydra/loadtest-tools/report.py > "${f1}" 2>&1 ) || true
+  ( umask 077; dc exec -T portal python3 -I /app/ai_report.py loadtest > "${f2}" 2>&1 ) || true
+  ok "Reports saved: ${f1}, ${f2}"
 }
 
 # hydra loadtest leftovers — read-only: what of the load test is still anywhere in Hydra
@@ -1157,8 +1195,8 @@ lt_leftovers() {
     printf '  Keep       %-22s %s\n' "alerts" "${line:-?}"
     [[ "${line}" =~ ^[0-9]+$ ]] && total=$((total + line))
   fi
-  line="$(find "${HYDRA_DIR}/runtime/loadtest" "${HYDRA_DIR}/logs" -maxdepth 1 \( -name '*.jsonl' -o -name 'ai-report-loadtest-*' \) 2>/dev/null | wc -l)"
-  printf '  Files      %-22s %s\n' "journals / AI reports" "${line}"
+  line="$(find "${HYDRA_DIR}/runtime/loadtest" -maxdepth 1 \( -name '*.jsonl' -o -name last-run \) 2>/dev/null | wc -l)"
+  printf '  Files      %-22s %s\n' "run journals" "${line}"
   total=$((total + line))
   line="$(lt_run check 2>/dev/null | grep -oE '\(([0-9]+) test hosts' | grep -oE '[0-9]+' | head -n 1)"
   [[ -n "${line}" ]] && { printf '  Zabbix     %-22s %s\n' "test hosts" "${line}"; total=$((total + line)); }
@@ -1167,6 +1205,7 @@ lt_leftovers() {
   else
     say "  Still there: run hydra loadtest clean (when no test runs)."
   fi
+  say "  Kept on purpose: the reports in logs/ (loadtest-report-*, ai-report-loadtest-*)."
   say "  Not counted: emails already sent, the containers' own logs (they rotate), and in the test Zabbix the"
   say "  group, user group and user \"Hydra loadtest\" (delete them by hand when you no longer test)."
 }

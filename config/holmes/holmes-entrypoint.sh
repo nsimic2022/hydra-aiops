@@ -153,8 +153,8 @@ PY
   mv /tmp/holmes-etc/config.yaml.new /tmp/holmes-etc/config.yaml
   export HOLMES_CONFIGPATH_DIR=/tmp/holmes-etc
   export ENABLED_PROMPTS="intro"
-  export OVERRIDE_MAX_CONTENT_SIZE="${AI_LIGHT_CONTEXT:-4096}"
-  export OVERRIDE_MAX_OUTPUT_TOKEN="${AI_LIGHT_OUTPUT:-1024}"
+  export OVERRIDE_MAX_CONTENT_SIZE="${AI_LIGHT_CONTEXT:-6144}"
+  export OVERRIDE_MAX_OUTPUT_TOKEN="${AI_LIGHT_OUTPUT:-2048}"
   export TOOL_MAX_ALLOCATED_CONTEXT_WINDOW_TOKENS="${AI_LIGHT_TOOL_TOKENS:-700}"
   echo "[hydra] LIGHT AI mode (test): ${AI_LIGHT_STEPS:-3} steps, context ${OVERRIDE_MAX_CONTENT_SIZE}, output ${OVERRIDE_MAX_OUTPUT_TOKEN}, tools: Zabbix and ClickHouse" >&2
 fi

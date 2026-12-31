@@ -547,8 +547,8 @@ services:
       # Light AI mode for tests (hydra ai light on): few steps, small context, Zabbix + ClickHouse only
       HYDRA_AI_LIGHT: ${AI_LIGHT:-off}
       AI_LIGHT_STEPS: ${AI_LIGHT_STEPS:-3}
-      AI_LIGHT_CONTEXT: ${AI_LIGHT_CONTEXT:-4096}
-      AI_LIGHT_OUTPUT: ${AI_LIGHT_OUTPUT:-1024}
+      AI_LIGHT_CONTEXT: ${AI_LIGHT_CONTEXT:-6144}
+      AI_LIGHT_OUTPUT: ${AI_LIGHT_OUTPUT:-2048}
       AI_LIGHT_TOOL_TOKENS: ${AI_LIGHT_TOOL_TOKENS:-700}
       # Built-in tools enabled by default: ONLY Kubernetes reading.
       # (no "internet", "robusta" etc. — air-gapped and read-only)

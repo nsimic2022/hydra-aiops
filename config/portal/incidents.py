@@ -1,4 +1,4 @@
-"""Hydra portal — incidents: Open incidents: the last state of each Zabbix event in hydra.alert_events (7 days), with the saved AI
+"""Hydra portal — incidents: Open incidents: the last state of each Zabbix event in hydra.alert_events (however old), with the saved AI
 analysis, counts per Zabbix level, silent log sources (Log Source Alert), the 90-day search and saved reports."""
 from __future__ import annotations
 
@@ -22,7 +22,7 @@ from unusual import (
 )
 
 
-# Current incidents: Zabbix events whose last state is "firing" (last 7 days),
+# Current incidents: Zabbix events whose last state is "firing" (however old: up to the 730-day retention),
 # with the newest HolmesGPT analysis for the same Zabbix event. Most severe and newest first.
 #
 # The level is shown with the Zabbix name (disaster, high, average, warning, information,
@@ -51,7 +51,7 @@ _ACTIVE_SQL = """
          -- Repeat key: the same Zabbix trigger (or the same host + alert name)
          if(trigger_id != '', trigger_id, concat(host, '|', alert_name)) AS rep_key
   FROM hydra.alert_events
-  WHERE event_time > now() - INTERVAL 7 DAY AND match(zabbix_event_id, '^[0-9]+$'){dismissed}
+  WHERE event_time > now() - INTERVAL 730 DAY AND match(zabbix_event_id, '^[0-9]+$'){dismissed}
   GROUP BY zabbix_event_id
   HAVING last_status IN ('firing', 'acknowledged')
 """
@@ -102,7 +102,7 @@ LEFT JOIN
          argMax(ai_analysis, created_at) AS ai_analysis,
          max(created_at)                 AS ai_created_at
   FROM hydra.ai_reports
-  WHERE created_at > now() - INTERVAL 7 DAY AND zabbix_event_id != ''
+  WHERE created_at > now() - INTERVAL 730 DAY AND zabbix_event_id != ''
   GROUP BY zabbix_event_id
 ) AS r ON r.zabbix_event_id = e.zabbix_event_id
 ORDER BY indexOf(['disaster', 'high', 'average', 'warning', 'information', 'not classified'], sev),
@@ -225,7 +225,7 @@ INCIDENTS_READ: dict[str, bool] = {"ok": True}
 
 
 def fetch_incidents(base: str, auth: str) -> tuple[list[dict[str, Any]], dict[str, int]]:
-    """The open incidents (last state of each Zabbix event, 7 days) with their analysis, counts per level, silent sources."""
+    """The open incidents (last state of each Zabbix event, however old) with their analysis, counts per level, silent sources."""
     rows = _ch_rows(base, auth, _INCIDENTS_SQL)
     INCIDENTS_READ["ok"] = rows is not None
     rows = rows or []

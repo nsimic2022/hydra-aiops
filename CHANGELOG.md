@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+**Load test leaves nothing behind by itself; clearer emails**
+- When a run ends, the reports are saved in `logs/` and the test data is removed from Hydra automatically
+  (`LOADTEST_AUTO_CLEAN=on`); the test hosts stay for the next run. `hydra loadtest clean` keeps the reports.
+- A model that ends without an answer is asked once more; twice empty = FAILED with the reason. Light mode
+  gives the answer more room (2048 tokens, context 6144; old defaults are raised on update).
+- Emails show the analysis as plain text (headings in capitals, no Markdown marks).
+- INCIDENTS · OPEN shows every open Zabbix problem, however old (was: changed in the last 7 days).
+- The LIGHT AI · TEST badge is gone from the top bar (the reports still say it).
+
 **hydra ai: status, pause, start, full**
 - `hydra ai status` (model, full/light, active/paused, the queue), `hydra ai pause` (new alerts stored and
   shown, not analysed; AI PAUSED on the page and on the cards), `hydra ai start` (resume, start the AI

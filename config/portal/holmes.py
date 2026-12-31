@@ -177,6 +177,22 @@ def _stopped_answer(ctl: dict[str, Any], waiting: bool = False) -> tuple[int, di
     return 504, {"error": f"AI analysis stopped{' while waiting' if waiting else ''}: {ctl['stopped']}"}
 
 
+NO_ANSWER = "The model ended its turn without an answer"
+
+
+def no_answer(result: dict[str, Any]) -> bool:
+    """True when HolmesGPT came back without any answer text (a small model that stopped or ran out of room)."""
+    text = str(result.get("analysis") or "").strip()
+    return not text or text.startswith(NO_ANSWER)
+
+
+def forget_alert(key: str) -> None:
+    """Drops a remembered analysis (an empty one must not be reused for the next alert of the host)."""
+    with _ALERT_LOCK:
+        _ALERT_DONE.pop(key, None)
+        _ALERT_DONE_EVENT.pop(key, None)
+
+
 def ask_for_alert(payload: dict[str, Any], key: str, ctl: dict[str, Any], kind: str = "alert",
                   event: str = "", what: str = "") -> tuple[int, dict[str, Any]]:
     """One Keep alert → HolmesGPT through the queue: at most one analysis per host at a time, reused for ALERT_DEDUP_MINUTES."""

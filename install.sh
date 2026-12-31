@@ -1513,7 +1513,7 @@ write_env_file() {
   keep_ai_max_run="$(env_get AI_MAX_RUN_MINUTES 30)"
   local keep_ai_light keep_ai_light_steps keep_ai_light_ctx keep_ai_light_out keep_ai_light_tool
   keep_ai_light="$(env_get AI_LIGHT off)"; keep_ai_light_steps="$(env_get AI_LIGHT_STEPS 3)"
-  keep_ai_light_ctx="$(env_get AI_LIGHT_CONTEXT 4096)"; keep_ai_light_out="$(env_get AI_LIGHT_OUTPUT 1024)"
+  keep_ai_light_ctx="$(env_get AI_LIGHT_CONTEXT 6144)"; keep_ai_light_out="$(env_get AI_LIGHT_OUTPUT 2048)"
   keep_ai_light_tool="$(env_get AI_LIGHT_TOOL_TOKENS 700)"
   keep_zbx_sync_min="$(env_get ZABBIX_SYNC_MINUTES 1)"
   keep_zbx_sync_sev="$(env_get ZABBIX_SYNC_SEVERITY warning)"
@@ -2531,13 +2531,20 @@ option_update() {
   _env_add_missing LOADTEST_AI_MAX "60" "Load test: AI analyses in one test at most"
   _env_add_missing AI_LIGHT "off" "Light AI mode for tests: on | off (hydra ai light on|off)"
   _env_add_missing AI_LIGHT_STEPS "3" "Light AI mode: model calls per analysis (2 lookups + the answer)"
-  _env_add_missing AI_LIGHT_CONTEXT "4096" "Light AI mode: context tokens"
-  _env_add_missing AI_LIGHT_OUTPUT "1024" "Light AI mode: tokens of the answer"
+  _env_add_missing AI_LIGHT_CONTEXT "6144" "Light AI mode: context tokens"
+  _env_add_missing AI_LIGHT_OUTPUT "2048" "Light AI mode: tokens of the answer (small models think first)"
   _env_add_missing AI_LIGHT_TOOL_TOKENS "700" "Light AI mode: largest tool answer in tokens"
   _env_add_missing LLM_TUNNEL "off" "Tunnel to an AI server at another site: on | off (./install.sh → option 1 → AI model)"
   _env_add_missing LLM_TUNNEL_PUBLIC_HOST "" "Tunnel: address the AI server reaches Hydra at (public IP of Hydra's site)"
   _env_add_missing LLM_TUNNEL_PORT "2222" "Tunnel: TCP port on that address, forwarded to this server"
   _env_add_missing LLM_TUNNEL_TARGET "127.0.0.1:8000" "Tunnel: the model on the AI server, as seen there"
+  # Light mode: small models used up the answer room thinking → the old defaults 4096 / 1024 become 6144 / 2048
+  if grep -qE '^AI_LIGHT_OUTPUT=1024$' "${ENV_FILE}"; then
+    sed -i 's/^AI_LIGHT_OUTPUT=1024$/AI_LIGHT_OUTPUT=2048/; s/^AI_LIGHT_CONTEXT=4096$/AI_LIGHT_CONTEXT=6144/' "${ENV_FILE}"
+    ok ".env: light mode answer 1024 → 2048 tokens, context 4096 → 6144 (room for the answer)"
+    UPD_ENV_ADDED=1
+  fi
+  _env_add_missing LOADTEST_AUTO_CLEAN "on" "Load test: when a run ends, save the reports in logs/ and remove the test data from Hydra (hosts stay)"
   # 2.0 → the sync is the safety net of the direct webhook: the old default 5 becomes 1 (other values stay)
   if grep -qE '^ZABBIX_SYNC_MINUTES=5$' "${ENV_FILE}"; then
     sed -i 's/^ZABBIX_SYNC_MINUTES=5$/ZABBIX_SYNC_MINUTES=1/' "${ENV_FILE}"
