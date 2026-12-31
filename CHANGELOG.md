@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+**Load test: review first, then clean**
+- At the end of a run the test problems stay open for review (`LOADTEST_CLOSE_AT_END=off`); the reports are
+  saved in `logs/`; nothing is deleted until `hydra loadtest clean`.
+- `hydra loadtest run [minutes] [full|light]` chooses the AI mode for the run (asked, default full); the mode
+  before the run comes back when it ends.
+
 **Load test leaves nothing behind by itself; clearer emails**
 - When a run ends, the reports are saved in `logs/` and the test data is removed from Hydra automatically
   (`LOADTEST_AUTO_CLEAN=on`); the test hosts stay for the next run. `hydra loadtest clean` keeps the reports.

@@ -443,18 +443,25 @@ def cmd_run(zbx: Zabbix) -> int:
                 jfile.flush()
             time.sleep(max(0.0, 1.0 - (time.time() - t)))
     finally:
-        say(f"Closing {len(sc.open)} open test problems …")
-        try:
-            sc.stop()
-        except (RuntimeError, Refused) as exc:
-            say(f"! could not close every problem ({exc}) — run: hydra loadtest resolve")
+        # The problems stay open, so they can be reviewed by hand in Hydra and Zabbix; "hydra loadtest clean"
+        # (or resolve) closes them. LOADTEST_CLOSE_AT_END=on closes them here, as before.
+        left_open = len(sc.open)
+        if (os.environ.get("LOADTEST_CLOSE_AT_END", "off") or "off").lower() == "on":
+            say(f"Closing {left_open} open test problems …")
+            try:
+                sc.stop()
+                left_open = 0
+            except (RuntimeError, Refused) as exc:
+                say(f"! could not close every problem ({exc}) — run: hydra loadtest resolve")
+        else:
+            say(f"{left_open} test problems stay open for review — close them with: hydra loadtest clean (or resolve)")
         syslog.close()
         st = sc.stats
         journal({"t": time.time(), "a": "end", "why": stopping["why"] or "error", "opened": st.opened,
                  "closed": st.closed, "flips": st.flips, "acks": st.acks, "suppressed": st.suppressed,
                  "closed_by_hand": st.closed_by_hand, "storms": st.storms, "push_errors": st.push_errors,
                  "kinds": sorted(st.kinds_seen), "logs_sent": syslog.sent, "logs_dropped": syslog.dropped,
-                 "log_errors": syslog.errors, "api_calls": zbx.calls})
+                 "log_errors": syslog.errors, "api_calls": zbx.calls, "left_open": left_open})
         jfile.close()
     say(f"Load test {stopping['why'] or 'ended'}. Opened {sc.stats.opened}, kinds {len(sc.stats.kinds_seen)}/"
         f"{len(ALL_KINDS)}. Next: hydra loadtest report")

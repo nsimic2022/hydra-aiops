@@ -211,7 +211,11 @@ class Gates(unittest.TestCase):
             self.assertEqual(ev[-1]["a"], "end")
             self.assertEqual(ev[-1]["why"], "finished")
             self.assertGreaterEqual(ev[-1]["opened"], 20)
-            self.assertTrue(all(v == "0" for v in self.fake.values.values()), "run left a test problem open")
+            left = ev[-1]["left_open"]
+            self.assertGreater(left, 0, "the test problems stay open at the end, for review")
+            self.assertEqual(sum(1 for v in self.fake.values.values() if v != "0"), left)
+            loadtest.cmd_resolve(z)        # what "hydra loadtest clean" does first
+            self.assertTrue(all(v == "0" for v in self.fake.values.values()), "resolve left a test problem open")
             os.environ["LOADTEST_CLEAN_WAIT"] = "0"
             loadtest.cmd_clean(loadtest.connect())
             self.assertEqual([h["host"] for h in self.fake.hosts.values()], ["prod-db-01"])

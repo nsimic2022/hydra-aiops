@@ -1078,11 +1078,13 @@ class EmailTextAndNoAnswer(unittest.TestCase):
         self.assertIn("asking once more", app)
         self.assertIn("the model gave no answer twice", app)
 
-    def test_run_end_cleans_but_keeps_reports(self):
+    def test_run_end_keeps_incidents_saves_reports(self):
         cli = (ROOT / "hydra").read_text(encoding="utf-8")
         self.assertIn('setsid nohup "${HYDRA_DIR}/hydra" loadtest finish-run "${cid}"', cli)
-        fin = cli[cli.index("    finish-run)"):cli.index("    finish-run)") + 1500]
-        self.assertLess(fin.index("lt_save_reports"), fin.index("lt_purge data"), "reports first, then the data")
+        fin = cli[cli.index("    finish-run)"):cli.index("    finish-run)") + 2000]
+        self.assertIn("lt_save_reports", fin)
+        self.assertNotIn("lt_purge", fin, "nothing is deleted at the end of a run: only hydra loadtest clean")
+        self.assertIn("ai-mode-before", fin, "the AI mode of before the run comes back")
         self.assertIn("a new load test is running — nothing cleaned", fin)
         purge = cli[cli.index("lt_purge() {"):cli.index("lt_leftovers() {")]
         self.assertNotIn("ai-report-loadtest-*.txt; do", purge, "the reports in logs/ are kept")

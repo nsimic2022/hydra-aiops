@@ -2544,7 +2544,7 @@ option_update() {
     ok ".env: light mode answer 1024 → 2048 tokens, context 4096 → 6144 (room for the answer)"
     UPD_ENV_ADDED=1
   fi
-  _env_add_missing LOADTEST_AUTO_CLEAN "on" "Load test: when a run ends, save the reports in logs/ and remove the test data from Hydra (hosts stay)"
+  _env_add_missing LOADTEST_CLOSE_AT_END "off" "Load test: off = the test problems stay open at the end for review (hydra loadtest clean closes them); on = closed at the end"
   # 2.0 → the sync is the safety net of the direct webhook: the old default 5 becomes 1 (other values stay)
   if grep -qE '^ZABBIX_SYNC_MINUTES=5$' "${ENV_FILE}"; then
     sed -i 's/^ZABBIX_SYNC_MINUTES=5$/ZABBIX_SYNC_MINUTES=1/' "${ENV_FILE}"

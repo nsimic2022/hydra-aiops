@@ -113,9 +113,9 @@ EOF
     loadtest) cat <<EOF
 ${B}Load test${N} (TEST Zabbix only, group "Hydra loadtest")
   hydra loadtest setup      create the test hosts once (1200)
-  hydra loadtest run [min]  start: random problems, flapping, storms, syslog (5-1440 min, default 120)
+  hydra loadtest run [min] [full|light]  start: problems, flapping, storms, syslog (5-1440 min; AI mode, default full)
   hydra loadtest watch      follow the progress (Ctrl+C leaves it running)
-  hydra loadtest stop       stop now; open test problems are closed first
+  hydra loadtest stop       stop now; the test problems stay open for review (clean closes and deletes them)
   hydra loadtest report     what was sent vs. what Hydra received
   hydra ai report loadtest  every AI analysis of the last test, as a text file
   hydra loadtest ai <n> [max]  AI analyses per alarm kind (default 3), at most max in total (60)
@@ -997,17 +997,31 @@ cmd_loadtest() {
       lt_hydra_sees_group || die "Fix this first (Hydra would not see the test incidents)."
       say "Email: $(env_val LOADTEST_EMAIL | grep . || echo 'off for load test alarms (hydra loadtest email <address>)')"
       say "AI: first $(env_val LOADTEST_AI_PER_KIND | grep . || echo 3) alarm(s) of each kind, at most $(env_val LOADTEST_AI_MAX | grep . || echo 60) in total (change: hydra loadtest ai <per kind> <total>)."
-      if [[ "$(env_val AI_LIGHT)" == "on" ]]; then
-        say "AI mode: LIGHT (test) — short analyses, $(env_val AI_LIGHT_STEPS) model calls at most. Full: hydra ai light off"
-      elif [[ "$(env_val AI_MODE)" == "local" && "$(env_val OLLAMA_GPU)" == "false" ]]; then
-        say "${Y}AI mode: full analyses on a CPU model — slow. For a quick run of the whole flow: hydra ai light on${N}"
+      # Arguments in any order: minutes (5-1440) and the AI mode for this run (full | light)
+      local minutes=() mins="" mode="" a
+      for a in "$@"; do
+        case "${a}" in
+          full|light) mode="${a}" ;;
+          *) [[ "${a}" =~ ^[0-9]+$ && "${a}" -ge 5 && "${a}" -le 1440 ]] \
+               || die "Usage: hydra loadtest run [minutes 5-1440] [full|light] (default LOADTEST_MINUTES 120, full)"
+             mins="${a}"; minutes=(-e "LOADTEST_MINUTES=${a}") ;;
+        esac
+      done
+      if [[ -z "${mode}" ]]; then
+        mode=full
+        if [[ -t 0 ]]; then
+          say "AI mode for this test: ${B}full${N} = real analyses (slow on a CPU model), ${B}light${N} = short ones, the whole flow fast."
+          read -r -p "full or light? [full] " a || true
+          [[ "${a}" == "light" ]] && mode=light
+        fi
       fi
-      local minutes=()
-      if [[ -n "${1:-}" ]]; then
-        [[ "$1" =~ ^[0-9]+$ && "$1" -ge 5 && "$1" -le 1440 ]] || die "Usage: hydra loadtest run [minutes 5-1440] (default LOADTEST_MINUTES, 120)"
-        minutes=(-e "LOADTEST_MINUTES=$1")
+      local before; before="$([[ "$(env_val AI_LIGHT)" == "on" ]] && echo light || echo full)"
+      mkdir -p "${HYDRA_DIR}/runtime/loadtest" && printf '%s\n' "${before}" > "${HYDRA_DIR}/runtime/loadtest/ai-mode-before"
+      if [[ "${mode}" != "${before}" ]]; then
+        cmd_ai_light "$([[ "${mode}" == "light" ]] && echo on || echo off)" >/dev/null || die "Could not switch the AI mode."
       fi
-      say "Duration: ${1:-$(env_val LOADTEST_MINUTES | grep . || echo 120)} minutes."
+      say "AI mode for this test: ${B}${mode^^}${N}$([[ "${mode}" != "${before}" ]] && echo " (back to ${before} when the test ends)")."
+      say "Duration: ${mins:-$(env_val LOADTEST_MINUTES | grep . || echo 120)} minutes. Test problems stay open at the end, for review; hydra loadtest clean removes everything."
       dc --profile loadtest run -d --no-deps --name "${LT_NAME}" "${minutes[@]}" loadtest run >/dev/null \
         || die "The generator did not start."
       # A refusal (safety gate) ends the generator within seconds: show it here, not only in "watch"
@@ -1017,16 +1031,15 @@ cmd_loadtest() {
         die "The load test stopped at once — the reason is above (nothing was changed in Zabbix by a refusal)."
       fi
       ok "Load test started in the background."
-      if [[ "$(env_val LOADTEST_AUTO_CLEAN | grep . || echo on)" == "on" ]]; then
-        # When the run ends (time up, stop, Ctrl+C): reports to logs/, then the test data out of Hydra
-        mkdir -p "${HYDRA_DIR}/logs" && chmod 700 "${HYDRA_DIR}/logs"
-        local cid; cid="$(docker inspect -f '{{.Id}}' "${LT_NAME}" 2>/dev/null)"
-        setsid nohup "${HYDRA_DIR}/hydra" loadtest finish-run "${cid}" >> "${HYDRA_DIR}/logs/loadtest-finish.log" 2>&1 < /dev/null &
-        say "  When it ends: the reports are saved in logs/ and the test data is removed from Hydra (LOADTEST_AUTO_CLEAN=on)."
-      fi
+      # When the run ends (time up, stop, Ctrl+C): reports to logs/, the AI mode back to what it was.
+      # Nothing is closed or deleted then: the test incidents stay for review until "hydra loadtest clean".
+      mkdir -p "${HYDRA_DIR}/logs" && chmod 700 "${HYDRA_DIR}/logs"
+      local cid; cid="$(docker inspect -f '{{.Id}}' "${LT_NAME}" 2>/dev/null)"
+      setsid nohup "${HYDRA_DIR}/hydra" loadtest finish-run "${cid}" >> "${HYDRA_DIR}/logs/loadtest-finish.log" 2>&1 < /dev/null &
+      say "  When it ends: the reports are saved in logs/ (loadtest-report-*, ai-report-loadtest-*)."
       say "  watch: hydra loadtest watch    stop: hydra loadtest stop    result: hydra loadtest report" ;;
     finish-run)
-      # (internal, started by run) wait for this run's generator, then: reports → logs/, test data → out of Hydra
+      # (internal, started by run) wait for this run's generator, then: reports → logs/, AI mode back
       local cid="${1:-}"
       [[ -n "${cid}" ]] || die "Usage: hydra loadtest finish-run <container id> (started by hydra loadtest run)"
       say "$(date -u '+%F %T') waiting for the load test ${cid:0:12} to end"
@@ -1034,14 +1047,20 @@ cmd_loadtest() {
       if lt_running && [[ "$(docker inspect -f '{{.Id}}' "${LT_NAME}" 2>/dev/null)" != "${cid}" ]]; then
         say "$(date -u '+%F %T') a new load test is running — nothing cleaned"; return 0
       fi
-      say "$(date -u '+%F %T') the run ended; waiting for Hydra to see the closed problems and the AI to finish"
+      say "$(date -u '+%F %T') the run ended; waiting for the AI to finish the test analyses"
       for _ in $(seq 1 40); do      # at most ~20 minutes for analyses of test alerts still running
         sleep 30
         hydra_ai "${HYDRA_DIR}" list 2>/dev/null | grep -q 'lt-' || break
       done
       lt_save_reports
-      lt_purge data
-      say "$(date -u '+%F %T') done" ;;
+      local back; back="$(cat "${HYDRA_DIR}/runtime/loadtest/ai-mode-before" 2>/dev/null)"
+      if [[ "${back}" == "full" || "${back}" == "light" ]]; then
+        local now; now="$([[ "$(env_val AI_LIGHT)" == "on" ]] && echo light || echo full)"
+        [[ "${now}" != "${back}" ]] && cmd_ai_light "$([[ "${back}" == "light" ]] && echo on || echo off)" >/dev/null \
+          && say "$(date -u '+%F %T') AI mode back to ${back}"
+        rm -f "${HYDRA_DIR}/runtime/loadtest/ai-mode-before"
+      fi
+      say "$(date -u '+%F %T') done — the test incidents stay until: hydra loadtest clean" ;;
     ai)
       [[ "${1:-}" =~ ^[0-9]+$ && "${2:-60}" =~ ^[0-9]+$ ]] || die "Usage: hydra loadtest ai <analyses per alarm kind> [total] (now: $(env_val LOADTEST_AI_PER_KIND | grep . || echo 3) / $(env_val LOADTEST_AI_MAX | grep . || echo 60))"
       env_set LOADTEST_AI_PER_KIND "$1"; env_set LOADTEST_AI_MAX "${2:-60}"
@@ -1052,7 +1071,7 @@ cmd_loadtest() {
     stop)
       lt_running || { say "No load test is running."; docker rm -f "${LT_NAME}" >/dev/null 2>&1 || true; return 0; }
       : > "${st}/STOP"; chown 65534:65534 "${st}/STOP"
-      say "Stopping: every open test problem is closed first (up to 90 s) …"
+      say "Stopping (up to 90 s) — the test problems stay open for review; hydra loadtest clean closes and deletes them …"
       timeout 100 docker wait "${LT_NAME}" >/dev/null 2>&1 || docker stop -t 90 "${LT_NAME}" >/dev/null 2>&1 || true
       docker logs --tail 3 "${LT_NAME}" 2>&1 || true
       docker rm -f "${LT_NAME}" >/dev/null 2>&1 || true
@@ -1085,14 +1104,13 @@ ${B}hydra loadtest${N} — fire hundreds of test incidents and syslog at Hydra (
   hydra loadtest plan         what setup would create
   hydra loadtest setup        create the test hosts (lt-*), items and triggers in the test Zabbix
   hydra loadtest email <a>    load test emails go to this address only (off = none)
-  hydra loadtest run [min]    start the test in the background (minutes 5-1440; default LOADTEST_MINUTES, 120)
+  hydra loadtest run [min] [full|light]  start in the background (minutes 5-1440, default 120; AI mode, default full — asked)
   hydra loadtest ai <n> [max] how many alarms of each kind the AI analyses (default 3), at most max in total (60)
   hydra loadtest watch        follow the progress (Ctrl+C leaves it running)
   hydra loadtest stop         stop now; every open test problem is closed first
   hydra loadtest report       what was sent vs. what Hydra received, AI, logs, response times
   hydra loadtest resolve      close every test problem
   hydra loadtest clean        delete the test hosts and EVERYTHING the tests left in Hydra (asks first; reports stay)
-                              (after every run the test data is removed by itself: LOADTEST_AUTO_CLEAN=on)
   hydra loadtest leftovers    read-only: what of the load test is still anywhere (ClickHouse, Keep, files, Zabbix)
 Settings in .env: LOADTEST_HOSTS (1200), LOADTEST_START_OPEN (20), LOADTEST_PEAK_OPEN (150),
 LOADTEST_MINUTES (120, max 1440), LOADTEST_LOGS_PER_SEC (40), LOADTEST_AI_PER_KIND (3), LOADTEST_AI_MAX (60).
@@ -1117,7 +1135,7 @@ lt_ch() {
 # ClickHouse rows (host lt-*), Keep's test alerts and workflow runs (loadtest/keep_purge.sql: only alerts
 # with host lt-* AND environment loadtest), the run journals and AI reports of the tests, the portal's memory.
 lt_purge() {
-  local mode="${1:-all}" t sql=""
+  local t sql=""
   if [[ "$(env_val CLICKHOUSE_MODE)" != "local" ]]; then
     say "ClickHouse is on the Storage server: ask its administrator to run (as an admin user):"
     for t in "${LT_CH_TABLES[@]}"; do
@@ -1151,10 +1169,8 @@ lt_purge() {
     rm -f -- "${f}" && n=$((n + 1))
   done
   ok "Files: ${n} load test journal(s) deleted (runtime/loadtest). The reports in logs/ are kept."
-  if [[ "${mode}" == "all" ]]; then
-    # The portal remembers recent analyses and the load test counters in memory: a restart forgets them
-    dc restart portal >/dev/null 2>&1 && ok "Portal restarted: its memory of the test analyses is empty."
-  fi
+  # The portal remembers recent analyses and the load test counters in memory: a restart forgets them
+  dc restart portal >/dev/null 2>&1 && ok "Portal restarted: its memory of the test analyses is empty."
   say ""
   lt_leftovers
 }

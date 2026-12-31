@@ -114,7 +114,7 @@ To see the lower levels in INCIDENTS as well, run `hydra zabbix level warning`.
 hydra loadtest email someone@example.lan   # optional: where load test emails go (off = none)
 hydra loadtest run       # starts in the background (default 120 minutes)
 hydra loadtest watch     # progress every minute (Ctrl+C leaves it running)
-hydra loadtest stop      # stop now — open test problems are closed first
+hydra loadtest stop      # stop now — the test problems stay open for review
 hydra loadtest report    # what was sent vs. what Hydra received
 ```
 
@@ -163,20 +163,17 @@ prints:
 
 ## 7. Cleaning up
 
-**At the end of every run** (time is up, `hydra loadtest stop` or Ctrl+C) the generator closes every test
-problem it opened, so nothing stays open in Zabbix or in INCIDENTS. The test hosts and everything Hydra
-stored stay on purpose: the next `hydra loadtest run` reuses the hosts, and `hydra loadtest report` and
-`hydra ai report loadtest` still have the data. Load test alerts never open Zammad tickets, and their
-emails go only to `LOADTEST_EMAIL`.
+**When a run ends** (time is up, `hydra loadtest stop` or Ctrl+C), the test problems **stay open**, in Zabbix
+and in INCIDENTS, so you can review them by hand. Their emails go only to `LOADTEST_EMAIL`. Hydra waits until the last test analyses are done (at
+most ~20 minutes), saves `logs/loadtest-report-<time>.txt` (sent vs. received) and
+`logs/ai-report-loadtest-<time>.txt` (every AI analysis), and puts the AI mode back to what it was before the
+run. Its log: `logs/loadtest-finish.log`. `LOADTEST_CLOSE_AT_END=on` closes the problems at the end instead.
 
-**Automatic clean-up after every run** (`LOADTEST_AUTO_CLEAN=on`, the default): when the run ends, Hydra
-waits until the closed problems are seen and the last test analyses are done (at most ~20 minutes), saves
-`logs/loadtest-report-<time>.txt` (sent vs. received) and `logs/ai-report-loadtest-<time>.txt` (every AI
-analysis), and then removes the test data from Hydra — the same as below, but the test hosts stay in Zabbix
-for the next run and the portal is not restarted. Its log: `logs/loadtest-finish.log`. `LOADTEST_AUTO_CLEAN=off`
-keeps the data until you clean.
+**AI mode per run:** `hydra loadtest run [minutes] [full|light]`. Without it, the run asks (default **full**).
+Light makes short analyses on a small model, so the whole flow runs fast; the mode before the run comes back
+when it ends.
 
-**When you are done with testing:**
+**When you have reviewed them — `hydra loadtest clean`** closes every test problem and deletes everything:
 
 ```bash
 hydra loadtest clean
