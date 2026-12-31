@@ -10,7 +10,7 @@ The page engineers work in. It has these tabs:
 |---|---|
 | **PIPELINE** | the tool cards (NetBox, Superset, Zabbix) on top, a line, then the live system map with packets moving along the links |
 | **INCIDENTS** | CARDS (default) or TABLE (one row per incident; remembered in the browser) — a row opens the same part as a card: actions, live AI timeline, chat with the analysis; stars, archive search, problems resolved in the last hour under the open ones, the **LOAD TEST** badge for test hosts |
-| **LOGS** | TABLE (default) or CARDS (remembered in the browser), one entry per machine with unusual logs: what, when, how many; a click opens the details and a chat. While LOGS is open the top row shows machines per log state — NEW KIND, SURGE, STOPPED, ERRORS · WARN, SILENT, OK (each machine in one tile); a click shows only those |
+| **LOGS** | TABLE (default) or CARDS (remembered in the browser), one entry per machine with unusual logs: what, when, how many; a click opens the details and a chat. While LOGS is open the top row shows machines per log state — NEW KIND, SURGE, STOPPED, ERRORS · WARN, SILENT, OK (each machine in one tile); a click shows only those, a second click keeps it; the LOGS tab shows every machine again (ALL by default) |
 | **INVESTIGATION** | the AI chat |
 | **INTEGRATIONS** | who is told about an analysed alert (`notify.conf` rules), webhooks, the delivery log, CSV export — read-only |
 | **SETTINGS** | admins only |

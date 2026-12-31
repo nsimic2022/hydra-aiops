@@ -55,10 +55,17 @@
   let logsTop = $derived(app.tab === "logs");
   let logC = $derived(logCounts(app.logHosts));
   let haveLogs = $derived(app.logHosts.length > 0);
-  function logTileClick(k) { app.logTile = app.logTile === k ? null : k; }
+  // A tile shows only that level / log state; clicking it again keeps it. The INCIDENTS or LOGS tab shows everything again.
+  function logTileClick(k) { app.logTile = k; }
   function sevClick(k) {
-    app.sevFilter = app.sevFilter === k ? null : k;
+    app.sevFilter = k;
     show("incidents");
+  }
+  function tabClick(id) {
+    if (id === "incidents") app.sevFilter = null;
+    if (id === "logs") app.logTile = null;
+    if (id === "incidents" || id === "logs") app.showAll++;
+    show(id);
   }
 
   // Settings is known only after the first status (super admins); until then open what was asked, or Incidents
@@ -109,7 +116,7 @@
       <div class="sevbar" id="logbar" role="group" aria-label="Filter machines by log state">
         {#each LOG_TILES as t (t.k)}
           <button type="button" class={["sev-tile", t.cls, { zero: haveLogs && !logC[t.k], active: app.logTile === t.k }]} data-tile={t.k}
-                  aria-pressed={app.logTile === t.k} title={app.logTile === t.k ? "Show the suspicious machines again" : `${t.title} — click: only these`}
+                  aria-pressed={app.logTile === t.k} title={`${t.title} — click: only these (the LOGS tab shows every machine again)`}
                   onclick={() => logTileClick(t.k)}>
             <span class="sev-tile-k mono">{t.label}</span>
             <span class="sev-tile-v">{haveLogs ? logC[t.k] : "—"}</span>
@@ -120,7 +127,7 @@
       <div class="sevbar" id="sevbar" role="group" aria-label="Filter incidents by level" title={app.liveText}>
         {#each SEV_ORDER as k}
           <button type="button" class={["sev-tile", SEV[k].cls, { zero: haveCounts && !counts[k], active: app.sevFilter === k }]}
-                  aria-pressed={app.sevFilter === k} title={app.sevFilter === k ? "Show all incidents" : `Show only ${SEV[k].label}`}
+                  aria-pressed={app.sevFilter === k} title={`Show only ${SEV[k].label} (the INCIDENTS tab shows every level again)`}
                   onclick={() => sevClick(k)}>
             <span class="sev-tile-k mono">{SEV[k].label}</span>
             <span class="sev-tile-v">{haveCounts ? counts[k] || 0 : "—"}</span>
@@ -136,7 +143,7 @@
         <button type="button" role="tab" class={["tab", { active: app.tab === t.id }]} id="tab-{t.id}" aria-controls={t.panel}
                 aria-selected={app.tab === t.id} tabindex={app.tab === t.id ? 0 : -1} bind:this={tabEls[t.id]}
                 title={t.id === "investigation" ? aiTitle : undefined}
-                onclick={() => show(t.id)} onkeydown={(ev) => tabKey(ev, t)}>
+                onclick={() => tabClick(t.id)} onkeydown={(ev) => tabKey(ev, t)}>
           {t.label}{#if t.id === "investigation" && q && q.active}<span class="tab-dot" id="ai-dot"></span>{/if}
         </button>
       {/each}

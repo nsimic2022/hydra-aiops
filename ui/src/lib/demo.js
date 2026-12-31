@@ -45,7 +45,7 @@ function demoIncidents() {
   return [
     { id: "48213", ai_status: "finished", trigger_id: "23011", severity: "disaster", name: "Interface Gi1/0/24(Uplink to core-sw-02): Link down",
       host: "access-sw-17", host_ip: "10.20.14.17", environment: "production", inv: "access switch · DC1 R14 · Cisco C9300-48P",
-      started_ts: now - 420, last_ts: now - 35, occurrences: 3, history: [now - 420, now - 12 * D, now - 41 * D + 600].slice(0, 3),
+      started_ts: now - 60, last_ts: now - 35, occurrences: 3, history: [now - 420, now - 12 * D, now - 41 * D + 600].slice(0, 3),
       ai_ts: now - 180,
       ai_analysis: "Most likely cause: physical failure on uplink port Gi1/0/24.\n\n" +
         "Evidence:\n• Syslog 07:41:12 — LINK-3-UPDOWN Gi1/0/24 down, no CRC errors before.\n" +

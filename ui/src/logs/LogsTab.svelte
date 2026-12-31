@@ -22,7 +22,7 @@
   function setView(v) { view = v; store.set(VIEW_KEY, v); }
   let q = $state("");
   let sort = $state("prio");
-  let only = $state("suspicious");
+  let only = $state("all");
   let page = $state(0);
   let pageSize = $state(10);
   let sel = $state("");
@@ -37,6 +37,13 @@
   let pages = $derived(Math.max(1, Math.ceil(rows.length / pageSize)));
   let shown = $derived(rows.slice(Math.min(page, pages - 1) * pageSize, (Math.min(page, pages - 1) + 1) * pageSize));
   function setOnly(v) { only = v; app.logTile = null; }
+  // A click on the LOGS tab: every machine again (ALL, no tile, no search text, page 1)
+  let seenAll = app.showAll;
+  $effect(() => {
+    if (app.showAll === seenAll) return;
+    seenAll = app.showAll;
+    only = "all"; q = ""; page = 0;
+  });
   let emptyText = $derived(hosts.length === 0
     ? "No machine has sent logs in the last 24 h. Devices send syslog to Hydra on port 514 (docs: Sending logs from devices)."
     : q ? `No machine matches “${q}”.` : tile ? `No machine is ${tile.label} now.` : "Nothing suspicious in the last hour. ALL shows every machine.");
@@ -113,7 +120,7 @@
     <button type="button" class={["seg-btn", { on: !tile && only === "all" }]} aria-pressed={!tile && only === "all"} onclick={() => setOnly("all")}>ALL · {hosts.length}</button>
   </div>
   {#if tile}
-    <button type="button" class="seg-btn on tile-chip" id="logs-tile-chip" title="Show the suspicious machines again"
+    <button type="button" class="seg-btn on tile-chip" id="logs-tile-chip" title="Show every machine again (or click the LOGS tab)"
             onclick={() => (app.logTile = null)}>{tile.label} · {rows.length} ✕</button>
   {/if}
   <div class="seg mono" role="group" aria-label="View">

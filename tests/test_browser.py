@@ -70,7 +70,7 @@ class Page(unittest.TestCase):
         self.assertIn("RESOLVED IN ZABBIX", pg.locator(".resolved-head").inner_text())
         pg.locator(".sev-tile").first.click()
         self.assertEqual(pg.locator(".inc").count(), 1)
-        pg.locator(".sev-tile").first.click()
+        pg.locator("#tab-incidents").click()
         pg.fill("#inc-q", "fw-edge")
         self.assertEqual(pg.locator(".inc").count(), 1)
         pg.fill("#inc-q", "")
@@ -169,8 +169,9 @@ class Page(unittest.TestCase):
         pg.wait_for_timeout(300)
         self.assertIn("STOPPED", pg.locator("#panel-ask .msg-note").inner_text())
 
-    def test_level_tiles_toggle(self):
-        """A level tile shows only that level (from page 1), a second click every level; an empty level says so."""
+    def test_level_tiles_filter_and_the_tab_shows_all(self):
+        """INCIDENTS lists every open incident, newest first. A level tile shows only that level and a second click
+        keeps it; the INCIDENTS tab (or the ✕ chip) shows every level again. An empty level says so."""
         pg = self.open("incidents")
         cards = pg.locator("#inc-list article.inc")
         n_all = cards.count()
@@ -183,7 +184,14 @@ class Page(unittest.TestCase):
             self.assertEqual(pg.locator("#inc-sev-empty").count(), 0 if n else 1)
             tile.click()
             pg.wait_for_timeout(200)
-            self.assertEqual(cards.count(), n_all, "second click: every level again")
+            self.assertEqual(cards.count(), n, "a second click keeps the filter")
+            self.assertEqual(tile.get_attribute("aria-pressed"), "true")
+            pg.locator("#tab-incidents").click()
+            pg.wait_for_timeout(200)
+            self.assertEqual(cards.count(), n_all, "the INCIDENTS tab shows every level again")
+        pg.locator("#sevbar .sev-tile").first.click()
+        pg.locator("#inc-sev-chip").click()
+        self.assertEqual(cards.count(), n_all, "the ✕ chip also shows every level")
         self.assertEqual(self.errors, [])
 
     def test_logs_tiles_and_cards(self):
@@ -204,7 +212,12 @@ class Page(unittest.TestCase):
         self.assertEqual(pg.locator("#panel-logs tr.row").count(), min(10, n))
         self.assertIn("SILENT", pg.locator("#logs-tile-chip").inner_text())
         silent.click()
-        self.assertEqual(pg.locator("#logs-tile-chip").count(), 0)
+        pg.wait_for_timeout(200)
+        self.assertEqual(pg.locator("#panel-logs tr.row").count(), min(10, n), "a second click keeps the filter")
+        pg.locator("#tab-logs").click()
+        pg.wait_for_timeout(200)
+        self.assertEqual(pg.locator("#logs-tile-chip").count(), 0, "the LOGS tab shows every machine again")
+        self.assertIn("36", pg.locator("#logs-pager").inner_text(), "ALL machines after the tab click")
         self.assertEqual(pg.locator("#logs-view-table").get_attribute("aria-pressed"), "true", "TABLE by default")
         pg.locator("#logs-view-cards").click()
         cards = pg.locator("#log-cards .lcard")
@@ -223,8 +236,11 @@ class Page(unittest.TestCase):
     def test_logs_table_and_chat(self):
         pg = self.open("logs")
         rows = pg.locator("#panel-logs tr.row")
+        self.assertIn("of 36 machines", pg.locator("#logs-pager").inner_text(), "every machine by default")
+        pg.get_by_role("button", name="SUSPICIOUS", exact=False).click()
+        pg.wait_for_timeout(200)
         n_susp = rows.count()
-        self.assertGreaterEqual(n_susp, 5, "suspicious machines only by default")
+        self.assertGreaterEqual(n_susp, 5, "SUSPICIOUS: only the suspicious machines")
         first = rows.first.inner_text()
         self.assertIn("access-sw-17", first, "the most serious (a new kind of record, crit) is first")
         self.assertIn("NEW KIND", first)

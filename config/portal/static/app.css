@@ -321,9 +321,11 @@ a { color: inherit; }
 .aiw-dot { width: 9px; height: 9px; border-radius: 50%; background: var(--c-ai); animation: pulse 1.2s ease-in-out infinite; flex: none; }
 .src-badge { font: 700 10.5px var(--mono); letter-spacing: .1em; padding: 3px 9px; border-radius: 6px; border: 1px solid var(--line-d);
   color: var(--text-2); background: var(--card-2); }
-.src-zabbix { color: #ff8a8a; border-color: #ff8a8a66; } .src-logs { color: #7dd3fc; border-color: #7dd3fc66; }
-.src-netbox { color: #a5b4fc; border-color: #a5b4fc66; } .src-k8s { color: #93c5fd; border-color: #93c5fd66; }
-.src-skill { color: #fcd34d; border-color: #fcd34d66; } .src-history, .src-memory, .src-inventory { color: #86efac; border-color: #86efac66; }
+/* the source colour mixed with the theme's text colour: readable (4.5:1) on dark themes and on the day theme alike */
+.src-badge { --src: var(--text-2); --src-mix: 62%; color: color-mix(in srgb, var(--src) var(--src-mix), var(--text)); border-color: color-mix(in srgb, var(--src) 40%, transparent); }
+:root[data-theme="day"] .src-badge { --src-mix: 40%; }
+.src-zabbix { --src: #ff8a8a; } .src-logs { --src: #7dd3fc; } .src-netbox { --src: #a5b4fc; } .src-k8s { --src: #93c5fd; }
+.src-skill { --src: #fcd34d; } .src-history, .src-memory, .src-inventory { --src: #86efac; }
 .aiw-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
 .aiw-sum { font-size: 11px; letter-spacing: .1em; color: var(--text-2); margin-right: 4px; }
 /* the steps in ONE line (wraps only when it must), a small arrow between chips */

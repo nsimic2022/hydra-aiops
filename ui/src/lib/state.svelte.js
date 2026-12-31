@@ -10,9 +10,10 @@ export const app = $state({
   offline: false,        // the portal did not answer the last poll
   liveText: "",          // ONLINE · 23 ms / STALE · 75 s / OFFLINE (tooltip)
   tab: "incidents",
-  sevFilter: null,       // a click on a level in the top row filters INCIDENTS
+  sevFilter: null,       // a click on a level in the top row filters INCIDENTS (stays until the INCIDENTS tab is clicked)
+  showAll: 0,            // +1 on every click on the INCIDENTS or LOGS tab: that page shows everything again
   logHosts: [],          // LOGS: one entry per machine (the top row counts them while LOGS is open)
-  logTile: null,         // a click on a LOGS tile in the top row filters the LOGS list
+  logTile: null,         // a click on a LOGS tile in the top row filters the LOGS list (stays until the LOGS tab is clicked)
   skills: [],            // HolmesGPT skills (side panel of every chat)
   askMode: store.get("hydra.askMode", "fast") === "deep" ? "deep" : "fast",
   focus: "",             // a Settings card to scroll to (e.g. "anomaly" from the PIPELINE map)

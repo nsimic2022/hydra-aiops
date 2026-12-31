@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+**INCIDENTS and LOGS: tiles filter, the tab shows everything**
+- INCIDENTS lists every open incident of every level, newest first (the order they came in).
+- A tile in the top row shows only that level (LOGS: that log state); clicking it again keeps the filter. A click
+  on the INCIDENTS or LOGS tab shows everything again (also clears the search); the "… ONLY ✕" chip does the same.
+- LOGS shows ALL machines by default (SUSPICIOUS is one click away).
+- Source badges (ZABBIX, LOGS, …) readable in the steel and day themes.
+
 **Fix: level tiles in INCIDENTS**
 - INCIDENTS listed only the 50 most serious open problems in all, so with many Disaster/High open a click on
   Warning showed only some of them, and Information or Not classified showed none although the tile counted them.

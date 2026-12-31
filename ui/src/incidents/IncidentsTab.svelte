@@ -29,11 +29,21 @@
   let s = $derived(app.status);
   let all = $derived(Array.isArray(s?.incidents) ? s.incidents : []);
   let words = $derived(q.trim().toLowerCase().split(/\s+/).filter(Boolean));
-  let list = $derived(all
+  // Every open incident, newest first (the order they came in); a level tile narrows it to one level
+  let list = $derived([...all]
+    .sort((a, b) => (b.started_ts || 0) - (a.started_ts || 0))
     .filter((x) => !app.sevFilter || x.severity === app.sevFilter)
     .filter((x) => !words.length || words.every((w) => [x.id, x.host, x.host_ip, x.name, x.inv, x.environment].join(" ").toLowerCase().includes(w))));
   // A click on a level tile starts again on page 1 (the page number of the whole list means nothing in one level)
   $effect(() => { app.sevFilter; page = 0; });
+  // A click on the INCIDENTS tab: everything again — every level, no search text, the open incidents, page 1
+  let seenAll = app.showAll;
+  $effect(() => {
+    if (app.showAll === seenAll) return;
+    seenAll = app.showAll;
+    q = ""; page = 0;
+    if (scope !== "open") scope = "open";
+  });
   let counts = $derived(s?.severity_counts || {});
   let sevOpen = $derived(app.sevFilter ? counts[app.sevFilter] || 0 : 0);
   let pages = $derived(Math.max(1, Math.ceil(list.length / pageSize)));
@@ -110,6 +120,10 @@
       <button type="button" class={["seg-btn", { on: scope === "all" }]} id="inc-scope-all" aria-pressed={scope === "all"}
               title="Open, resolved and closed incidents of the last 90 days (archive)" onclick={() => setScope("all")}>ALL · 90 D</button>
     </div>
+    {#if app.sevFilter}
+      <button type="button" class="seg-btn on" id="inc-sev-chip" title="Show every level again (or click the INCIDENTS tab)"
+              onclick={() => (app.sevFilter = null)}>{SEV[app.sevFilter]?.label || app.sevFilter} ONLY ✕</button>
+    {/if}
     <div class="seg mono" role="group" aria-label="How the open incidents are shown">
       <button type="button" class={["seg-btn", { on: view === "cards" }]} id="inc-view-cards" aria-pressed={view === "cards"}
               title="One card per incident" onclick={() => setView("cards")}>CARDS</button>
@@ -133,7 +147,7 @@
         <IncidentCard {x} open={openIds.has(x.id)} ontoggle={() => toggle(x.id)} />
       {:else}
         {#if words.length}<p class="empty-note">No open incident matches “{q.trim()}”. Try ALL · 90 D for closed ones.</p>
-        {:else if app.sevFilter}<p class="empty-note" id="inc-sev-empty">No open {SEV[app.sevFilter]?.label || app.sevFilter} incident now. Click the tile again to see every level.</p>{/if}
+        {:else if app.sevFilter}<p class="empty-note" id="inc-sev-empty">No open {SEV[app.sevFilter]?.label || app.sevFilter} incident now. Click the INCIDENTS tab to see every level.</p>{/if}
       {/each}
     {/if}
   </div>
