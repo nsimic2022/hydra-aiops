@@ -178,15 +178,15 @@
   .row td { padding: 8px 10px; border-bottom: 1px solid var(--line); vertical-align: top; }
   .row { cursor: pointer; --tone: #4b5563; }
   .row.t-bad { --tone: #f87171; } .row.t-warn { --tone: #fbbf24; }
-  .row td:first-child { box-shadow: inset 3px 0 0 var(--tone); }
-  .row:hover td, .row.on td { background: color-mix(in srgb, var(--tone) 9%, transparent); }
+  .row:hover td, .row.on td { background: var(--card-2); }
   .host { font: inherit; font-weight: 700; font-size: 13px; color: var(--text); background: none; border: 0; padding: 0; cursor: pointer;
     display: flex; align-items: center; gap: 7px; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .host:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 3px; }
   .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--tone); flex: none; }
   .sub { display: block; font-size: 11.5px; color: var(--text-3); margin-top: 2px; }
   .badge { display: inline-block; font-size: 10.5px; font-weight: 700; letter-spacing: .08em; padding: 1px 6px; margin: 0 6px 3px 0;
-    border-radius: 4px; color: var(--tone); border: 1px solid color-mix(in srgb, var(--tone) 55%, transparent); }
+    border-radius: 4px; color: color-mix(in srgb, var(--tone) 55%, var(--text)); border: 1px solid color-mix(in srgb, var(--tone) 55%, transparent); }
+  :global(:root[data-theme="day"]) .badge { color: color-mix(in srgb, var(--tone) 35%, #111827); }
   .rec { display: block; font-size: 12px; color: var(--text-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .cnt .mono, .when > span:first-child { font-weight: 600; }
   .ew .bad { color: #f87171; font-weight: 700; } .ew .warn { color: #fbbf24; font-weight: 700; }

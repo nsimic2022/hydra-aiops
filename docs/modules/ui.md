@@ -9,7 +9,7 @@ The page engineers work in. It has these tabs:
 | Tab | What it shows |
 |---|---|
 | **PIPELINE** | the live system map, with packets moving along the links |
-| **INCIDENTS** | cards with the AI analysis, actions, stars, archive search, the **LOAD TEST** badge for test hosts |
+| **INCIDENTS** | CARDS (default) or TABLE (one row per incident; remembered in the browser) — a row opens the same part as a card: actions, live AI timeline, chat with the analysis; stars, archive search, problems resolved in the last hour under the open ones, the **LOAD TEST** badge for test hosts |
 | **LOGS** | a table with one row per machine with unusual logs: what, when, how many; a click opens the details and a chat |
 | **INVESTIGATION** | the AI chat |
 | **WEB** | links to the tools |

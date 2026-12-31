@@ -664,6 +664,8 @@ Svelte 5 source in `ui/src/`, built into `config/portal/static/ui/hydra-ui.{js,c
 | `ui/src/chat/Stars.svelte` | Rate the accuracy of an analysis (1–5): hover highlights, click saves |
 | `ui/src/incidents/ArchiveRow.svelte` | One incident from the 90-day archive; a click opens its saved AI report as the start of a chat |
 | `ui/src/incidents/IncidentCard.svelte` | One incident: type, title and level · cause and device · IDs and times · AI analysis. Click = details + chat. |
+| `ui/src/incidents/IncidentMore.svelte` | The open part of an incident, the same in CARDS and TABLE: actions (Re-analyze, Dismiss, Close in Zabbix), |
+| `ui/src/incidents/IncidentTable.svelte` | INCIDENTS as a compact table (the TABLE view): one row per open incident, the same data as the cards. |
 | `ui/src/incidents/IncidentsTab.svelte` | INCIDENTS: open Zabbix problems (from /api/status) or, with ALL · 90 D, the archive search. |
 | `ui/src/lib/aiwork.js` | The AI timeline (AiWork.svelte): friendly names of tools and Hydra stages, and the sources a piece of work used. |
 | `ui/src/lib/api.js` | Talking to the portal (same origin, cookies of the Authelia session). Never throws. |

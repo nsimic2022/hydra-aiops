@@ -5,6 +5,7 @@
   import { demoArchive } from "../lib/demo.js";
   import { agoTs } from "../lib/format.js";
   import IncidentCard from "./IncidentCard.svelte";
+  import IncidentTable from "./IncidentTable.svelte";
   import ArchiveRow from "./ArchiveRow.svelte";
 
   let q = $state("");
@@ -14,6 +15,14 @@
   let openIds = $state(new Set());
   let arch = $state({ msg: "", bad: false, rows: [] });
   let searchTimer = null;
+
+  // CARDS (default) or TABLE, remembered in this browser only
+  const VIEW_KEY = "hydra.incidents.view";
+  let view = $state((() => { try { return localStorage.getItem(VIEW_KEY) === "table" ? "table" : "cards"; } catch (_) { return "cards"; } })());
+  function setView(v) {
+    view = v;
+    try { localStorage.setItem(VIEW_KEY, v); } catch (_) { /* private mode: only for this page */ }
+  }
 
   let s = $derived(app.status);
   let all = $derived(Array.isArray(s?.incidents) ? s.incidents : []);
@@ -95,6 +104,12 @@
       <button type="button" class={["seg-btn", { on: scope === "all" }]} id="inc-scope-all" aria-pressed={scope === "all"}
               title="Open, resolved and closed incidents of the last 90 days (archive)" onclick={() => setScope("all")}>ALL · 90 D</button>
     </div>
+    <div class="seg mono" role="group" aria-label="How the open incidents are shown">
+      <button type="button" class={["seg-btn", { on: view === "cards" }]} id="inc-view-cards" aria-pressed={view === "cards"}
+              title="One card per incident" onclick={() => setView("cards")}>CARDS</button>
+      <button type="button" class={["seg-btn", { on: view === "table" }]} id="inc-view-table" aria-pressed={view === "table"}
+              title="A compact table, one row per incident (click a row for the details)" onclick={() => setView("table")}>TABLE</button>
+    </div>
     <span class={["sync-info", { bad: syncBad }]} id="zbx-sync-info" aria-live="polite">{syncText}</span>
   </div>
   {#if !DEMO && s?.incidents_error}
@@ -105,6 +120,8 @@
     {#if scope === "all"}
       <p class={["empty-note", { bad: arch.bad }]}>{arch.msg}</p>
       {#each arch.rows as r (r.id)}<ArchiveRow {r} />{/each}
+    {:else if view === "table" && shown.length}
+      <IncidentTable rows={shown} {openIds} ontoggle={toggle} />
     {:else}
       {#each shown as x (x.id)}
         <IncidentCard {x} open={openIds.has(x.id)} ontoggle={() => toggle(x.id)} />

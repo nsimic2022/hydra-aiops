@@ -58,6 +58,12 @@ def open_incident(pg):
     pg.wait_for_timeout(500)
 
 
+def open_table(pg):
+    pg.locator("#inc-view-table").click()
+    pg.locator("tr.irow").nth(1).click()
+    pg.wait_for_timeout(1200)
+
+
 def open_log_row(pg):
     pg.locator("#panel-logs tr.row").nth(1).click(); pg.wait_for_timeout(1200)
     pg.mouse.wheel(0, 250); pg.wait_for_timeout(500)
@@ -81,6 +87,7 @@ with sync_playwright() as pw:
     shot("01-pipeline", "pipeline")
     shot("02-incidents", "incidents")
     shot("03-incident-open", "incidents", open_incident)
+    shot("07-incidents-table", "incidents", open_table)
     shot("04-investigation", "investigation", ask)
     shot("05-logs", "logs")
     shot("06-logs-open", "logs", open_log_row)
@@ -98,7 +105,7 @@ p.terminate()
 from PIL import Image, ImageDraw, ImageFont  # noqa: E402
 
 NAMES = {"01-pipeline": "pipeline", "02-incidents": "incidents", "03-incident-open": "incident-open",
-         "04-investigation": "investigation", "05-logs": "logs", "06-logs-open": "logs-open",
+         "04-investigation": "investigation", "05-logs": "logs", "06-logs-open": "logs-open", "07-incidents-table": "incidents-table",
          "08-settings": "settings", "09-skills": "skills", "10-inventory": "inventory", "11-drain3": "drain3"}
 
 

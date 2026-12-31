@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+**INCIDENTS as a table; calmer LOGS and SETTINGS**
+- INCIDENTS: CARDS / TABLE switch. TABLE shows one row per incident (time, level, host, problem, duration, ACK,
+  AI state, environment); a click (or Enter) opens the same part as a card — actions, live AI timeline, the chat.
+  CARDS stays the default; the choice is remembered in the browser. Resolved problems stay listed under both.
+- LOGS and SETTINGS: no coloured strip on the left of each block; a neutral frame, the state stays in the badge.
+
 **Keep removed: hydra-intake does it all**
 - No Keep containers (keep-api, keep-ui, keep-state-init), no `keep.` route, no Keep database or workflows. The
   AI question is `config/intake/alert_question.txt` (Re-analyze uses the same file).

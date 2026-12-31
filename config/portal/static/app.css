@@ -490,11 +490,11 @@ button.inc-title:focus-visible { outline: 2px solid var(--accent); outline-offse
 .set-grid { display: flex; flex-direction: column; gap: 10px; }
 .set-card {
   display: grid; grid-template-columns: 230px minmax(0, 1fr) 290px; gap: 22px; align-items: start;
-  border: 1px solid var(--line-c); border-radius: 12px; background: var(--card); padding: 14px 18px; box-shadow: inset 4px 0 0 var(--accent);
-  transition: border-color .15s, background .15s;
+  border: 1px solid var(--line-c); border-radius: 10px; background: var(--card); padding: 14px 18px;
+  transition: border-color .15s;
 }
-.set-card:hover { border-color: var(--accent-line); background: var(--card); }
-.set-card.off { box-shadow: inset 4px 0 0 #4b5563; }
+.set-card:hover { border-color: var(--line-d); }
+.set-card.off .set-title { color: var(--text-2); }
 .set-head { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; }
 .set-title { margin: 0; font-size: 16px; font-weight: 650; }
 .set-chip { font-family: var(--mono); font-size: 10.5px; letter-spacing: .12em; padding: 3px 8px; border-radius: 6px;

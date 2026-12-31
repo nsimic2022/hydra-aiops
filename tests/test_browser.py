@@ -99,6 +99,32 @@ class Page(unittest.TestCase):
         pg.wait_for_timeout(300)
         self.assertEqual(card.locator(".msg.user").count(), 2, "the conversation is kept")
 
+    def test_incidents_table_view(self):
+        """TABLE: the same incidents as rows; a row opens the same part as a card; the choice is remembered."""
+        pg = self.open()
+        self.assertEqual(pg.locator("#inc-view-cards").get_attribute("aria-pressed"), "true")
+        pg.locator("#inc-view-table").click()
+        self.assertEqual(pg.locator(".itbl tbody tr.irow").count(), 7)
+        self.assertEqual(pg.locator(".inc").count(), 0)
+        row = pg.locator("tr.irow").first
+        row.click()
+        pg.wait_for_timeout(600)
+        detail = pg.locator("tr.idetail")
+        self.assertEqual(detail.count(), 1)
+        self.assertEqual(detail.locator(".chat").count(), 1, "the same chat as in a card")
+        self.assertEqual(detail.locator(".msg.cmd").count(), 1, "HYDRA · MEMORY message")
+        self.assertGreaterEqual(detail.locator(".inc-actions .act-btn").count(), 1, "Re-analyze and the other actions")
+        row.press("Enter")
+        self.assertEqual(pg.locator("tr.idetail").count(), 0, "the keyboard closes it again")
+        pg.fill("#inc-q", "fw-edge")
+        self.assertEqual(pg.locator("tr.irow").count(), 1)
+        pg.reload()
+        pg.wait_for_selector("#inc-view-table")
+        self.assertEqual(pg.locator("#inc-view-table").get_attribute("aria-pressed"), "true", "remembered in this browser")
+        self.assertEqual(pg.locator(".resolved-wrap .arch").count(), 1, "resolved ones stay under the table")
+        pg.locator("#inc-view-cards").click()
+        self.assertEqual(pg.locator(".inc").count(), 7)
+
     def test_log_pattern_alert_card(self):
         pg = self.open()
         card = pg.locator(".inc", has_text="Power supply")
@@ -260,6 +286,14 @@ class Page(unittest.TestCase):
                     res = pg.evaluate("async (r) => (await axe.run(document, {runOnly: r})).violations"
                                       ".map(v => v.id + ': ' + v.nodes.slice(0, 2).map(n => n.target.join(' ')).join(' | '))", rules)
                     found += [f"{theme}/{size}/{tab}: {x}" for x in res]
+                    if tab == "incidents":       # the TABLE view too, with a row open
+                        pg.locator("#inc-view-table").click()
+                        pg.locator("tr.irow").first.click()
+                        pg.wait_for_timeout(400)
+                        res = pg.evaluate("async (r) => (await axe.run(document, {runOnly: r})).violations"
+                                          ".map(v => v.id + ': ' + v.nodes.slice(0, 2).map(n => n.target.join(' ')).join(' | '))", rules)
+                        found += [f"{theme}/{size}/incidents-table: {x}" for x in res]
+                        pg.locator("#inc-view-cards").click()
                 ctx.close()
         self.assertEqual(found, [])
 

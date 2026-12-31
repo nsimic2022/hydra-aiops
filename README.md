@@ -47,6 +47,13 @@ runs on your own servers, and nothing on the infrastructure is changed by Hydra.
 </tr>
 <tr>
 <td valign="top">
+<a href="docs/img/incidents-table.png"><img src="docs/img/incidents-table.png" alt="INCIDENTS as a table"></a>
+<b>INCIDENTS · TABLE</b>: the same incidents as compact rows; a row opens the same actions, AI timeline and chat as a card.
+</td>
+<td valign="top"></td>
+</tr>
+<tr>
+<td valign="top">
 <a href="docs/img/logs.png"><img src="docs/img/logs.png" alt="LOGS: one row per machine"></a>
 <b>LOGS</b>: one row per machine with unusual logs. It shows what is unusual, since when and how many.
 </td>
