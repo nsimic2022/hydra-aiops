@@ -79,7 +79,7 @@ def main() -> int:
         FROM hydra.alert_events
         WHERE host LIKE 'lt-%' AND received_at BETWEEN fromUnixTimestamp({t0:UInt32}) AND fromUnixTimestamp({t1:UInt32})
         ORDER BY received_at LIMIT 500000 FORMAT JSON""", p)
-    print("\nZabbix → Keep → Hydra (alert_events)")
+    print("\nZabbix → intake → Hydra (alert_events)")
     if rows is None:
         print("  ClickHouse not readable")
     else:
@@ -90,10 +90,24 @@ def main() -> int:
             if r["status"] == "firing":
                 first.setdefault((r["host"], r["name"]), int(r["ms"]) / 1000)
         print("  received: " + (", ".join(f"{k} {v}" for k, v in sorted(by_status.items())) or "nothing"))
-        lat = [first[k] - float(e["t"]) for k, e in names.items() if k in first and first[k] >= float(e["t"]) - 5]
-        missing = [k for k in names if k not in first]
-        print(f"  problems seen by Hydra: {len(names) - len(missing)} of {len(names)}"
+        # Zabbix sends Hydra only problems at or above the level of its action (ZABBIX_SYNC_SEVERITY is the
+        # same level): the ones below are not lost, Zabbix never sends them
+        lvl = {"not classified": 0, "information": 1, "warning": 2, "average": 3, "high": 4, "disaster": 5}
+        floor_name = (os.environ.get("ZABBIX_SYNC_SEVERITY", "warning") or "warning").strip().lower()
+        floor = lvl.get(floor_name, 2)
+        wanted = {k: e for k, e in names.items() if int(e.get("sev", 5)) >= floor}
+        below = len(names) - len(wanted)
+        lat = [first[k] - float(e["t"]) for k, e in wanted.items() if k in first and first[k] >= float(e["t"]) - 5]
+        missing = [k for k in wanted if k not in first]
+        print(f"  problems seen by Hydra: {len(wanted) - len(missing)} of {len(wanted)} at {floor_name} or above"
               + (f"  (missing e.g. {missing[0][0]} / {missing[0][1][:60]})" if missing else ""))
+        if below:
+            print(f"  below {floor_name}: {below} (Zabbix's action does not send them — "
+                  f"to see them in INCIDENTS too: hydra zabbix level)")
+        seen_lv = [int(e.get("sev", 0)) for k, e in names.items() if k in first]
+        if seen_lv and min(seen_lv) > floor:
+            print(f"  note: nothing below level {min(seen_lv)} arrived — the Zabbix action may send only "
+                  f"{[n for n, v in lvl.items() if v == min(seen_lv)][0]} and above (ZABBIX_SYNC_SEVERITY={floor_name})")
         if lat:
             print(f"  delay to Hydra: median {pct(lat, 50):.1f} s, p95 {pct(lat, 95):.1f} s, max {max(lat):.1f} s")
 
