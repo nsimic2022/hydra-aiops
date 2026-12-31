@@ -105,7 +105,7 @@
     "model": "test-model",
     "netbox_mode": "local",
     "overall": "down",
-    "problems": 8,
+    "problems": 7,
     "recently_resolved": [],
     "resolved_minutes": 60,
     "services": {
@@ -153,11 +153,6 @@
       "detail": "not configured",
       "state": "disabled"
      },
-     "keep": {
-      "detail": "not responding (HTTP —)",
-      "latency_ms": "<v>",
-      "state": "down"
-     },
      "netbox": {
       "detail": "not responding (HTTP —)",
       "latency_ms": "<v>",
@@ -197,7 +192,6 @@
     },
     "siem_enabled": false,
     "urls": {
-     "keep": "https://keep.example.lan",
      "netbox": "https://netbox.example.lan",
      "superset": "https://superset.example.lan",
      "zabbix": "https://zabbix.example.lan/zabbix"
@@ -306,7 +300,7 @@
     "model": "test-model",
     "netbox_mode": "local",
     "overall": "down",
-    "problems": 8,
+    "problems": 7,
     "recently_resolved": [],
     "resolved_minutes": 60,
     "services": {
@@ -354,11 +348,6 @@
       "detail": "not configured",
       "state": "disabled"
      },
-     "keep": {
-      "detail": "not responding (HTTP —)",
-      "latency_ms": "<v>",
-      "state": "down"
-     },
      "netbox": {
       "detail": "not responding (HTTP —)",
       "latency_ms": "<v>",
@@ -398,7 +387,6 @@
     },
     "siem_enabled": false,
     "urls": {
-     "keep": "https://keep.example.lan",
      "netbox": "https://netbox.example.lan",
      "superset": "https://superset.example.lan",
      "zabbix": "https://zabbix.example.lan/zabbix"
@@ -889,7 +877,7 @@
      "admin": true,
      "key_set": true,
      "script": true,
-     "url": "https://keep-api.example.lan/alerts/event/zabbix"
+     "url": "https://portal.example.lan/alerts/zabbix"
     }
    },
    "status": 200,
@@ -1620,12 +1608,12 @@
   },
   {
    "answer": {
-    "bytes_sha1": "8bf720c7df41",
+    "bytes_sha1": "ca391bbbf8ff",
     "content_type": "application/x-yaml",
     "location": ""
    },
    "status": 200,
-   "step": "GET /downloads/zabbix-hydra-keep.yaml [super]"
+   "step": "GET /downloads/zabbix-hydra.yaml [super]"
   },
   {
    "answer": {
@@ -2450,7 +2438,7 @@
     "model": "test-model",
     "netbox_mode": "local",
     "overall": "down",
-    "problems": 8,
+    "problems": 7,
     "recently_resolved": [],
     "resolved_minutes": 60,
     "services": {
@@ -2498,11 +2486,6 @@
       "detail": "not configured",
       "state": "disabled"
      },
-     "keep": {
-      "detail": "not responding (HTTP —)",
-      "latency_ms": "<v>",
-      "state": "down"
-     },
      "netbox": {
       "detail": "not responding (HTTP —)",
       "latency_ms": "<v>",
@@ -2542,7 +2525,6 @@
     },
     "siem_enabled": false,
     "urls": {
-     "keep": "https://keep.example.lan",
      "netbox": "https://netbox.example.lan",
      "superset": "https://superset.example.lan",
      "zabbix": "https://zabbix.example.lan/zabbix"
@@ -2589,14 +2571,6 @@
    },
    "status": 200,
    "step": "POST /internal/zabbix/sync [super]"
-  },
-  {
-   "answer": {
-    "ok": true,
-    "stored": true
-   },
-   "status": 200,
-   "step": "POST /webhook/zabbix [super]"
   },
   {
    "answer": {

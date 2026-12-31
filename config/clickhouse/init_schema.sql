@@ -96,7 +96,7 @@ PARTITION BY toYYYYMM(created_at)
 ORDER BY (created_at, host)
 TTL toDateTime(created_at) + INTERVAL 730 DAY DELETE
 SETTINGS index_granularity = 8192, ttl_only_drop_parts = 1
-COMMENT 'AI incident analyses (HolmesGPT). Filled by the Keep workflow via Vector.';
+COMMENT 'AI incident analyses (HolmesGPT). Filled by the portal via Vector.';
 
 -- Upgrade of an existing installation: AI tool trace (old records get '')
 ALTER TABLE hydra.ai_reports ADD COLUMN IF NOT EXISTS
@@ -125,7 +125,7 @@ PARTITION BY toYYYYMM(event_time)
 ORDER BY (zabbix_event_id, event_time)
 TTL toDateTime(event_time) + INTERVAL 730 DAY DELETE
 SETTINGS index_granularity = 8192, ttl_only_drop_parts = 1
-COMMENT 'Zabbix alert state changes (firing/acknowledged/resolved) from Keep.';
+COMMENT 'Zabbix alert state changes (firing/acknowledged/resolved) from hydra-intake.';
 
 -- Upgrade of an existing installation: the original Zabbix level (Average ≠ Warning)
 ALTER TABLE hydra.alert_events ADD COLUMN IF NOT EXISTS

@@ -30,7 +30,7 @@
   --dot: #161a20;
 
   --c-src: #22d3ee;     /* sources: Zabbix, devices, Kubernetes */
-  --c-alert: #f472b6;   /* alerts: Keep, email */
+  --c-alert: #f472b6;   /* alerts: intake, email */
   --c-ai: #a78bfa;      /* AI: HolmesGPT, vLLM */
   --c-data: #60a5fa;    /* data: NetBox, Vector, ClickHouse, Superset */
   --c-auto: #fbbf24;    /* spare accent (no box uses it now) */

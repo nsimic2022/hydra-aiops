@@ -141,7 +141,7 @@ makes every decision.
 ## How it works
 
 ```
-Zabbix ──webhook──► Keep ──► portal queue ──► HolmesGPT ◄──► LLM (vLLM / Ollama)
+Zabbix ──webhook──► intake ──► portal queue ──► HolmesGPT ◄──► LLM (vLLM / Ollama)
                      │                           │ read-only: Zabbix · ClickHouse · NetBox · inventory · K8s
                      │                           ▼
                      └──────────────► email to L2/L3 · archive in ClickHouse · Superset
@@ -152,7 +152,7 @@ devices ──syslog :514──► Vector ──► ClickHouse ──► unusual
 | Layer | Components |
 |---|---|
 | Entry and sign-in | Traefik 3.8 (the only HTTPS entry), Authelia 4.39 (Active Directory, 2FA) |
-| Alerts | Keep 0.55 (deduplication, grouping, workflows) |
+| Alerts | hydra-intake (Hydra's own: keeps every alert on disk, drops repeats, archives, hands Warning and up to the AI) |
 | Investigation | HolmesGPT 0.49 + an OpenAI-compatible LLM |
 | Data | ClickHouse 26.8 (logs, alerts, reports, ratings), PostgreSQL 16, Redis 7.2 |
 | Logs | Vector 0.63, Drain3 (inside the portal) |
@@ -233,7 +233,7 @@ Active Directory, the Zabbix read-only account and webhook, the offline bundle, 
 |---|---|
 | [INSTALL.md](docs/INSTALL.md) | Step-by-step installation, every installer question, end-to-end test, isolation, backup |
 | [CONFIGURATION.md](docs/CONFIGURATION.md) | Every setting: `.env`, secrets, components, the portal, what needs a restart |
-| [ZABBIX_INTEGRATION.md](docs/ZABBIX_INTEGRATION.md) | Zabbix ↔ Keep ↔ Hydra: read-only account, media type, actions, sync |
+| [ZABBIX_INTEGRATION.md](docs/ZABBIX_INTEGRATION.md) | Zabbix ↔ Hydra: read-only account, media type, actions, sync |
 | [ZABBIX_ANOMALY_TRIGGERS.md](docs/ZABBIX_ANOMALY_TRIGGERS.md) | Unusual metrics in Zabbix: ready trigger recipes |
 | [ARCHITECTURE.md](docs/ARCHITECTURE.md) | Diagrams, flows, port tables, read-only guarantees |
 | [MODULES.md](docs/MODULES.md) | Every module on its own page (what it does, how it is maintained, how it talks to the rest), the rules between modules, who talks to whom |

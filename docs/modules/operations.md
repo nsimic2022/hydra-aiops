@@ -8,13 +8,13 @@ The scripts that install, run and look after Hydra on the server:
 
 | Script | What |
 |---|---|
-| `install.sh` | the guided installer, run as `hydra install`. Options: 1 install / change settings, 2 offline bundle, 3 status, 4 setup after install, `update`. It writes `.env`, generates the secrets, renders configs (Keep workflows, Authelia users), applies the ClickHouse schema and starts the containers |
+| `install.sh` | the guided installer, run as `hydra install`. Options: 1 install / change settings, 2 offline bundle, 3 status, 4 setup after install, `update`. It writes `.env`, generates the secrets, renders configs, applies the ClickHouse schema and starts the containers |
 | `hydra` | the everyday command (installed as `/usr/local/bin/hydra`): status, logs, errors, `update`, `ai`, `zabbix`, `test`, `selftest`, `paste`, `backup`, `loadtest`, `2fa` … (`hydra` alone lists them) |
 | `backup.sh` | `hydra backup`, `hydra restore`, `hydra backup list`; nightly at 02:17 with `BACKUP_DAILY=true`, and before every `hydra update` |
 | `diag.sh` | `hydra diag`: full diagnostics with a report in `diag/` (secrets masked) |
 | `testlinks.sh` | `hydra test links [--ai]`: every link between the tools with real read-only calls |
 | `lib/common.sh` | shared shell helpers (colours, `.env` reading, ClickHouse admin client) |
-| `lib/smtp_test.py` | `hydra test email`: one test email from `keep-api` |
+| `lib/smtp_test.py` | `hydra test email`: one test email from the portal (it sends the real ones) |
 | `paste/cmd.sh` | `hydra paste`: prepared long commands from git, shown first and run only after confirmation |
 | `versions.env` | every image version, pinned |
 | `offline-bundle/` | what `hydra bundle` puts together for an air-gapped server (images, models) |

@@ -209,8 +209,8 @@ class Golden(ClickHouseFixture, unittest.TestCase):
             fh.write("z" * 64)
         with open(f"{cls.secrets}/vector_ingest_password", "w") as fh:
             fh.write("v")
-        with open(f"{cls.secrets}/keep_zabbix_api_key", "w") as fh:
-            fh.write("keep-key-for-zabbix")
+        with open(f"{cls.secrets}/zabbix_webhook_key", "w") as fh:
+            fh.write("webhook-key-for-zabbix")
         with open(f"{cls.tmp}/backup-status.json", "w") as fh:
             json.dump({"last_ok": "2026-01-01 03:00", "file": "hydra-backup.tar.gz", "size_mb": 12, "kept": 7}, fh)
         users = f"{cls.tmp}/users.yml"
@@ -219,8 +219,8 @@ class Golden(ClickHouseFixture, unittest.TestCase):
         cls.port = free_port()
         env = dict(os.environ, PORTAL_PORT=str(cls.port), HYDRA_SKILLS_DIR=str(ROOT / "config/holmes/skills"),
                    HYDRA_SKILLS_DATA=f"{cls.tmp}/sk", HYDRA_USERS_FILE=users,
-                   HYDRA_KEEP_WORKFLOWS=str(ROOT / "config/keep/workflows"),
-                   HYDRA_ZABBIX_SCRIPT=str(ROOT / "config/zabbix/keep-webhook-mediatype.js"),
+                   HYDRA_ALERT_QUESTION=str(ROOT / "config/intake/alert_question.txt"),
+                   HYDRA_ZABBIX_SCRIPT=str(ROOT / "config/zabbix/hydra-webhook-mediatype.js"),
                    HYDRA_BACKUP_STATUS=f"{cls.tmp}/backup-status.json",
                    ZABBIX_API_URL=f"{u}/zabbix/api_jsonrpc.php", ZABBIX_WEB_URL="https://zabbix.example.lan/zabbix",
                    HOLMES_URL=f"{u}/holmes", KEEP_API_URL=f"{u}/keep", VECTOR_REPORTS_URL=f"{u}/vector/", VECTOR_EVENTS_URL=f"{u}/vector-events/",
@@ -316,7 +316,7 @@ class Golden(ClickHouseFixture, unittest.TestCase):
             ("GET", "/api/users", None, "super", None),
             ("GET", "/api/inventory", None, "super", None),
             ("GET", "/api/inventory/template.csv", None, "super", None),
-            ("GET", "/downloads/zabbix-hydra-keep.yaml", None, "super", None),
+            ("GET", "/downloads/zabbix-hydra.yaml", None, "super", None),
             ("GET", "/api/logs/hosts", None, "user", None),
             ("GET", "/api/logs/host?host=itest-sw", None, "user", None),
             ("GET", "/api/incidents/search?q=itest", None, "user", None),
@@ -358,13 +358,6 @@ class Golden(ClickHouseFixture, unittest.TestCase):
             ("GET", "/api/status", None, "user", None),
             ("POST", "/api/zabbix/sync", {}, "user", None),
             ("POST", "/internal/zabbix/sync", {}, "super", ik),
-            # The direct Zabbix webhook: straight into hydra.alert_events (through Vector 8689)
-            ("POST", "/webhook/zabbix", {"id": "7003", "triggerId": "57", "name": "Link down on Gi1/0/24", "service": "itest-sw",
-                                         "hostName": "itest-sw", "hostIp": "10.0.0.71", "severity": "Disaster",
-                                         "zabbixSeverity": "Disaster", "status": "PROBLEM",
-                                         "lastReceived": "2026.12.29 10:15:00", "tags": "[]", "update_action": "",
-                                         "hydraAction": "", "event_ack": "No", "ackUser": ""},
-             "super", {"X-API-KEY": "keep-key-for-zabbix"}),
             # Cloud AI relay: off by default (503); the HolmesGPT key goes as a Bearer token
             ("GET", "/internal/llm/v1/models", None, "super", {"Authorization": "Bearer " + ik["X-API-Key"]}),
             ("POST", "/internal/llm/v1/chat/completions", {"model": "x", "messages": []}, "super",

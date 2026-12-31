@@ -316,17 +316,16 @@ services:
       - ch_ro_password
       - llm_api_key
       - holmes_api_key
-      - keep_zabbix_api_key
-      # hydra-intake's webhook key: the sync hands new problems to it
+      # hydra-intake's webhook key: the sync hands new problems to it; the Zabbix media type download
       - zabbix_webhook_key
       - ch_rating_password
       # Read-only Zabbix token: sync with Zabbix (catches up on missed / resolved problems)
       - zabbix_api_token
-      # Re-analyze from the portal: the report is archived through Vector like Keep's
+      # Every AI report is archived through Vector (hydra.ai_reports)
       - vector_ingest_password
       # Test phase only (AI_CLOUD=on): key of the cloud LLM — only the portal's relay uses it
       - ai_cloud_key
-      # The portal emails the AI reports itself (Keep hands alerts over asynchronously)
+      # The portal emails the AI reports
       - smtp_password
     volumes:
       # Backup status for Settings (written by backup.sh; no secrets)
@@ -344,8 +343,8 @@ services:
       - ./runtime/skills:/hydra/skills-data
       # Settings saved in the portal (Settings → Unusual logs / Drain3); .env stays the default
       - ./runtime/portal:/hydra/portal-data
-      # Re-analyze asks the same question as Keep: the template (no secrets, placeholders only)
-      - ./config/keep/workflows:/hydra/keep-workflows:ro
+      # Re-analyze asks the same question as hydra-intake (config/intake/alert_question.txt)
+      - ./config/intake:/hydra/intake:ro
       # Settings → Users (super admins): local accounts, password HASHES only. The only file the
       # portal may write; Authelia reloads it by itself (watch: true)
       - ./runtime/authelia/users.yml:/hydra/authelia/users.yml
@@ -362,13 +361,7 @@ services:
       - hydra_data
 
   # ===========================================================================
-  #  ALERT MANAGER: Keep (API + UI)
-  # ===========================================================================
-  # One-time: Docker creates the /state volume as root, but Keep runs as the user
-  # "keep" (UID 1000). Without this Keep cannot write its keys
-  # ("Permission denied: '/state/keep-webhook'"). The owner is read from the image (/venv).
-  # ===========================================================================
-  #  hydra-intake — receives the Zabbix alerts (in place of Keep)
+  #  hydra-intake — receives the Zabbix alerts
   # ===========================================================================
   #  The Zabbix media type posts here (https://portal.<domain>/alerts/zabbix, Zabbix IPs only, the
   #  webhook key). It answers at once, keeps every message on disk (runtime/intake, SQLite), archives
@@ -417,106 +410,6 @@ services:
       timeout: 10s
       retries: 3
       start_period: 20s
-    networks:
-      - hydra_edge
-
-  keep-state-init:
-    image: ${KEEP_API_IMAGE}
-    user: "0:0"
-    restart: "no"
-    logging: *default-logging
-    security_opt:
-      - no-new-privileges:true
-    network_mode: none
-    entrypoint:
-      - /bin/sh
-      - -c
-      - 'o="$$(stat -c %u:%g /venv 2>/dev/null || echo 1000:1000)"; chown -R "$$o" /state && chmod 700 /state && echo "[hydra] /state -> $$o"'
-    volumes:
-      - keep_state:/state
-
-  keep-api:
-    mem_limit: ${MEM_KEEP_API:-2g}
-    <<: *hardening
-    image: ${KEEP_API_IMAGE}
-    depends_on:
-      <<: *pg-dependency
-      keep-state-init:
-        condition: service_completed_successfully
-    # The wrapper loads secrets from /run/secrets and then starts the original Keep entrypoint
-    entrypoint: ["/bin/sh", "/hydra/keep-api-entrypoint.sh"]
-    environment:
-      TZ: ${TZ:-UTC}
-      PORT: "8080"
-      PG_HOST: ${PG_HOST:-postgres}
-      PG_PORT: ${PG_PORT:-5432}
-      # --- SSO through the Authelia headers (Keep "OAuth2Proxy" mode) ---
-      AUTH_TYPE: OAUTH2PROXY
-      KEEP_OAUTH2_PROXY_USER_HEADER: remote-user
-      KEEP_OAUTH2_PROXY_ROLE_HEADER: remote-groups
-      KEEP_OAUTH2_PROXY_AUTO_CREATE_USER: "true"
-      KEEP_OAUTH2_PROXY_ADMIN_ROLES: ${LDAP_ADMINS_GROUP}
-      KEEP_OAUTH2_PROXY_NOC_ROLES: ${LDAP_USERS_GROUP}
-      # --- Storage and provisioning ---
-      SECRET_MANAGER_TYPE: FILE
-      SECRET_MANAGER_DIRECTORY: /state
-      KEEP_WORKFLOWS_DIRECTORY: /hydra/workflows
-      KEEP_PROVIDERS: /tmp/hydra/providers.json
-      KEEP_PROVIDERS_INSTALL_WEBHOOKS: "false"
-      # At most 4 workflows in parallel → protects the AI server from alert "storms"
-      KEEP_MAX_WORKFLOW_WORKERS: "4"
-      # --- SMTP (the password comes from secrets/smtp_password) ---
-      SMTP_HOST: ${SMTP_HOST}
-      SMTP_PORT: ${SMTP_PORT:-587}
-      SMTP_ENCRYPTION: ${SMTP_ENCRYPTION:-TLS}
-      SMTP_USER: ${SMTP_USER:-}
-      # --- Air-gapped: no telemetry and no external services ---
-      PUSHER_DISABLED: "true"
-      POSTHOG_DISABLED: "true"
-      SENTRY_DISABLED: "true"
-    secrets:
-      - pg_keep_password
-      - keep_zabbix_api_key
-      - smtp_password
-    volumes:
-      - ./config/keep/keep-api-entrypoint.sh:/hydra/keep-api-entrypoint.sh:ro
-      # Rendered by install.sh from config/keep/workflows/
-      - ./runtime/keep/workflows:/hydra/workflows:ro
-      - keep_state:/state
-    healthcheck:
-      test: ["CMD", "python3", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/', timeout=5)"]
-      interval: 30s
-      timeout: 10s
-      retries: 5
-      start_period: 120s
-    networks:
-      - hydra_edge
-      - hydra_internal
-
-  keep-ui:
-    mem_limit: ${MEM_KEEP_UI:-1g}
-    <<: *hardening
-    image: ${KEEP_UI_IMAGE}
-    depends_on:
-      - keep-api
-    entrypoint:
-      - /bin/sh
-      - -c
-      - 'NEXTAUTH_SECRET="$$(cat /run/secrets/keep_nextauth_secret)"; export NEXTAUTH_SECRET; exec /app/entrypoint.sh'
-    environment:
-      TZ: ${TZ:-UTC}
-      AUTH_TYPE: OAUTH2PROXY
-      API_URL: http://keep-api:8080
-      NEXTAUTH_URL: https://keep.${HYDRA_DOMAIN}
-      KEEP_OAUTH2_PROXY_USER_HEADER: remote-user
-      KEEP_OAUTH2_PROXY_EMAIL_HEADER: remote-email
-      KEEP_OAUTH2_PROXY_ROLE_HEADER: remote-groups
-      PUSHER_DISABLED: "true"
-      POSTHOG_DISABLED: "true"
-      SENTRY_DISABLED: "true"
-      NEXT_TELEMETRY_DISABLED: "1"
-    secrets:
-      - keep_nextauth_secret
     networks:
       - hydra_edge
 
@@ -700,7 +593,7 @@ services:
       - "514:514/tcp"
       # JSON logs from applications (HTTP POST)
       - "8687:8687/tcp"
-      # NOTE: 8688/8689 (AI reports and events from Keep) are NOT exposed
+      # NOTE: 8688/8689 (AI reports from the portal, alert states from hydra-intake) are NOT exposed
       # on the host — only containers on hydra_edge can reach them, with a password.
     volumes:
       - ./config/vector/vector.toml:/etc/vector/vector.toml:ro
@@ -923,7 +816,6 @@ services:
     secrets:
       - pg_superuser_password
       - pg_netbox_password
-      - pg_keep_password
       - pg_superset_password
       - pg_authelia_password
     volumes:
@@ -1008,7 +900,6 @@ volumes:
   pg_data:
   redis_data:
   authelia_data:
-  keep_state:
   netbox_media:
   netbox_reports:
   netbox_scripts:
@@ -1033,8 +924,6 @@ secrets:
     file: ./secrets/llm_tunnel_users
   pg_netbox_password:
     file: ./secrets/pg_netbox_password
-  pg_keep_password:
-    file: ./secrets/pg_keep_password
   pg_superset_password:
     file: ./secrets/pg_superset_password
   pg_authelia_password:
@@ -1049,13 +938,9 @@ secrets:
     file: ./secrets/netbox_api_token_pepper
   superset_secret_key:
     file: ./secrets/superset_secret_key
-  keep_nextauth_secret:
-    file: ./secrets/keep_nextauth_secret
   # The key the Zabbix media type sends to hydra-intake (X-API-KEY)
   zabbix_webhook_key:
     file: ./secrets/zabbix_webhook_key
-  keep_zabbix_api_key:
-    file: ./secrets/keep_zabbix_api_key
   authelia_jwt_secret:
     file: ./secrets/authelia_jwt_secret
   authelia_session_secret:
@@ -1073,10 +958,10 @@ secrets:
   # Portal → ClickHouse: only writing AI analysis ratings (hydra.ai_ratings)
   ch_rating_password:
     file: ./secrets/ch_rating_password
-  # Keep -> Vector internal inputs (AI reports, alert states)
+  # Portal and hydra-intake -> Vector internal inputs (AI reports, alert states)
   vector_ingest_password:
     file: ./secrets/vector_ingest_password
-  # Portal, Keep and diag → HolmesGPT (X-API-Key); generated automatically
+  # Portal, hydra-intake and diag → HolmesGPT / the portal's AI queue (X-API-Key); generated automatically
   holmes_api_key:
     file: ./secrets/holmes_api_key
   # Entered by hand during installation

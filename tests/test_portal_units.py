@@ -591,7 +591,7 @@ class SyncHiddenHosts(unittest.TestCase):
 
 
 class ZabbixEvents(unittest.TestCase):
-    """zabbix_events: the direct webhook and the sync build the same alert_events row Keep would."""
+    """zabbix_events: hydra-intake and the sync build the same alert_events row."""
 
     def setUp(self):
         import zabbix_events
@@ -605,7 +605,7 @@ class ZabbixEvents(unittest.TestCase):
         p.update(kw)
         return p
 
-    def test_problem_resolved_and_updates_like_keep(self):
+    def test_problem_resolved_and_updates(self):
         r = self.z.alert_row(self.msg())
         self.assertEqual((r["status"], r["severity"], r["zabbix_severity"], r["host"], r["environment"]),
                          ("firing", "high", "high", "app-linux-01", "production"))
@@ -615,22 +615,8 @@ class ZabbixEvents(unittest.TestCase):
         self.assertEqual(self.z.alert_row(self.msg(status="suppressed", update_action="suppressed"))["status"], "suppressed")
         self.assertEqual(self.z.alert_row(self.msg(tags="not json"))["environment"], "unknown")
         self.assertEqual(self.z.alert_row(self.msg(service="", hostName="only-name"))["host"], "only-name")
-        for level, keep in (("Disaster", "critical"), ("Average", "warning"), ("Information", "info"), ("Not classified", "low"), ("5", "critical")):
-            self.assertEqual(self.z.keep_severity(level), keep)
-
-    def test_webhook_stores_one_row_and_skips_test_messages(self):
-        sent = []
-        with mock.patch.object(self.z, "write_alert_rows", sent.extend):
-            self.assertEqual(self.z.webhook_event(self.msg())[0], 200)
-            code, res = self.z.webhook_event(self.msg(id="{EVENT.ID}"))
-        self.assertEqual((code, res["stored"]), (200, False))
-        self.assertEqual([r["zabbix_event_id"] for r in sent], ["4711"])
-
-    def test_vector_down_is_a_502(self):
-        def down(_rows):
-            raise OSError("connection refused")
-        with mock.patch.object(self.z, "write_alert_rows", down):
-            self.assertEqual(self.z.webhook_event(self.msg())[0], 502)
+        for level, cls in (("Disaster", "critical"), ("Average", "warning"), ("Information", "info"), ("Not classified", "low"), ("5", "critical")):
+            self.assertEqual(self.z.severity_class(level), cls)
 
     def test_sync_sends_new_problems_to_intake_and_writes_the_rest(self):
         import zabbix_sync

@@ -315,15 +315,13 @@ else
 fi
 
 # -----------------------------------------------------------------------------
-step "6. Keep and Zabbix"
-if running keep-api; then
-  code="$(dc exec -T keep-api python3 -c 'import urllib.request; print(urllib.request.urlopen("http://127.0.0.1:8080/", timeout=5).status)' 2>/dev/null | tr -dc 0-9)"
-  if [[ "$code" == "200" ]]; then ok "keep-api running"; else bad "keep-api is not responding → sudo docker compose logs keep-api --tail 40"; fi
-  nwf="$(find runtime/keep/workflows -name '*.yaml' 2>/dev/null | wc -l)"
-  if [[ "$nwf" -ge 2 ]]; then ok "Hydra workflows: ${nwf} (AI triage, alert archive)"; else bad "Hydra workflows are missing → sudo ./install.sh 1"; fi
-  if secret_set keep_zabbix_api_key; then ok "API key for the Zabbix webhook exists (shown by option 4)"; else bad "keep_zabbix_api_key is missing"; fi
+step "6. hydra-intake and Zabbix"
+if running intake; then
+  st="$(dc exec -T intake python -c 'import urllib.request; print(urllib.request.urlopen("http://127.0.0.1:8090/health", timeout=5).read().decode())' 2>/dev/null)"
+  if grep -q '"ok": true' <<< "$st"; then ok "hydra-intake running: ${st}"; else bad "hydra-intake is not responding → sudo docker compose logs intake --tail 40"; fi
+  if secret_set zabbix_webhook_key; then ok "API key for the Zabbix webhook exists (shown by option 4)"; else bad "zabbix_webhook_key is missing → hydra update"; fi
 else
-  bad "keep-api is not running"
+  bad "hydra-intake is not running"
 fi
 if [[ -n "$(env_get ZABBIX_API_URL)" ]]; then ok "Zabbix: $(env_get ZABBIX_API_URL)"; else warn "Zabbix is not configured — no alerts arrive (option 1, then option 4 for the webhook)"; fi
 if [[ -n "$(env_get SMTP_HOST)" ]]; then ok "SMTP: $(env_get SMTP_HOST):$(env_get SMTP_PORT)"; else warn "SMTP is not configured — no email is sent"; fi
@@ -500,10 +498,7 @@ if [[ "$MODE" != "logs" ]]; then
   step "12. Errors in container logs (last 15 min)"
   # Known harmless messages that are not counted as errors:
   #  - Vector E620 (VRL compiler warning)
-  #  - Keep "Unsupported authentication scheme: Bearer": the Keep UI always sends an empty
-  #    Bearer; Keep logs it as ERROR, then signs the user in through the Authelia
-  #    headers (remote-user) — the request succeeds.
-  KNOWN_NOISE='E620|Unsupported authentication scheme: Bearer'
+  KNOWN_NOISE='E620'
   any=0
   for svc in $(dc ps --services 2>/dev/null); do
     lines="$(dc logs --no-log-prefix "$svc" --since 15m 2>&1 \

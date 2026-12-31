@@ -103,7 +103,7 @@ def hydra_alert_states(ids: list[str] | None = None) -> dict[str, dict[str, Any]
 
 def _intake_send(payload: dict[str, Any]) -> None:
     """Sends one alert event to hydra-intake, as the Zabbix webhook would have."""
-    key = read_secret("zabbix_webhook_key") or read_secret("keep_zabbix_api_key")
+    key = read_secret("zabbix_webhook_key")
     req = urllib.request.Request(INTAKE_URL, data=json.dumps(payload).encode(),
                                  headers={"Content-Type": "application/json", "X-API-KEY": key})
     with urllib.request.urlopen(req, timeout=10) as resp:

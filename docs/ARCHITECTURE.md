@@ -53,17 +53,16 @@ flowchart LR
             TRAEFIK["🐳 Traefik v3<br/>:443 HTTPS (the only web entry)<br/>:80 → redirect to 443"]
             AUTHELIA["🐳 Authelia (SSO, 2FA)<br/>:9091"]
             PORTAL["🐳 Hydra portal<br/>:8080<br/>(incidents, chat, map, queue)"]
-            KEEPUI["🐳 Keep UI<br/>:3000"]
-            KEEPAPI["🐳 Keep API<br/>:8080<br/>dedup · correlation · workflows"]
+            INTAKE["🐳 hydra-intake<br/>:8090<br/>on disk · repeats · AI rule"]
             HOLMES["🐳 HolmesGPT server<br/>:5050<br/>(NOT exposed through Traefik)"]
             NETBOX["🐳 NetBox (+ worker)<br/>:8080"]
             SUPERSET["🐳 Superset<br/>:8088"]
-            VECTOR["🐳 Vector<br/>syslog :514 udp/tcp<br/>HTTP logs :8687<br/>Keep reports :8688/:8689 (internal, password)"]
+            VECTOR["🐳 Vector<br/>syslog :514 udp/tcp<br/>HTTP logs :8687<br/>AI reports :8688, alert states :8689 (internal, password)"]
         end
 
         subgraph INT["🔒 network hydra_internal (no way out)"]
             direction TB
-            PG[("🗄️ PostgreSQL 16<br/>:5432<br/>databases: netbox, keep,<br/>superset, authelia")]
+            PG[("🗄️ PostgreSQL 16<br/>:5432<br/>databases: netbox,<br/>superset, authelia")]
             REDIS[("🗄️ Redis 7<br/>:6379<br/>NetBox queue/cache,<br/>Superset cache,<br/>Authelia sessions")]
         end
     end
@@ -77,26 +76,25 @@ flowchart LR
     ENG -- "HTTPS :443" --> TRAEFIK
     TRAEFIK -- "forward-auth" --> AUTHELIA
     AUTHELIA -- "LDAPS :636" --> AD
-    TRAEFIK --> PORTAL & KEEPUI & NETBOX & SUPERSET
-    KEEPUI --> KEEPAPI
+    TRAEFIK --> PORTAL & NETBOX & SUPERSET
 
     ZBX -- "① webhook HTTPS :443<br/>(X-API-KEY)" --> TRAEFIK
-    TRAEFIK -- "/alerts/event/zabbix" --> KEEPAPI
-    KEEPAPI -- "② POST /internal/ask" --> PORTAL
+    TRAEFIK -- "/alerts/zabbix" --> INTAKE
+    INTAKE -- "② POST /internal/ask" --> PORTAL
     PORTAL -- "queue → /api/chat" --> HOLMES
     HOLMES -- "③ LLM :8000" --> LLM
     HOLMES -. "R/O Zabbix API" .-> ZBX
     HOLMES -. "R/O GET" .-> NETBOX
     HOLMES -. "R/O SELECT :8123" .-> CH
     HOLMES -. "R/O view RBAC :6443" .-> K8S
-    KEEPAPI -- "④ email :587" --> SMTP
-    KEEPAPI -- "⑤ report :8688 (internal)" --> VECTOR
+    PORTAL -- "④ email :587" --> SMTP
+    PORTAL -- "⑤ report :8688 (internal)" --> VECTOR
+    INTAKE -- "alert states :8689" --> VECTOR
 
     DEV -- "syslog :514" --> VECTOR
     VECTOR -- "batch INSERT :8123<br/>10 s / 5000 events" --> CH
     SUPERSET -- "SELECT :8123" --> CH
 
-    KEEPAPI --- PG
     NETBOX --- PG & REDIS
     SUPERSET --- PG & REDIS
     AUTHELIA --- PG & REDIS
@@ -108,7 +106,7 @@ flowchart LR
     classDef db fill:#fff6e5,stroke:#d08a00,stroke-width:2px,color:#4a3200
     classDef ai fill:#f1ecfb,stroke:#7a4fc4,stroke-width:2px,color:#2d1a4f
     class ZBX,AD,SMTP,K8S,DEV ext
-    class TRAEFIK,AUTHELIA,PORTAL,KEEPUI,KEEPAPI,NETBOX,SUPERSET,VECTOR container
+    class TRAEFIK,AUTHELIA,PORTAL,INTAKE,NETBOX,SUPERSET,VECTOR container
     class PG,REDIS,CH db
     class HOLMES,LLM ai
 ```
@@ -122,7 +120,7 @@ sequenceDiagram
     autonumber
     participant Z as 🌐 Zabbix 7
     participant T as 🐳 Traefik
-    participant K as 🐳 Keep API
+    participant K as 🐳 hydra-intake
     participant P as 🐳 Portal (queue)
     participant H as 🐳 HolmesGPT
     participant L as 🖥️ AI server (vLLM)
@@ -132,9 +130,10 @@ sequenceDiagram
     actor E as 👷 L2/L3
 
     Z->>T: Webhook (Zabbix media type) HTTPS :443
-    T->>K: POST /alerts/event/zabbix (X-API-KEY)
-    Note over K: Deduplication (fingerprint)<br/>Correlation into an incident<br/>Filter: only severity ≥ High
-    K->>P: POST /internal/ask {"ask": alert context, "hydra_dedup": host}
+    T->>K: POST /alerts/zabbix (X-API-KEY)
+    Note over K: 202 at once, kept on disk<br/>Repeats dropped<br/>Every state → Vector :8689<br/>Filter: severity ≥ Warning (AI_MIN_SEVERITY)
+    K->>P: POST /internal/ask {"ask": alert context, "hydra_dedup": host, "hydra_async": "yes"}
+    P-->>K: 202 accepted (the analysis runs in the portal)
     Note over P: Shared queue with the chat<br/>One investigation per host<br/>(ALERT_DEDUP_MINUTES)
     P->>H: POST /api/chat
     loop Agent loop (5–30 steps)
@@ -145,14 +144,13 @@ sequenceDiagram
         H->>C: R/O SELECT from hydra.logs
     end
     H-->>P: {"analysis": "Root cause ... recommendation ..."}
-    P-->>K: the same answer, unchanged
-    K->>S: Email: alert + AI analysis
+    P->>S: Email: alert + AI analysis
     S-->>E: 📧 Report in the inbox
-    K->>C: report → Vector :8688 → INSERT hydra.ai_reports
+    P->>C: report → Vector :8688 → INSERT hydra.ai_reports
     Note over C: Superset shows trends,<br/>MTTR and the archive of AI reports
 ```
 
-**What does NOT happen:** neither Keep nor HolmesGPT ever sends a command to network devices,
+**What does NOT happen:** neither hydra-intake nor HolmesGPT ever sends a command to network devices,
 servers or Kubernetes. The engineer reads the report and decides what to do.
 
 ---
@@ -195,7 +193,7 @@ sequenceDiagram
     participant T as 🐳 Traefik :443
     participant A as 🐳 Authelia :9091
     participant AD as 🌐 Active Directory :636
-    participant APP as 🐳 NetBox / Keep / Superset / portal
+    participant APP as 🐳 NetBox / Superset / portal
 
     E->>T: https://netbox.hydra.local
     T->>A: forward-auth: signed in?
@@ -218,11 +216,11 @@ By default PostgreSQL and Redis run as containers on the Hydra server, in the is
 ```mermaid
 flowchart LR
     subgraph S2["🖥️ HYDRA SERVER"]
-        APPS["🐳 Keep · NetBox · Superset · Authelia"]
+        APPS["🐳 NetBox · Superset · Authelia"]
         REDIS[("🗄️ Redis 7 :6379<br/>(stays local,<br/>cache/sessions only)")]
     end
     subgraph S4["🖥️ DB SERVER (optional) — PostgreSQL"]
-        PG[("🗄️ PostgreSQL 16 :5432<br/>netbox · keep · superset · authelia")]
+        PG[("🗄️ PostgreSQL 16 :5432<br/>netbox · superset · authelia")]
     end
     APPS -- "TCP :5432 (TLS)" --> PG
     APPS --- REDIS
@@ -280,8 +278,7 @@ flowchart LR
 | Hydra portal | 🐳 container | Hydra server | 8080 | through Traefik (`portal.`) | small: `runtime/portal` (Drain3 settings), `runtime/skills` (edited skills); reads ClickHouse as `hydra_ro`, writes ratings, inventory and case vectors as `hydra_rating` |
 | Drain3 (in the portal) | 🧩 module | inside the portal container | — | ❌ | no (reads `hydra.log_patterns_hourly`) |
 | Embedding model `nomic-embed-text` | 🧠 model in Ollama (or `EMBED_URL`) | where Ollama runs | 11434 | ❌ | vectors in `hydra.case_vectors` |
-| Keep UI | 🐳 container | Hydra server | 3000 | through Traefik (`keep.`) | no |
-| Keep API | 🐳 container | Hydra server | 8080 | through Traefik (`keep-api.`, webhook only) | in PostgreSQL |
+| hydra-intake | 🐳 container | Hydra server | 8090 | through Traefik (`portal.…/alerts/zabbix`, webhook only, Zabbix IPs) | small: `runtime/intake` (SQLite: last state per event, jobs not done yet) |
 | HolmesGPT | 🐳 container | Hydra server | 5050 | ❌ **never** (internal only, with the API key `holmes_api_key`) | no |
 | NetBox + worker | 🐳 2 containers **or an existing NetBox** | Hydra server (profile `localnetbox`) or NetBox server | 8080 / 443 | local through Traefik (`netbox.`); external has its own address | in PostgreSQL + media volume |
 | Superset + init | 🐳 2 containers | Hydra server | 8088 | through Traefik (`superset.`) | in PostgreSQL |
@@ -300,8 +297,7 @@ flowchart LR
 |---|---|---|
 | `https://portal.hydra.local` | Hydra portal: incidents, AI chat, system map | Authelia SSO (Settings: admins only) |
 | `https://auth.hydra.local` | Authelia sign-in | — |
-| `https://keep.hydra.local` | Keep UI (alerts, incidents, workflows) | Authelia SSO |
-| `https://keep-api.hydra.local/alerts/event/zabbix` | Receiving the Zabbix webhook | Zabbix IP only + Keep API key (no SSO) |
+| `https://portal.hydra.local/alerts/zabbix` | Receiving the Zabbix webhook (hydra-intake; older media types: `keep-api.…/alerts/event/zabbix`) | Zabbix IP only + webhook key (no SSO) |
 | `https://netbox.hydra.local` | NetBox (local only; external has its own address) | Authelia SSO |
 | `https://superset.hydra.local` | Superset dashboards | Authelia SSO |
 | `https://<your-zabbix>` | Zabbix (external link from the portal) | Zabbix sign-in |
@@ -324,7 +320,7 @@ flowchart LR
 | # | Source | Destination | Port / protocol | Purpose |
 |---|---|---|---|---|
 | 1 | Engineers' network | Hydra server | 443/tcp (80/tcp → redirect) | Web access to the portal |
-| 2 | Zabbix server | Hydra server | 443/tcp | Webhook alerts to Keep |
+| 2 | Zabbix server | Hydra server | 443/tcp | Webhook alerts to hydra-intake |
 | 3 | Network devices, servers | Hydra server | 514/udp, 514/tcp | Syslog to Vector |
 | 4 | Applications (optional) | Hydra server | 8687/tcp | JSON logs to Vector |
 | 5 | Hydra server | AI server | 8000/tcp | HolmesGPT → vLLM |
@@ -355,8 +351,8 @@ flowchart LR
 | Portal | ClickHouse | users `hydra_ro`, `hydra_rating` | `hydra_ro` SELECT only; `hydra_rating` may only INSERT into `ai_ratings`, `incident_dismissals`, `inventory`, `inventory_imports`, `case_vectors` |
 | Load test *(test only)* | test Zabbix | its own user `hydra-loadtest` | may write ONLY to the host group `Hydra loadtest`; the generator refuses a Super admin or a token that can write elsewhere ([LOADTEST.md](LOADTEST.md)) |
 | Vector | ClickHouse | user `hydra_writer` | only `INSERT` into `hydra.logs`, `hydra.ai_reports`, `hydra.alert_events`, `hydra.log_sources`; only from the Hydra server IP (local: only from the isolated `hydra_data` network) |
-| Keep | ClickHouse | — | Keep has **no** ClickHouse account: it sends reports to Vector (internal ports 8688/8689, with a password) |
-| Keep | Zabbix | — | Keep only **receives** the webhook; a Zabbix provider that could change Zabbix is not used |
+| hydra-intake | ClickHouse | — | **no** ClickHouse account: it sends alert states to Vector (internal port 8689, with a password) |
+| hydra-intake | Zabbix | — | only **receives** the webhook; it never calls Zabbix |
 
 ---
 
@@ -372,7 +368,7 @@ flowchart LR
 │   Traefik :80/:443 ──forward-auth──► Authelia :9091 ──LDAPS :636──► 🌐 AD       │
 │     │                                                                          │
 │     ├──► Portal :8080  (incidents, chat, map, queue) ◄── ② /internal/ask ──┐   │
-│     ├──► Keep UI :3000 ──► Keep API :8080 ◄── ① webhook :443 ── 🌐 Zabbix │   │
+│     ├──► Intake :8090 (alerts, AI rule)   ◄── ① webhook :443 ── 🌐 Zabbix │   │
 │     ├──► NetBox :8080                │  └─────────────────────────────────┘   │
 │     └──► Superset :8088              │ portal queue → POST /api/chat          │
 │              │                       ▼                                         │
@@ -390,7 +386,7 @@ flowchart LR
 │   🌐 applications ── :8687 ──►  (guard, filter, buffer)  │       │   │          │
 │                                                         │       │   │          │
 │  ── network hydra_internal (internal: true) ───────     │       │   │          │
-│   PostgreSQL 16 :5432 (keep, netbox, superset, authelia)          │   │          │
+│   PostgreSQL 16 :5432 (netbox, superset, authelia)                │   │          │
 │   Redis 7 :6379 (cache, queues, sessions)               │       │   │          │
 │   (optional: PostgreSQL on a 🖥️ DB SERVER :5432)         │       │   │          │
 └─────────────────────────────────────────────────────────┼───────┼───┼──────────┘
@@ -417,9 +413,9 @@ flowchart LR
 - **HolmesGPT** already has built-in connectors for **Zabbix** (HTTP JSON-RPC) and **ClickHouse**
   (database toolset with `read_only: true`), so no custom code is written for them.
   NetBox uses the generic HTTP connector with only the `GET` method allowed.
-- **Keep → ClickHouse:** a Keep workflow cannot safely put a database password into an HTTP
-  header, so it sends AI reports and alert states to **Vector** on the internal ports 8688/8689
-  (not published on the host, with their own password). Vector writes them with its only write
+- **Portal and hydra-intake → ClickHouse:** neither holds a ClickHouse write account; they send AI
+  reports and alert states to **Vector** on the internal ports 8688/8689 (not published on the host,
+  with their own password). Vector writes them with its only write
   account (`hydra_writer`), with a disk buffer.
 - **Vector 0.63:** replacing `${VARIABLES}` in the configuration is off by default, so the
   address and password are read through the "directory" secret backend; the guard

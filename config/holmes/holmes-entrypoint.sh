@@ -42,7 +42,7 @@ fi
 OPENAI_API_KEY="$(read_secret llm_api_key)"
 export OPENAI_API_KEY="${OPENAI_API_KEY:-none}"
 
-# --- API key: HolmesGPT answers only those who know it (portal, Keep, diag) ---
+# --- API key: HolmesGPT answers only those who know it (portal, diag) ---
 HOLMES_API_KEY="$(read_secret holmes_api_key)"
 if [ -n "${HOLMES_API_KEY}" ]; then export HOLMES_API_KEY; else unset HOLMES_API_KEY; fi
 

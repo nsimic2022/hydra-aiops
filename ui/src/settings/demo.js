@@ -7,7 +7,7 @@ export function demoSettings() {
   return { read_only: true,
     backup: { state: "ok", time: Math.floor(now()) - 3600 * 5, file: "hydra-backup-20261221-021700.tar.gz",
       size: 48234496, count: 7, keep: 7, dir: "/var/backups/hydra", daily: "true", message: "" },
-    webhook: { url: "https://keep-api.hydra.example.lan/alerts/event/zabbix", admin: true, key_set: true, script: true },
+    webhook: { url: "https://portal.hydra.example.lan/alerts/zabbix", admin: true, key_set: true, script: true },
     groups: [
       g("general", "General", "sudo ./install.sh 1", [["Base domain", "hydra.example.lan"], ["Server IP", "10.0.0.81"],
         ["Time zone", "Europe/Belgrade"]]),

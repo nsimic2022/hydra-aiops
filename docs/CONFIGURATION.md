@@ -21,7 +21,7 @@ secrets, profiles and the settings of each component. For the step-by-step insta
 6. [Networks and ports](#6-networks-and-ports)
 7. [Traefik (entry, TLS)](#7-traefik-entry-tls)
 8. [Authelia (SSO, AD, 2FA)](#8-authelia-sso-ad-2fa)
-9. [Keep (alerts, workflows, email)](#9-keep-alerts-workflows-email)
+9. [hydra-intake (alerts, AI rule, email)](#9-hydra-intake-alerts-ai-rule-email)
 10. [HolmesGPT (AI investigation)](#10-holmesgpt-ai-investigation)
 11. [Vector (logs)](#11-vector-logs)
 12. [ClickHouse (archive)](#12-clickhouse-archive)
@@ -86,7 +86,7 @@ when option 1 rewrites the file. After editing `.env` by hand: `hydra update`.
 |---|---|---|---|
 | `COMPOSE_PROJECT_NAME` | `hydra-aiops` | Compose | prefix of containers and volumes (do not change: it does not depend on the folder name, so `hydra move` keeps the data) |
 | `TZ` | `Europe/Belgrade` | all | time zone |
-| `HYDRA_DOMAIN` | `hydra.example.lan` | Traefik, Authelia, portal, Keep | base domain; subdomains below it |
+| `HYDRA_DOMAIN` | `hydra.example.lan` | Traefik, Authelia, portal, hydra-intake | base domain; subdomains below it |
 | `HYDRA_SERVER_IP` | `10.10.20.12` | ClickHouse SQL | the `hydra_ro`/`hydra_writer`/`hydra_rating` accounts are allowed only from this IP |
 
 ### LLM (AI server or local container)
@@ -163,7 +163,7 @@ and the embedding model keep running unchanged.
 
 ### Zabbix
 
-> The complete, step-by-step Zabbix ↔ Keep ↔ Hydra setup (API account, media type, action, sync, tests, moving to another Zabbix) is in **[ZABBIX_INTEGRATION.md](ZABBIX_INTEGRATION.md)**.
+> The complete, step-by-step Zabbix ↔ Hydra setup (API account, media type, action, sync, tests, moving to another Zabbix) is in **[ZABBIX_INTEGRATION.md](ZABBIX_INTEGRATION.md)**.
 > Unusual metrics (value far from its own usual for this hour/weekday): **[ZABBIX_ANOMALY_TRIGGERS.md](ZABBIX_ANOMALY_TRIGGERS.md)**.
 | Variable | Example | Description |
 |---|---|---|
@@ -273,7 +273,6 @@ All versions are fixed (no `latest`). Changed **manually**, followed by `hydra u
 | `TRAEFIK_IMAGE` | `traefik:v3.8.1` | |
 | `AUTHELIA_IMAGE` | `authelia/authelia:4.39.28` | |
 | `PORTAL_IMAGE` | `python:3.13-alpine` | the portal uses only the standard library; also used by `backup.sh` |
-| `KEEP_API_IMAGE` / `KEEP_UI_IMAGE` | `…keep-api:0.55.0` / `…keep-ui:0.55.0` | |
 | `HOLMES_IMAGE` | `robustadev/holmes:0.49.0` | |
 | `NETBOX_IMAGE` | `netboxcommunity/netbox:v4.7-5.1.2` | |
 | `SUPERSET_BASE_IMAGE` / `SUPERSET_IMAGE` | `apache/superset:6.1.0` / `hydra-aiops/superset:6.1.0-clickhouse` | the second is built locally |
@@ -285,7 +284,7 @@ All versions are fixed (no `latest`). Changed **manually**, followed by `hydra u
 | `OLLAMA_IMAGE` | `ollama/ollama:0.40.19` | local Ollama only |
 | `LLM_TUNNEL_IMAGE` | `docker.io/jpillora/chisel:1.12.0` | tunnel to an AI server at another site only; upgrade together with `CHISEL_VERSION` / `CHISEL_SHA256` in `lib/tunnel_client.py` |
 
-> Read the release notes before upgrading. Keep and HolmesGPT are the most sensitive:
+> Read the release notes before upgrading. HolmesGPT and Vector are the most sensitive:
 > API names and configuration formats change.
 
 ---
@@ -304,14 +303,13 @@ All versions are fixed (no `latest`). Changed **manually**, followed by `hydra u
 | Secret | Used by | Note |
 |---|---|---|
 | `pg_superuser_password` | postgres | local PostgreSQL only |
-| `pg_netbox_password`, `pg_keep_password`, `pg_superset_password`, `pg_authelia_password` | the matching application | one DB account per application |
+| `pg_netbox_password`, `pg_superset_password`, `pg_authelia_password` | the matching application | one DB account per application |
 | `redis_password` | redis, netbox, superset, authelia | |
 | `netbox_secret_key`, `netbox_api_token_pepper` | netbox | do not change: the pepper invalidates all existing v2 tokens |
 | `superset_secret_key` | superset | do not change: it encrypts data source passwords |
-| `keep_nextauth_secret` | keep-ui, keep-api | |
-| `keep_zabbix_api_key` | keep-api, Zabbix media type | the key in the `keepApiKey` parameter |
-| `holmes_api_key` | holmes, portal, Keep workflow, diag | HolmesGPT answers only with this key (`X-API-Key`); the portal's `/internal/ask` requires it too |
-| `vector_ingest_password` | vector, Keep workflows, portal | password of Vector's internal inputs 8688/8689 |
+| `zabbix_webhook_key` | intake, portal, Zabbix media type | the key in the `hydraKey` parameter (the first update copies the old `keep_zabbix_api_key`) |
+| `holmes_api_key` | holmes, portal, intake, diag | HolmesGPT answers only with this key (`X-API-Key`); the portal's `/internal/ask` requires it too |
+| `vector_ingest_password` | vector, portal, intake | password of Vector's internal inputs 8688/8689 |
 | `authelia_jwt_secret`, `authelia_session_secret`, `authelia_storage_encryption_key` | authelia | changing the storage key deletes the TOTP registrations |
 | `ch_ro_password` | holmes, superset, portal | ClickHouse `hydra_ro` |
 | `ch_writer_password` | vector | ClickHouse `hydra_writer` |
@@ -326,7 +324,7 @@ All versions are fixed (no `latest`). Changed **manually**, followed by `hydra u
 |---|---|---|
 | `zabbix_api_token` | option 1 (or `hydra test zabbix`) | holmes, portal |
 | `ldap_bind_password` | option 1 | authelia |
-| `smtp_password` | option 1 (if there is an SMTP user) | keep-api, portal |
+| `smtp_password` | option 1 (if there is an SMTP user) | portal, intake |
 | `llm_api_key` | option 1 (may be empty) | holmes, portal |
 | `kubeconfig` | option 1 (path to the file) | holmes |
 | `netbox_ro_token` | option 4 | holmes, portal |
@@ -348,7 +346,7 @@ All versions are fixed (no `latest`). Changed **manually**, followed by `hydra u
 
 | Profile | Includes | When |
 |---|---|---|
-| *(no profile)* | traefik, authelia, portal, keep-api, keep-ui, holmes, superset(-init), vector, redis | always |
+| *(no profile)* | traefik, authelia, portal, intake, holmes, superset(-init), vector, redis | always |
 | `localdb` | postgres | PostgreSQL in a container |
 | `localnetbox` | netbox, netbox-worker | NetBox in a container |
 | `localch` | clickhouse | ClickHouse on the Hydra server |
@@ -375,7 +373,7 @@ a machine with internet (option 2). A disabled module is stopped
 
 | Network | Type | Who is in it |
 |---|---|---|
-| `hydra_edge` | bridge (outbound allowed) | Traefik and services that talk to other servers (portal, Keep, HolmesGPT, Vector, Authelia, NetBox, Superset) |
+| `hydra_edge` | bridge (outbound allowed) | Traefik and services that talk to other servers (portal, hydra-intake, HolmesGPT, Vector, Authelia, NetBox, Superset) |
 | `hydra_internal` | **internal** (no way out) | PostgreSQL, Redis and the applications that use them |
 | `hydra_data` | **internal** | local ClickHouse and local LLM (`llm`) + Vector, HolmesGPT, Superset, portal |
 
@@ -389,8 +387,8 @@ Ports open on the Hydra server:
 | 8687/tcp | Vector | applications (JSON logs over HTTP) — same allowlist |
 | `LLM_TUNNEL_PORT`/tcp (2222) | llm-tunnel *(only with `LLM_TUNNEL=on`)* | the AI server at another site (allow only its address on the firewall) |
 
-Ports 8688/8689 (Vector) are reachable only inside Docker (Keep → Vector) and require a password
-(`secrets/vector_ingest_password`, written into the Keep workflows).
+Ports 8688/8689 (Vector) are reachable only inside Docker (portal and hydra-intake → Vector) and
+require a password (`secrets/vector_ingest_password`).
 The local ClickHouse (8123) and the local LLM (8000 / 11434) have **no published port**:
 only containers on `hydra_data`, which has no way out of the host, can reach them.
 
@@ -406,8 +404,7 @@ It runs without Linux capabilities except binding the low ports.
 |---|---|---|
 | `portal.HYDRA_DOMAIN` | portal:8080 | Authelia |
 | `auth.HYDRA_DOMAIN` | authelia | — (sign-in page) |
-| `keep.HYDRA_DOMAIN` | keep-ui | Authelia |
-| `keep-api.HYDRA_DOMAIN` + `POST /alerts/event/zabbix` | keep-api | **ipAllowList** `ZABBIX_SOURCE_CIDRS` + API key + rate limit |
+| `portal.HYDRA_DOMAIN` + `POST /alerts/zabbix` (also `/webhook/zabbix`, and `keep-api.HYDRA_DOMAIN` + `POST /alerts/event/zabbix` for media types made before 2.0) | intake | **ipAllowList** `ZABBIX_SOURCE_CIDRS` + webhook key + rate limit |
 | `superset.HYDRA_DOMAIN` | superset | Authelia |
 | `netbox.HYDRA_DOMAIN` | netbox (only `NETBOX_MODE=local`) | Authelia |
 
@@ -436,12 +433,12 @@ File: `config/authelia/configuration.yml` (a template: values from the environme
   `secrets/authelia_local_admin_password` (option 4 shows it); the file holds only its
   SHA-512 crypt hash. Once you enter AD (option 1), only AD is used.
 - **Access rules** (`access_control`, default `deny`, checked in order):
-  - `portal.` `/internal/*` → denied for everyone (only Keep inside Docker uses it);
+  - `portal.` `/internal/*` → denied for everyone (only hydra-intake inside Docker uses it);
   - `portal.` `/settings*`, `/api/settings*`, `/downloads/*` → `Hydra-Admins` only;
   - all Hydra domains → `Hydra-Users` and `Hydra-Admins`;
 - **Session:** a cookie for `HYDRA_DOMAIN`, so one sign-in works for all tools.
 - **Identity:** after sign-in Authelia passes `Remote-User`, `Remote-Groups`, `Remote-Email`
-  to the applications. Keep, NetBox, Superset and the portal sign the user in
+  to the applications. NetBox, Superset and the portal sign the user in
   from them without a second password.
 
 ### Two-factor sign-in (TOTP)
@@ -458,35 +455,32 @@ hydra 2fa reset <user>     # lost phone: the user registers the app again
 
 ---
 
-## 9. Keep (alerts, workflows, email)
+## 9. hydra-intake (alerts, AI rule, email)
+
+Everything about it: [modules/intake.md](modules/intake.md).
 
 | What | Where |
 |---|---|
-| Workflow sources (templates) | `config/keep/workflows/*.yaml` |
-| Rendered workflows (loaded by Keep) | `runtime/keep/workflows/` |
-| Providers (SMTP) | `config/keep/keep-api-entrypoint.sh`, passwords from `secrets/` |
-| User sign-in | `AUTH_TYPE=OAUTH2PROXY` (Authelia headers) |
+| Code | `config/intake/intake.py` (Python standard library) |
+| The alert question to the AI | `config/intake/alert_question.txt` (the alert fields are filled in; Re-analyze uses the same file) |
+| Store | `runtime/intake/intake.db` (last state per event, jobs not done yet) |
+| Settings | `AI_MIN_SEVERITY`, `INTAKE_ASK_GIVE_UP_MINUTES`, `MAIL_TO`, `LOADTEST_EMAIL`, `SMTP_*` |
 
-### Workflows
-| ID | Trigger | What it does |
-|---|---|---|
-| `hydra-ai-incident-triage` | Zabbix alert, `firing`, Zabbix **High** or **Disaster** (Keep calls them `high`/`critical`) | portal `POST /internal/ask` (answered "accepted" at once) → HolmesGPT in the portal's queue (one investigation per host) → the portal emails L2/L3 and archives the report (through Vector 8688). A failed analysis → the portal's "AI analysis FAILED" email; portal unreachable → the same email from Keep |
-| `hydra-ai-incident-triage-loadtest` | the same, but only for load test hosts (Zabbix tag `environment=loadtest`) — the real workflow skips them | only the first alert of each kind goes to the AI; email only to `LOADTEST_EMAIL` (none when empty) |
-| `hydra-alert-events-archive` | every Zabbix alert (and recovery) | alert state into `hydra.alert_events` (through Vector 8689), the basis for MTTR |
+### What it does with an alert
+| Alert | What happens |
+|---|---|
+| every message (problem, update, recovery) | kept on disk, exact repeats dropped, the state into `hydra.alert_events` (Vector 8689), the basis for INCIDENTS and MTTR |
+| a new problem at `AI_MIN_SEVERITY` or above (default Warning: Warning, Average, High, Disaster) | portal `POST /internal/ask` (answered "accepted" at once) → HolmesGPT in the portal's queue (one investigation per host) → the portal emails L2/L3 and archives the report (Vector 8688). A failed analysis → the portal's "AI analysis FAILED" email; portal unreachable for 15 min → the same email from hydra-intake |
+| a load test host (Zabbix tag `environment=loadtest`) | the same; the portal limits the AI to a few alerts of each kind; email only to `LOADTEST_EMAIL` (none when empty) |
 
 ### Common changes
 - **Recipients, sender:** `MAIL_TO`, `MAIL_FROM` through option 1.
-- **Which alerts go to the AI** (manual): the CEL filter in
-  `config/keep/workflows/ai_incident_triage.yaml`:
-  ```yaml
-  cel: 'source.contains("zabbix") && status == "firing" && (severity == "critical" || severity == "high")'
-  ```
-  E.g. add `|| severity == "warning"` or `&& !name.contains("test")`. Then `hydra update`.
-- **Email text** (manual): the `actions → email-l2-l3` section in the same file. Free text
-  from the alert uses triple braces `{{{ … }}}` (no HTML escaping).
+- **Which alerts go to the AI:** `AI_MIN_SEVERITY` in `.env` (`information` … `disaster`), then `hydra update`.
+  The Zabbix action must send at least that level.
+- **The question to the AI:** `config/intake/alert_question.txt`, then `hydra update`.
 - **Alert storms:** `ALERT_DEDUP_MINUTES` (default 15) in `.env`.
 
-> A Keep workflow must not put database passwords into HTTP headers. That is why reports go to
+> Neither the portal nor hydra-intake holds a ClickHouse write account: reports and alert states go to
 > ClickHouse through Vector, the only one that knows the `hydra_writer` password.
 
 ---
@@ -607,8 +601,8 @@ Files: `config/vector/vector.toml` and `config/vector/vector-entrypoint.sh`.
 |---|---|---|
 | `syslog_udp` / `syslog_tcp` | `0.0.0.0:514` | RFC3164/RFC5424 |
 | `http_logs` | `0.0.0.0:8687` | JSON (`host`, `severity`, `message`, …) |
-| `keep_ai_reports` | `:8688` (internal, password) | JSON from the Keep workflow |
-| `keep_alert_events` | `:8689` (internal, password) | JSON from the Keep workflow |
+| `ai_reports_in` | `:8688` (internal, password) | AI reports from the portal |
+| `alert_events_in` | `:8689` (internal, password) | alert states from hydra-intake and the sync |
 
 - **Guard** (`log_allow`, `log_guard`, generated at start from `.env`): drops senders outside
   `LOG_SOURCE_CIDRS` and limits each sender to `LOG_MAX_PER_MIN_PER_SOURCE` messages per minute.
@@ -655,7 +649,7 @@ Source: `config/clickhouse/init_schema.sql` → rendered `out/clickhouse_init.sq
 | `hydra.logs` | 90 days | syslog and JSON logs: `timestamp`, `host`, `source_ip`, `app`, `severity`, `message` … |
 | `hydra.ai_reports` | 2 years | AI reports: alert, host, `ai_analysis`, model, `ai_tool_calls` (trail: which tools/queries the AI called), recipients |
 | `hydra.ai_ratings` | 2 years | engineers' star ratings (1–5) of AI analyses, from the portal |
-| `hydra.alert_events` | 2 years | every state change of a Zabbix alert; `severity` (Keep level) and `zabbix_severity` (original Zabbix level — Keep merges Average and Warning) |
+| `hydra.alert_events` | 2 years | every state change of a Zabbix alert; `severity` (severity class: low … critical) and `zabbix_severity` (the original Zabbix level — the class merges Average and Warning) |
 | `hydra.log_sources` | 30 days | activity of log sources per minute (before the noise filter) — for the *Log Source Alert* |
 | `hydra.v_incident_mttr` | — | incident duration (problem → recovery) |
 | `hydra.v_daily_alerts` | — | number of alerts per day and severity |
@@ -717,7 +711,7 @@ partitions, which is cheap even on an HDD.
 
 ## 13a. Inventory (RVTools / device lists) — without NetBox
 
-A pipeline stage between the alert and the AI: **Zabbix → Keep → Inventory → AI**. Before every AI
+A pipeline stage between the alert and the AI: **Zabbix → hydra-intake → Inventory → AI**. Before every AI
 question Hydra adds a short "Inventory" section: what the host is, where it runs (ESXi host, cluster,
 datastore and how full it is), snapshots, VMware Tools, and which neighbours on the same ESXi host
 also have an open alert. The AI can also query `hydra.inventory` itself. It works without NetBox;
@@ -813,7 +807,7 @@ Nothing is trained: Hydra looks up what engineers already said about the same ki
    `Interface Gi1/0/5: Link down` also finds `Gi1/0/24`; the same host first — gets in its AI question a
    section *Earlier similar cases*: up to 3 correct ones (4–5 stars) as hints, up to 2 wrong ones
    (1–2 stars) as a warning not to repeat that conclusion, each with the engineer's note. Last 365 days.
-   This is added for Keep alerts and for **Re-analyze**.
+   This is added for Zabbix alerts and for **Re-analyze**.
 3. **The incident card** shows the same cases as a *HYDRA · MEMORY* message, and the chat gets them too.
 
 4. **By meaning (semantic memory).** Every rated analysis is also remembered as a **vector**: a small
@@ -900,13 +894,13 @@ Too many cards? Put routine words into `LOG_ANOMALY_IGNORE` (or the chips in Set
 
 Other portal APIs: `GET /api/skills` (HolmesGPT skills), `POST /api/ask/stream` (chat question,
 NDJSON), `POST /api/rating` (star rating), `GET /api/settings` (admins only: values from `.env`,
-which contains no passwords, and the backup status), `GET /downloads/zabbix-hydra-keep.yaml`
-(admins only: Zabbix media type with this Hydra's URL and key), `POST /internal/ask` (Keep only,
+which contains no passwords, and the backup status), `GET /downloads/zabbix-hydra.yaml`
+(admins only: Zabbix media type with this Hydra's URL and key), `POST /internal/ask` (hydra-intake only,
 needs the HolmesGPT key; blocked by Authelia for browsers).
 
 ### Settings
 The portal uses variables from `.env` (as `env_file`, read-only) and the secrets
-`ch_ro_password`, `ch_rating_password`, `holmes_api_key`, `keep_zabbix_api_key` and
+`ch_ro_password`, `ch_rating_password`, `holmes_api_key`, `zabbix_webhook_key` and
 `llm_api_key`. The refresh interval (`REFRESH_SECONDS`) and the probe timeout (`PROBE_TIMEOUT`)
 are at the top of `config/portal/core.py`.
 
@@ -916,7 +910,7 @@ the investigation steps live: which tool runs, the exact query and a short resul
 
 | What | How |
 |---|---|
-| **Queue** | a local CPU model answers one question at a time (`OLLAMA_NUM_PARALLEL`); chat questions and Keep alerts wait in one queue, shown in the chat and the header (HOLMESGPT BUSY · N min · K WAITING). Manual: `HOLMES_PORTAL_PARALLEL` in `.env`. |
+| **Queue** | a local CPU model answers one question at a time (`OLLAMA_NUM_PARALLEL`); chat questions and Zabbix alerts wait in one queue, shown in the chat and the header (HOLMESGPT BUSY · N min · K WAITING). Manual: `HOLMES_PORTAL_PARALLEL` in `.env`. |
 | **STOP** | closes the connection; the portal also stops HolmesGPT (after the current model step). |
 | **MODE: FAST / DEEP** | `behavior_controls`: fast = no planning phase; deep = HolmesGPT plans first. Remembered in the browser. |
 | **Answer display** | Markdown (headings, lists, tables, code) is parsed into data and drawn as text only (no HTML from the AI is ever used); COPY buttons. |
@@ -978,7 +972,7 @@ automatically before every `hydra update` (`BACKUP_ON_UPDATE`) and every night a
 |---|---|
 | `.env`, `secrets/`, `certs/`, `runtime/` | files |
 | PostgreSQL (local) | `pg_dumpall --clean` |
-| `keep_state`, `authelia_data`, `netbox_*` | tar of the Docker volumes |
+| `authelia_data`, `netbox_*` | tar of the Docker volumes |
 | local ClickHouse | `ai_reports`, `alert_events`, `ai_ratings`, `log_sources` (Native format); `logs` only with `BACKUP_CLICKHOUSE_LOGS=true` |
 
 Not included: an external PostgreSQL or ClickHouse (backed up where they run) and `models/`.
@@ -1024,7 +1018,7 @@ Only **super admins** see Settings (and so the Users page). The installation acc
 | `config/traefik/dynamic.yml` | nothing (`watch: true`); if `.env` variables change: `hydra restart traefik` |
 | `certs/hydra.*` | `hydra restart traefik` |
 | `config/authelia/configuration.yml` | `hydra restart authelia` |
-| Keep workflow template | `hydra update` |
+| `config/intake/*` (the alert question), `AI_MIN_SEVERITY` | `hydra update` |
 | HolmesGPT config/tools/skills | `hydra restart holmes` |
 | `config/vector/*` | `hydra restart vector` |
 | portal (`server.py`, `static/`) | `hydra restart portal` (static files: Ctrl+F5 is enough) |
@@ -1045,7 +1039,7 @@ After `git pull` the simplest is always `hydra update`: it restarts only the ser
 | "403 Forbidden" after sign-in | the user is not in `Hydra-Users`/`Hydra-Admins` (or Settings for a non-admin) |
 | Sign-in fails | `hydra logs authelia`: bind DN/password, LDAPS certificate (`certs/trusted/`), `LDAP_TLS_SERVER_NAME` |
 | Zabbix test → 403 | the Zabbix server IP is not in `ZABBIX_SOURCE_CIDRS` |
-| Zabbix test → 401 | wrong `keepApiKey` (download the media type again from Settings) |
+| Zabbix test → 401 | wrong `hydraKey` (download the media type again from Settings) |
 | Zabbix test → SSL error | Zabbix does not trust Hydra's certificate (INSTALL §13B) |
 | No email although the alert is in INCIDENTS | below `AI_MIN_SEVERITY`, or SMTP: `hydra logs intake`, `hydra logs portal` |
 | Email "AI analysis FAILED" | `hydra errors holmes`; option 3 (LLM, tool calling); during alert storms the queue may wait too long |

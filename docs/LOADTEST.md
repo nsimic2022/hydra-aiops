@@ -1,7 +1,7 @@
 # Load test — hundreds of incidents and syslog at Hydra
 
 `hydra loadtest` fills a **test Zabbix** with test hosts and fires random incidents and syslog at Hydra,
-so you can see how every part reacts: Zabbix → Keep → INCIDENTS, the AI queue, emails, LOGS, Drain3, the
+so you can see how every part reacts: Zabbix → intake → INCIDENTS, the AI queue, emails, LOGS, Drain3, the
 portal under load. Use it on a test Zabbix only. Several safety checks make it refuse to run on a real one.
 
 ## Contents
@@ -54,7 +54,7 @@ portal under load. Use it on a test Zabbix only. Several safety checks make it r
   memory. `hydra ai report loadtest` shows, per analysis, what was **RECOGNIZED**. For a day-long test:
   `hydra loadtest run 1440`.
 * **Email:**
-  * Load test alarms get their **own Keep workflow**. Their emails go only to the address set with
+  * Load test alarms (tag `environment=loadtest`) have their **own email address**: their emails go only to the address set with
     `hydra loadtest email <address>`, and none of them reach the L2/L3 list.
   * There is one email per analysed alarm kind; skipped alerts send no email.
   * Without an address, load test alarms send no email at all.
@@ -105,7 +105,7 @@ hydra loadtest check     # only the safety checks — changes nothing
 hydra loadtest setup     # creates the test hosts, items and triggers (a few minutes)
 ```
 
-The Zabbix action that sends problems to Hydra (Hydra Keep media type) already covers the test hosts.
+The Zabbix action that sends problems to Hydra (the Hydra media type) already covers the test hosts.
 To see the lower levels in INCIDENTS as well, run `hydra zabbix level warning`.
 
 ## 4. Running a test
@@ -185,12 +185,12 @@ test host from the test Zabbix, with its items, triggers and history. Then, in H
 | Where | What is deleted |
 |---|---|
 | ClickHouse (every table with a host: logs, alert_events, ai_reports, ai_ratings, case_vectors, log_sources, log_patterns_hourly, incident_dismissals) | rows of `lt-*` hosts — so test cases never become hints for real alerts |
-| Keep's database (`loadtest/keep_purge.sql`) | alerts with host `lt-*` **and** environment `loadtest`, their last state, enrichments, history, raw events and the workflow runs that ran only for them — one transaction |
+| hydra-intake (`runtime/intake/intake.db`) | the stored events and pending jobs of `lt-*` hosts or environment `loadtest` |
 | Files | the run journals (`runtime/loadtest/`); the text reports in `logs/` are kept |
 | Portal | restarted, so its memory of the test analyses is empty |
 
 At the end it runs **`hydra loadtest leftovers`** (read-only, also on its own): how many test rows are still
-in each ClickHouse table, in Keep, in files and in the test Zabbix — "Nothing of the load test is left in
+in each ClickHouse table, in hydra-intake, in files and in the test Zabbix — "Nothing of the load test is left in
 Hydra" when all are 0. Not counted: emails already sent, the containers' own logs (they rotate), and the
 `Hydra loadtest` group, user group and user in the test Zabbix (delete them by hand when you no longer test).
 With ClickHouse or PostgreSQL on another server, it prints the SQL for that server's administrator. With ClickHouse

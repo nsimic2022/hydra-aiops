@@ -5,7 +5,7 @@
 #  Checks EVERY link between tools with a real call (read-only):
 #    - HolmesGPT → Zabbix/NetBox goes THROUGH HolmesGPT's HTTP tool (the same path as
 #      when the model asks), with a deliberately wrong header the model might send
-#    - Keep, portal, Vector, ClickHouse, LLM, SMTP, the Traefik route for the Zabbix webhook
+#    - hydra-intake, portal, Vector, ClickHouse, LLM, SMTP, the Traefik route for the Zabbix webhook
 #  --ai: asks HolmesGPT one short question per source and compares
 #        the answer with the exact number (does the model "understand" and not invent). Slow on CPU.
 #  Changes nothing; the only write is one test syslog line (like hydra test).
@@ -197,13 +197,13 @@ PY
 fi
 
 # -----------------------------------------------------------------------------
-#  2) Keep → HolmesGPT / SMTP / Vector, and the API key for the Zabbix webhook
+#  2) hydra-intake → portal (AI queue) / SMTP / Vector, and the API key for the Zabbix webhook
 # -----------------------------------------------------------------------------
-if ! running keep-api; then
-  row fail "Keep" "keep-api is not running → hydra logs keep-api"
+if ! running intake; then
+  row fail "hydra-intake" "intake is not running → hydra logs intake"
 else
-  rows_from < <({ cat secrets/holmes_api_key 2>/dev/null; echo; cat secrets/keep_zabbix_api_key 2>/dev/null; echo; } \
-    | dc exec -T keep-api python3 -c '
+  rows_from < <({ cat secrets/holmes_api_key 2>/dev/null; echo; cat secrets/zabbix_webhook_key 2>/dev/null; echo; } \
+    | dc exec -T intake python -c '
 import json, os, socket, sys, urllib.request, urllib.error
 def out(st, link, txt): print("%s|%s|%s" % (st, link, txt), flush=True)
 hkey = sys.stdin.readline().strip(); zkey = sys.stdin.readline().strip()
@@ -214,66 +214,58 @@ def code(url, data=None, headers=None):
         return e.code
     except Exception as e:
         return type(e).__name__
-# Keep -> HolmesGPT goes through the portal queue (/internal/ask): with the key an empty
-# question gets 400, without the key 401
+# intake -> the portal AI queue (/internal/ask): with the key an empty question gets 400, without it 401
 h = {"Content-Type": "application/json"}
 with_key = code("http://portal:8080/internal/ask", b"{}", dict(h, **{"X-API-Key": hkey}))
 no_key = code("http://portal:8080/internal/ask", b"{}", h)
 if with_key == 400 and no_key == 401:
-    out("ok", "Keep → HolmesGPT", "through the portal queue, API key accepted (without the key: 401)")
+    out("ok", "Intake → AI queue", "the portal takes the API key (without the key: 401)")
 elif with_key == 401:
-    out("fail", "Keep → HolmesGPT", "the portal rejects the key → hydra update")
-elif with_key in (404, 405):
-    out("fail", "Keep → HolmesGPT", "the portal is an old version (HTTP %s) → hydra update" % with_key)
+    out("fail", "Intake → AI queue", "the portal rejects the key → hydra update")
 else:
-    out("fail", "Keep → HolmesGPT", "portal not reachable: %s" % with_key)
-# API key for the Zabbix webhook (Keep): 401 = the key is not valid
-c = code("http://127.0.0.1:8080/alerts?limit=1", headers={"X-API-KEY": zkey})
-if c in (200, 403):
-    out("ok", "Zabbix → Keep (API key)", "keepApiKey is valid (HTTP %s)" % c)
+    out("fail", "Intake → AI queue", "portal not reachable: %s" % with_key)
+# The Zabbix webhook key: a test message (no event id) is answered 200, a wrong key 401
+test = json.dumps({"id": "{EVENT.ID}", "name": "hydra test links"}).encode()
+ok_c = code("http://127.0.0.1:8090/alerts/zabbix", test, dict(h, **{"X-API-KEY": zkey}))
+bad_c = code("http://127.0.0.1:8090/alerts/zabbix", test, dict(h, **{"X-API-KEY": "wrong"}))
+if ok_c == 200 and bad_c == 401:
+    out("ok", "Zabbix → Intake (API key)", "hydraKey is valid, a wrong key gets 401")
 else:
-    out("fail", "Zabbix → Keep (API key)", "Keep does not accept keepApiKey (HTTP %s) → hydra setup" % c)
-# Keep → SMTP
+    out("fail", "Zabbix → Intake (API key)", "HTTP %s with the key, %s without → hydra update" % (ok_c, bad_c))
+# intake → SMTP (the FAILED email)
 host, port = os.environ.get("SMTP_HOST", ""), int(os.environ.get("SMTP_PORT") or 587)
 if not host:
-    out("skip", "Keep → Email (SMTP)", "SMTP is not configured")
+    out("skip", "Intake → Email (SMTP)", "SMTP is not configured")
 else:
     try:
-        socket.create_connection((host, port), timeout=5).close(); out("ok", "Keep → Email (SMTP)", "%s:%s reachable" % (host, port))
+        socket.create_connection((host, port), timeout=5).close(); out("ok", "Intake → Email (SMTP)", "%s:%s reachable" % (host, port))
     except Exception as e:
-        out("fail", "Keep → Email (SMTP)", "%s:%s %s" % (host, port, e))
-# Keep → Vector (AI reports to the archive)
-# Keep -> Vector (archive): an empty POST without the password must get 401
-c = code("http://vector:8688/", b"{}", h)
+        out("fail", "Intake → Email (SMTP)", "%s:%s %s" % (host, port, e))
+# intake → Vector (alert archive): an empty POST without the password must get 401
+c = code("http://vector:8689/", b"{}", h)
 if c == 401:
-    out("ok", "Keep → Vector (archive)", "vector:8688 reachable, asks for the password")
+    out("ok", "Intake → Vector (archive)", "vector:8689 reachable, asks for the password")
 elif c == 200:
-    out("warn", "Keep → Vector (archive)", "vector:8688 accepts data without a password → hydra update")
+    out("warn", "Intake → Vector (archive)", "vector:8689 accepts data without a password → hydra update")
 else:
-    out("fail", "Keep → Vector (archive)", "vector:8688 %s" % c)
+    out("fail", "Intake → Vector (archive)", "vector:8689 %s" % c)
 ' 2>&1)
-  # The key in the Keep workflow must be the same as in secrets/
-  if [[ -s secrets/holmes_api_key ]] && grep -qF "$(cat secrets/holmes_api_key)" runtime/keep/workflows/ai_incident_triage.yaml 2>/dev/null; then
-    row ok "Keep workflow → HolmesGPT" "the AI triage workflow carries the current API key"
-  else
-    row fail "Keep workflow → HolmesGPT" "the workflow has an old or no API key → hydra update"
-  fi
 fi
 
 # -----------------------------------------------------------------------------
-#  3) Zabbix → Keep: route through Traefik (from this server: 403 = the route exists, the IP filter works)
+#  3) Zabbix → hydra-intake: route through Traefik (from this server: 403 = the route exists, the IP filter works)
 # -----------------------------------------------------------------------------
 cidrs="$(env_get ZABBIX_SOURCE_CIDRS)"
 if [[ -n "${DOMAIN}" ]]; then
-  c="$(curl -sk -o /dev/null -w '%{http_code}' --max-time 10 --resolve "keep-api.${DOMAIN}:443:127.0.0.1" \
-       -X POST "https://keep-api.${DOMAIN}/alerts/event/zabbix" 2>/dev/null || true)"
+  c="$(curl -sk -o /dev/null -w '%{http_code}' --max-time 10 --resolve "portal.${DOMAIN}:443:127.0.0.1" \
+       -X POST "https://portal.${DOMAIN}/alerts/zabbix" 2>/dev/null || true)"
   case "${c}" in
-    403)     row ok   "Zabbix → Keep (route)" "https://keep-api.${DOMAIN}/alerts/event/zabbix exists; only ${cidrs:-?} may send" ;;
-    401|400|422) row ok "Zabbix → Keep (route)" "route open from this server and asks for the key (HTTP ${c}); allowed: ${cidrs:-?}" ;;
-    *)       row fail "Zabbix → Keep (route)" "HTTP ${c:-000} → hydra logs traefik" ;;
+    403)     row ok   "Zabbix → Intake (route)" "https://portal.${DOMAIN}/alerts/zabbix exists; only ${cidrs:-?} may send" ;;
+    401|400|413) row ok "Zabbix → Intake (route)" "route open from this server and asks for the key (HTTP ${c}); allowed: ${cidrs:-?}" ;;
+    *)       row fail "Zabbix → Intake (route)" "HTTP ${c:-000} → hydra logs traefik" ;;
   esac
-  [[ -z "${cidrs}" ]] && row warn "Zabbix → Keep (IP filter)" "ZABBIX_SOURCE_CIDRS is empty → the Zabbix server cannot send (hydra install)"
-  row skip "Zabbix → Keep (from Zabbix)" "starts on the Zabbix server: Alerts → Media types → Hydra Keep → Test"
+  [[ -z "${cidrs}" ]] && row warn "Zabbix → Intake (IP filter)" "ZABBIX_SOURCE_CIDRS is empty → the Zabbix server cannot send (hydra install)"
+  row skip "Zabbix → Intake (from Zabbix)" "starts on the Zabbix server: Alerts → Media types → Hydra → Test"
 fi
 
 # -----------------------------------------------------------------------------

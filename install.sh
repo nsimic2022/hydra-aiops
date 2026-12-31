@@ -54,15 +54,12 @@ EMBED_MODEL_DEFAULT="nomic-embed-text"
 GENERATED_SECRETS=(
   pg_superuser_password
   pg_netbox_password
-  pg_keep_password
   pg_superset_password
   pg_authelia_password
   redis_password
   netbox_secret_key
   netbox_api_token_pepper
   superset_secret_key
-  keep_nextauth_secret
-  keep_zabbix_api_key
   authelia_jwt_secret
   authelia_session_secret
   authelia_storage_encryption_key
@@ -903,32 +900,6 @@ missing_images() {
 #  OPTION 1 — Installation and start
 # =============================================================================
 
-# Writes one Keep workflow from its template: _render_workflow SRC DST VARIANT MAIL_YAML MAIL_CSV SMTP_HOST
-#   VARIANT "" = the real workflow; "loadtest" = the copy for load test hosts (tag environment=loadtest)
-#   SMTP_HOST empty = the email parts are left out (Keep rejects a workflow whose provider is missing)
-_render_workflow() {
-  local src="$1" dst="$2" variant="$3" myaml="$4" mcsv="$5" smtp="$6" suffix="" title="" tag="" op="!="
-  if [[ "${variant}" == "loadtest" ]]; then
-    suffix="-loadtest"; title=" (LOAD TEST)"; tag=" LOAD TEST"; op="=="
-  fi
-  sed -e "s|__HYDRA_MAIL_FROM__|$(sed_escape "${MAIL_FROM}")|g" \
-      -e "s|__HYDRA_MAIL_TO_YAML__|$(sed_escape "${myaml}")|g" \
-      -e "s|__HYDRA_MAIL_TO_CSV__|$(sed_escape "${mcsv}")|g" \
-      -e "s|__HYDRA_DOMAIN__|$(sed_escape "${HYDRA_DOMAIN}")|g" \
-      -e "s|__HYDRA_ZABBIX_WEB_URL__|$(sed_escape "${ZABBIX_WEB_URL}")|g" \
-      -e "s|__HYDRA_AI_MODEL__|$(sed_escape "${AI_LLM_MODEL}")|g" \
-      -e "s|__HYDRA_HOLMES_API_KEY__|$(sed_escape "$(cat "${SECRETS_DIR}/holmes_api_key" 2>/dev/null || true)")|g" \
-      -e "s|__HYDRA_VECTOR_INGEST_BASIC__|$(printf 'keep:%s' "$(cat "${SECRETS_DIR}/vector_ingest_password" 2>/dev/null || true)" | base64 -w0)|g" \
-      -e "s|__HYDRA_WF_SUFFIX__|${suffix}|g" -e "s|__HYDRA_WF_TITLE__|${title}|g" \
-      -e "s|__HYDRA_WF_TAG__|${tag}|g" -e "s|__HYDRA_ENV_OP__|${op}|g" \
-      "${src}" \
-    | if [[ "${variant}" == "loadtest" ]]; then sed 's|  # HYDRA-LOADTEST-LINE$||'; else sed '/# HYDRA-LOADTEST-LINE$/d'; fi \
-    | if [[ -z "${smtp}" ]]; then sed '/# HYDRA-SMTP-BEGIN/,/# HYDRA-SMTP-END/d'; else cat; fi \
-    > "${dst}"
-  chmod 644 "${dst}"
-  ok "runtime/keep/workflows/$(basename "${dst}")"
-}
-
 generate_secrets() {
   title "Secrets (Docker Secrets)"
   mkdir -p "${SECRETS_DIR}"
@@ -1704,17 +1675,8 @@ _reuse_hash() {
 
 render_templates() {
   title "Rendering configuration templates"
-  mkdir -p "${RUNTIME_DIR}/keep/workflows" "${RUNTIME_DIR}/backup" "${OUT_DIR}"
+  mkdir -p "${RUNTIME_DIR}/backup" "${OUT_DIR}"
   chmod 700 "${OUT_DIR}"
-
-  # Email recipients as a YAML list and CSV
-  local mail_yaml="[" first=1 addr
-  IFS=',' read -r -a _rcpts <<< "${MAIL_TO}"
-  for addr in "${_rcpts[@]}"; do
-    [[ -z "${addr}" ]] && continue
-    if [[ "${first}" -eq 1 ]]; then mail_yaml+="\"${addr}\""; first=0; else mail_yaml+=", \"${addr}\""; fi
-  done
-  mail_yaml+="]"
 
   # --- Authelia: local admin account (used only until AD is set up) ---
   # SHA-512 crypt hash (Authelia "sha2crypt"); the password stays only in secrets/
@@ -1778,20 +1740,6 @@ EOF_USERS
   chown 65534:65534 "${RUNTIME_DIR}/loadtest" 2>/dev/null || true
   chmod 755 "${RUNTIME_DIR}/loadtest"
 
-  # --- Keep workflows ---
-  # The AI triage workflow is written twice: the real one (environment != "loadtest") and the
-  # load test copy (environment == "loadtest", mail to LOADTEST_EMAIL or no mail at all).
-  local wf lt_mail lt_yaml="[]"
-  lt_mail="$(env_get LOADTEST_EMAIL "")"; lt_mail="${lt_mail// /}"
-  [[ "${lt_mail}" =~ ^[^[:space:],]+@[^[:space:],]+$ ]] && lt_yaml="[\"${lt_mail}\"]" || lt_mail=""
-  for wf in "${SCRIPT_DIR}"/config/keep/workflows/*.yaml; do
-    _render_workflow "${wf}" "${RUNTIME_DIR}/keep/workflows/$(basename "${wf}")" "" "${mail_yaml}" "${MAIL_TO}" "${SMTP_HOST:-}"
-    if grep -q '__HYDRA_ENV_OP__' "${wf}"; then
-      _render_workflow "${wf}" "${RUNTIME_DIR}/keep/workflows/$(basename "${wf}" .yaml)_loadtest.yaml" loadtest \
-        "${lt_yaml}" "${lt_mail}" "$([[ -n "${lt_mail}" ]] && printf '%s' "${SMTP_HOST:-}")"
-    fi
-  done
-
   # --- ClickHouse (Storage server or local container) ---
   local ch_host_clause="HOST IP '${HYDRA_SERVER_IP}'"
   [[ "${CLICKHOUSE_MODE:-external}" == "local" ]] && ch_host_clause="HOST ANY"
@@ -1818,7 +1766,7 @@ EOF_USERS
         echo "--   psql -U postgres -f postgres_external_init.sql"
         echo "-- In pg_hba.conf allow ONLY ${HYDRA_SERVER_IP}/32 (scram-sha-256) for these databases."
         local app
-        for app in netbox keep superset authelia; do
+        for app in netbox superset authelia; do
           echo "CREATE ROLE ${app} WITH LOGIN PASSWORD '$(cat "${SECRETS_DIR}/pg_${app}_password")' NOSUPERUSER NOCREATEDB NOCREATEROLE;"
           echo "CREATE DATABASE ${app} OWNER ${app} ENCODING 'UTF8' TEMPLATE template0;"
           echo "REVOKE ALL ON DATABASE ${app} FROM PUBLIC;"
@@ -2162,8 +2110,80 @@ _align_sync_level() {
   fi
 }
 
+# Everything Keep left behind, removed on the next update or option 1 (hydra-intake replaced it).
+# Same rules: only what is provably Hydra's (the PostgreSQL role and database "keep" that Hydra
+# created, the volume keep_state with this compose project's label, the images of the exact
+# version Hydra used, the secrets and runtime/keep/ Hydra generated). The database, the volume and
+# runtime/keep/ go into one last archive in BACKUP_DIR before anything is deleted.
+# The old webhook key is deleted only once zabbix_webhook_key holds the same value.
+retire_keep_leftovers() {
+  local project img f removed=0 vol_has=0 pg_has=0
+  project="$(env_get COMPOSE_PROJECT_NAME hydra-aiops)"
+  [[ "$(docker volume inspect -f '{{ index .Labels "com.docker.compose.project" }}/{{ index .Labels "com.docker.compose.volume" }}' \
+         "${project}_keep_state" 2>/dev/null)" == "${project}/keep_state" ]] && vol_has=1
+  if [[ "${PG_LOCAL:-true}" == "true" ]] && docker compose --env-file "${ENV_FILE}" exec -T postgres \
+       psql -U postgres -tAc "SELECT 1 FROM pg_database d JOIN pg_roles r ON r.oid = d.datdba WHERE d.datname='keep' AND r.rolname='keep'" \
+       2>/dev/null | grep -q 1; then
+    pg_has=1
+  fi
+  # --- one last archive (database, volume, rendered workflows) ---
+  if [[ "${vol_has}" -eq 1 || "${pg_has}" -eq 1 || -d "${SCRIPT_DIR}/runtime/keep" ]]; then
+    removed=1
+    local bdir arch work
+    bdir="$(env_get BACKUP_DIR /var/backups/hydra)"
+    arch="${bdir}/retired-keep-$(date +%Y%m%d-%H%M%S).tar.gz"
+    work="$(mktemp -d)"
+    mkdir -p "${bdir}" && chmod 700 "${bdir}"
+    if [[ "${pg_has}" -eq 1 ]]; then
+      docker compose --env-file "${ENV_FILE}" exec -T postgres pg_dump -U postgres --clean --if-exists keep \
+        | gzip > "${work}/keep-db.sql.gz" || { rm -rf "${work}"; warn "Could not save the Keep database — nothing deleted"; return 0; }
+    fi
+    if [[ "${vol_has}" -eq 1 ]]; then
+      docker run --rm --network none -v "${project}_keep_state:/vol/keep_state:ro" -v "${work}:/out" \
+        "$(env_get PORTAL_IMAGE docker.io/library/python:3.13-alpine)" tar -C /vol -czf /out/volumes.tar.gz keep_state \
+        || { rm -rf "${work}"; warn "Could not save the Keep volume — nothing deleted"; return 0; }
+    fi
+    if [[ -d "${SCRIPT_DIR}/runtime/keep" ]]; then
+      tar -C "${SCRIPT_DIR}/runtime" -czf "${work}/runtime-keep.tar.gz" keep \
+        || { rm -rf "${work}"; warn "Could not save runtime/keep — nothing deleted"; return 0; }
+    fi
+    ( umask 077; tar -C "${work}" -czf "${arch}" . ) || { rm -rf "${work}"; warn "Could not write ${arch} — nothing deleted"; return 0; }
+    rm -rf "${work}"
+    ok "Last copy of the Keep data: ${arch} (delete it when you no longer need it)"
+  fi
+  # --- delete ---
+  if [[ "${pg_has}" -eq 1 ]]; then
+    docker compose --env-file "${ENV_FILE}" exec -T postgres psql -q -U postgres \
+      -c "DROP DATABASE IF EXISTS keep" -c "DROP ROLE IF EXISTS keep" >/dev/null 2>&1 \
+      && ok "PostgreSQL: database and account keep deleted"
+  elif [[ "${PG_LOCAL:-true}" != "true" ]]; then
+    info "Keep's database is on the DB server: its administrator may drop the database and role 'keep' (after a backup)."
+  fi
+  if [[ "${vol_has}" -eq 1 ]]; then
+    docker volume rm "${project}_keep_state" >/dev/null 2>&1 && ok "Docker volume ${project}_keep_state deleted"
+  fi
+  for img in us-central1-docker.pkg.dev/keephq/keep/keep-api:0.55.0 us-central1-docker.pkg.dev/keephq/keep/keep-ui:0.55.0; do
+    docker image inspect "${img}" >/dev/null 2>&1 || continue
+    docker image rm "${img}" >/dev/null 2>&1 && { ok "Docker image ${img} deleted"; removed=1; }
+  done
+  if [[ -d "${SCRIPT_DIR}/runtime/keep" ]]; then
+    rm -rf -- "${SCRIPT_DIR:?}/runtime/keep" && ok "runtime/keep/ deleted"
+  fi
+  for f in pg_keep_password keep_nextauth_secret; do
+    [[ -e "${SECRETS_DIR}/${f}" ]] || continue
+    rm -f -- "${SECRETS_DIR:?}/${f}" && { ok "secrets/${f} deleted"; removed=1; }
+  done
+  f="${SECRETS_DIR}/keep_zabbix_api_key"
+  if [[ -e "${f}" && -s "${SECRETS_DIR}/zabbix_webhook_key" ]] && cmp -s "${f}" "${SECRETS_DIR}/zabbix_webhook_key"; then
+    rm -f -- "${f}" && { ok "secrets/keep_zabbix_api_key deleted (the same key lives on as zabbix_webhook_key)"; removed=1; }
+  fi
+  [[ "${removed}" -eq 1 ]] && info "Keep is fully removed from this server."
+  return 0
+}
+
 # hydra-intake (receives the Zabbix alerts): its webhook key and its folder.
-# The key is the one Zabbix already has (the old Keep key, copied once), so the media type keeps working.
+# The key is the one Zabbix already has (the old Keep key, copied once before Keep is retired),
+# so a media type made for Keep keeps working.
 ensure_intake() {
   local key="${SECRETS_DIR}/zabbix_webhook_key" old="${SECRETS_DIR}/keep_zabbix_api_key"
   if [[ ! -s "${key}" ]]; then
@@ -2347,6 +2367,7 @@ option_install() {
          die "Start failed (see logs above). After fixing, run Option 1 again."; }
   retire_automation_leftovers
   retire_zammad_leftovers
+  retire_keep_leftovers
   install_cli
 
   box "${GUM_OKC}" \
@@ -2354,7 +2375,7 @@ option_install() {
     "" \
     "1. Wait ~3 minutes (first DB migrations), then Option 3." \
     "$([[ "${AI_MODE}" == "local" ]] && printf '%s' "   The local LLM keeps loading the model for a few more minutes.")" \
-    "2. DNS: portal, auth, keep, keep-api, superset$([[ "${NETBOX_MODE}" == "local" ]] && printf ', netbox')" \
+    "2. DNS: portal, auth, superset$([[ "${NETBOX_MODE}" == "local" ]] && printf ', netbox')" \
     "   .${HYDRA_DOMAIN} → ${HYDRA_SERVER_IP}" \
     "3. Open https://portal.${HYDRA_DOMAIN}" \
     "4. Option 4: NetBox token + Zabbix webhook." \
@@ -2374,8 +2395,6 @@ UPDATE_MAP=(
   "config/portal/|portal intake"
   "config/intake/|intake"
   "config/holmes/|holmes portal"
-  "config/keep/|keep-api"
-  "runtime/keep/|keep-api"
   "config/vector/|vector"
   "config/authelia/|authelia"
   "runtime/authelia/|authelia"
@@ -2640,6 +2659,7 @@ option_update() {
          die "Updating containers failed (see logs above)."; }
   retire_automation_leftovers
   retire_zammad_leftovers
+  retire_keep_leftovers
 
   # Services that read changed files (config/, runtime/) only at start → restart
   local running=() restart=() entry prefix svcs s
@@ -2664,8 +2684,8 @@ option_update() {
 
   # --- 7) Manual steps the script cannot do ---
   for f in "${changed[@]}"; do
-    if [[ "${f}" == config/zabbix/keep-webhook-mediatype.js ]]; then
-      warn "The Zabbix script changed: in Zabbix (Alerts → Media types → Hydra Keep) paste the new content of config/zabbix/keep-webhook-mediatype.js"
+    if [[ "${f}" == config/zabbix/hydra-webhook-mediatype.js ]]; then
+      warn "The Zabbix script changed: Settings → Zabbix → download the media type again and import it in Zabbix (Update existing)"
     fi
   done
 
@@ -2762,7 +2782,7 @@ option_healthcheck() {
   while IFS='|' read -r name state health code; do
     [[ -z "${name}" ]] && continue
     # One-shot init containers: they do their job and exit on purpose (exit 0)
-    if [[ "${name}" == *superset-init* || "${name}" == *keep-state-init* ]]; then
+    if [[ "${name}" == *superset-init* ]]; then
       if [[ "${state}" == "exited" && "${code}" == "0" ]]; then
         hc_ok "${name}: completed"
       elif [[ "${state}" == "exited" ]]; then
@@ -2983,22 +3003,20 @@ option_post_install() {
       docker compose --env-file "${ENV_FILE}" up -d --force-recreate --no-deps holmes
   fi
 
-  section "B) Connecting Zabbix to Keep (webhook)"
+  section "B) Connecting Zabbix to Hydra (webhook)"
   box "${GUM_ACCENT}" \
-    "Zabbix: Alerts → Media types → Create media type" \
+    "Easiest: portal → Settings → Zabbix → DOWNLOAD MEDIA TYPE (URL and key filled in)," \
+    "then in Zabbix: Alerts → Media types → Import." \
     "" \
-    "  Name:    Hydra Keep" \
-    "  Type:    Webhook" \
-    "  Script:  config/zabbix/keep-webhook-mediatype.js" \
-    "  Parameters: see the .js header. Key ones:" \
-    "    keepApiUrl = https://keep-api.${HYDRA_DOMAIN}/alerts/event/zabbix" \
-    "    keepApiKey = (shown below on request)" \
+    "  Name:    Hydra   (Type: Webhook, script config/zabbix/hydra-webhook-mediatype.js)" \
+    "    hydraUrl = https://portal.${HYDRA_DOMAIN}/alerts/zabbix" \
+    "    hydraKey = (shown below on request)" \
     "" \
-    "Users: user 'hydra-keep' with media 'Hydra Keep'" \
-    "Actions → Trigger actions: problem AND recovery → hydra-keep" \
+    "Users: user 'hydra' with media 'Hydra', all severities" \
+    "Actions → Trigger actions: severity >= Warning; problem, recovery AND update → hydra" \
     "Zabbix must trust the Hydra CA: certs/ca/hydra-ca.crt"
-  if confirm "Show keepApiKey on screen?"; then
-    box "${GUM_WARNC}" "keepApiKey = $(cat "${SECRETS_DIR}/keep_zabbix_api_key")" \
+  if confirm "Show hydraKey on screen?"; then
+    box "${GUM_WARNC}" "hydraKey = $(cat "${SECRETS_DIR}/zabbix_webhook_key")" \
       "Do not share this key; clear the screen after copying."
   fi
 

@@ -416,7 +416,7 @@ class SettingsAreDocumented(unittest.TestCase):
         internal = {n for n in names if re.search(rf"(?m)^\s+-?\s*{n}[:=]", compose)} | {
             "HYDRA_USERS_FILE", "HYDRA_ZABBIX_SCRIPT", "HYDRA_BACKUP_STATUS", "PORTAL_DATA_DIR", "SKILLS_DIR", "SKILLS_DATA_DIR", "HYDRA_SKILLS_DATA",
             # addresses between containers with correct defaults (only for development overrides)
-            "HOLMES_URL", "KEEP_API_URL", "INTAKE_URL", "VECTOR_REPORTS_URL", "VECTOR_EVENTS_URL", "HYDRA_KEEP_WORKFLOWS"}
+            "HOLMES_URL", "INTAKE_URL", "VECTOR_REPORTS_URL", "VECTOR_EVENTS_URL", "HYDRA_ALERT_QUESTION"}
         missing = sorted(n for n in names if n not in docs and n not in internal)
         self.assertEqual(missing, [], "not documented: " + ", ".join(missing))
 
@@ -526,6 +526,67 @@ esac
             self.assertTrue(any("redis-cli -n 5 FLUSHDB" in c for c in deleted))
             self.assertEqual(os.listdir(f"{t}/h/secrets"), ["holmes_api_key"])
             self.assertEqual(os.listdir(f"{t}/sysctl"), ["99-other.conf"])
+
+
+class RetiredKeepCleanup(unittest.TestCase):
+    """The one-time cleanup of Keep (install.sh): archive first, then only what is provably Hydra's;
+    the old webhook key goes only when zabbix_webhook_key holds the same value."""
+
+    FAKE_DOCKER = r'''#!/bin/bash
+echo "docker $*" >> "$CALLS"
+case "$1 $2" in
+  "volume inspect") case "${@: -1}" in hydra-aiops_keep_state) echo "hydra-aiops/keep_state";; *) exit 1;; esac ;;
+  "compose --env-file") shift 3; case "$*" in *"SELECT 1 FROM pg_database"*) echo 1;; *pg_dump*) echo "-- dump";; *) :;; esac ;;
+  "run --rm") out=$(printf '%s\n' "$@" | grep ':/out$' | cut -d: -f1); echo tar > "$out/volumes.tar.gz" ;;
+  "image inspect") case "${@: -1}" in us-central1-docker.pkg.dev/keephq/keep/keep-api:0.55.0) exit 0;; *) exit 1;; esac ;;
+  *) : ;;
+esac
+'''
+
+    def run_cleanup(self, same_key: bool):
+        import shutil
+        if not shutil.which("bash"):
+            self.skipTest("bash not available")
+        fn = re.search(r"(?ms)^retire_keep_leftovers\(\) \{.*?^\}", read("install.sh")).group(0)
+        t = tempfile.mkdtemp()
+        for d in ("bin", "h/secrets", "b", "h/runtime/keep/workflows", "h/runtime/intake"):
+            os.makedirs(f"{t}/{d}")
+        open(f"{t}/h/runtime/keep/workflows/a.yaml", "w").close()
+        for f, v in (("pg_keep_password", "x"), ("keep_nextauth_secret", "x"), ("keep_zabbix_api_key", "K1"),
+                     ("zabbix_webhook_key", "K1" if same_key else "K2"), ("holmes_api_key", "x")):
+            with open(f"{t}/h/secrets/{f}", "w") as fh:
+                fh.write(v)
+        with open(f"{t}/bin/docker", "w") as fh:
+            fh.write(self.FAKE_DOCKER)
+        os.chmod(f"{t}/bin/docker", 0o755)
+        script = ('ok(){ echo "OK $*"; }; warn(){ echo "WARN $*"; }; info(){ :; }\n'
+                  f'env_get(){{ case "$1" in BACKUP_DIR) echo {t}/b;; *) echo "${{2:-}}";; esac; }}\n'
+                  f'SCRIPT_DIR={t}/h; SECRETS_DIR={t}/h/secrets; ENV_FILE={t}/h/.env; PG_LOCAL=true\n'
+                  + fn + "\nretire_keep_leftovers\n")
+        env = dict(os.environ, PATH=f"{t}/bin:" + os.environ.get("PATH", ""), CALLS=f"{t}/calls.log")
+        out = subprocess.run(["bash", "-c", script], capture_output=True, text=True, env=env, timeout=60)
+        self.assertEqual(out.returncode, 0, out.stderr)
+        return t, open(f"{t}/calls.log").read().splitlines()
+
+    def test_archive_first_and_only_hydras(self):
+        t, calls = self.run_cleanup(same_key=True)
+        deleted = [c for c in calls if " rm " in f" {c} " or "DROP" in c]
+        first_delete = min(i for i, c in enumerate(calls) if c in deleted)
+        first_archive = min(i for i, c in enumerate(calls) if " run --rm " in c or "pg_dump" in c)
+        self.assertLess(first_archive, first_delete, "the archive is written before anything is deleted")
+        arch = [n for n in os.listdir(f"{t}/b") if n.startswith("retired-keep-")]
+        self.assertEqual(len(arch), 1)
+        import tarfile
+        names = tarfile.open(f"{t}/b/{arch[0]}").getnames()
+        self.assertTrue({"./keep-db.sql.gz", "./volumes.tar.gz", "./runtime-keep.tar.gz"} <= set(names), names)
+        self.assertIn("docker volume rm hydra-aiops_keep_state", deleted)
+        self.assertIn("docker image rm us-central1-docker.pkg.dev/keephq/keep/keep-api:0.55.0", deleted)
+        self.assertEqual(sorted(os.listdir(f"{t}/h/secrets")), ["holmes_api_key", "zabbix_webhook_key"])
+        self.assertEqual(os.listdir(f"{t}/h/runtime"), ["intake"])
+
+    def test_old_key_stays_when_it_differs(self):
+        t, _calls = self.run_cleanup(same_key=False)
+        self.assertIn("keep_zabbix_api_key", os.listdir(f"{t}/h/secrets"))
 
 
 class HelpCoversEveryCommand(unittest.TestCase):

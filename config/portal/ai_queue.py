@@ -1,4 +1,4 @@
-"""Hydra portal — ai_queue: The AI queue: every HolmesGPT question (chat, Keep alert, test, Re-analyze) waits here for one of
+"""Hydra portal — ai_queue: The AI queue: every HolmesGPT question (chat, Zabbix alert, test, Re-analyze) waits here for one of
 HOLMES_MAX_PARALLEL slots; it can always be stopped; the outcome per Zabbix event is remembered."""
 from __future__ import annotations
 
@@ -22,7 +22,7 @@ from core import (
 # HTTP server
 # -----------------------------------------------------------------------------
 # -----------------------------------------------------------------------------
-# HolmesGPT: questions from the portal and from Keep
+# HolmesGPT: questions from the portal and from hydra-intake
 # -----------------------------------------------------------------------------
 # HolmesGPT stays STRICTLY read-only (it only reads Zabbix, NetBox, ClickHouse, K8s).
 # Protection: only requests from the portal's own page (Origin), limited size, at most
@@ -140,7 +140,7 @@ def watchdog(ctl: dict[str, Any], peer_gone=None, every: float = 2.0) -> None:
 
 
 def socket_closed(sock: Any) -> bool:
-    """True when the other side closed the connection (Keep timed out, test was stopped)."""
+    """True when the other side closed the connection (the caller timed out, test was stopped)."""
     try:
         readable, _, _ = select.select([sock], [], [], 0)
         return bool(readable) and sock.recv(1, socket.MSG_PEEK) == b""

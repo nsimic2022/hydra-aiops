@@ -3,7 +3,7 @@ Copyright 2026 The Hydra AIOps Authors
 
 This product is licensed under the Apache License, Version 2.0 (see LICENSE).
 
-Hydra AIOps orchestrates third-party open-source components (Keep, HolmesGPT,
+Hydra AIOps orchestrates third-party open-source components (HolmesGPT,
 Vector, ClickHouse, Apache Superset, NetBox, Authelia, Traefik, PostgreSQL,
 Redis, Ollama, vLLM and others). They are NOT part of this
 product's source code: they run as separate, unmodified Docker images under

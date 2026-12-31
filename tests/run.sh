@@ -12,7 +12,7 @@
 #              semantic vectors, skill rules, inventory parsing
 #    loadtest  the load test generator against a fake Zabbix: safety gates, lt- hosts only, every
 #              alarm kind fires, everything closes on stop; the portal's per-kind AI limit
-#    intake    hydra-intake (the Keep replacement) against a fake portal and Vector: the key, the
+#    intake    hydra-intake (receives the Zabbix alerts) against a fake portal and Vector: the key, the
 #              AI rule, repeats, retries, the FAILED email, restart survival, the load test purge
 #  When the tool is there (otherwise shown as skipped):
 #    ui           node            UI logic (Markdown is never HTML, incident logic)
@@ -43,7 +43,6 @@ run "logic"    python3 -m unittest test_portal_units
 run "loadtest" python3 -m unittest test_loadtest
 run "intake"   python3 -m unittest test_intake
 run "tunnel"   python3 -m unittest test_llm_tunnel
-run "clean"    python3 -m unittest test_keep_purge
 
 if command -v node >/dev/null; then
   run "ui" node --test --test-reporter=dot "${ROOT}"/ui/tests/*.test.js

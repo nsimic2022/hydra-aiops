@@ -4,8 +4,8 @@
 
 ## What it does
 
-`hydra-intake` is the first stop of every Zabbix alert. It replaces what Keep did for Hydra, as Hydra's own
-small Python service:
+`hydra-intake` is the first stop of every Zabbix alert. It is Hydra's own small Python service (since 2.0 it
+replaces Keep):
 
 ```
 Zabbix media type ──HTTPS──► Traefik (Zabbix IPs only) ──► intake :8090
@@ -41,7 +41,7 @@ read-only), so the two never disagree.
 | Code | `config/intake/intake.py`, `config/intake/alert_question.txt` |
 | Data | `runtime/intake/intake.db` (last state per event, jobs not done yet; events older than 30 days are forgotten) |
 | Network | `hydra_edge` only (never the database network); no published port |
-| Addresses | `https://portal.<domain>/alerts/zabbix`; also `…/webhook/zabbix` and `https://keep-api.<domain>/alerts/event/zabbix`, so media types made for Keep keep working |
+| Addresses | `https://portal.<domain>/alerts/zabbix`; also `…/webhook/zabbix` and `https://keep-api.<domain>/alerts/event/zabbix`, so media types made before 2.0 keep working |
 | Secrets | `zabbix_webhook_key` (the key Zabbix sends; the first update copies the old `keep_zabbix_api_key`, so nothing changes in Zabbix), `holmes_api_key`, `vector_ingest_password`, `smtp_password` |
 
 ## Rules

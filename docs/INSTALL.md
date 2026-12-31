@@ -48,7 +48,7 @@ see **[CONFIGURATION.md](CONFIGURATION.md)**, and for diagrams and flows
 | 7 | Hydra server | Docker, `git clone`, **option 1**: guided installation (while the server is online, images are downloaded automatically) | you |
 | 8 | Storage server | run `clickhouse_init.sql` (*with a local ClickHouse the script does it*) | DBA / you |
 | 9 | Hydra server | **option 3** (check) and **option 4** (NetBox token, Zabbix webhook) | you |
-| 10 | Zabbix | import the "Hydra Keep" media type + action | Zabbix administrator |
+| 10 | Zabbix | import the "Hydra" media type + action | Zabbix administrator |
 | 11 | — | end-to-end test | you |
 | 12 | Hydra server | **option 2**: offline bundle, then isolate the server | you |
 
@@ -76,8 +76,7 @@ them to be finished, but option 3 reports everything that is missing.
 - Linux: Ubuntu 22.04/24.04, Debian 12, RHEL/Rocky/Alma 9.
 - **Docker Engine 24+** and **Docker Compose v2.24+** (`docker compose version`).
 - Tools: `git`, `curl`, `openssl`, `tar`, `gzip`, `sha256sum` (present on all listed systems).
-- While the server is online: access to Docker Hub, GitHub and us-central1-docker.pkg.dev
-  (Keep images); for a local LLM also Hugging Face (vLLM) or registry.ollama.ai (Ollama).
+- While the server is online: access to Docker Hub and GitHub; for a local LLM also Hugging Face (vLLM) or registry.ollama.ai (Ollama).
 - The offline bundle is 6–10 GB, about 10 GB more with the vLLM image. Models are separate, in `models/` (Qwen3.6-35B-A3B for vLLM:
   ~70 GB; qwen3.5:4b for local Ollama: ~3.4 GB).
 - Free disk space: at least 10 GB at all times (`hydra diag` checks it). Backups go to
@@ -244,7 +243,7 @@ One wildcard record is simplest:
 *.hydra.example.lan.   A   10.10.20.12
 ```
 
-Or one by one: `portal`, `auth`, `keep`, `keep-api`, `superset`, `netbox` (if it is
+Or one by one: `portal`, `auth`, `superset`, `netbox` (if it is
 local).
 
 ### 4.3 Certificates
@@ -261,7 +260,7 @@ Two possibilities:
 
 ## 5. Zabbix: read-only account for the AI
 
-> The complete, step-by-step Zabbix ↔ Keep ↔ Hydra setup (API account, media type, action, sync, tests, moving to another Zabbix) is in **[ZABBIX_INTEGRATION.md](ZABBIX_INTEGRATION.md)**.
+> The complete, step-by-step Zabbix ↔ Hydra setup (API account, media type, action, sync, tests, moving to another Zabbix) is in **[ZABBIX_INTEGRATION.md](ZABBIX_INTEGRATION.md)**.
 
 In the Zabbix 7 web interface:
 
@@ -280,7 +279,7 @@ In the Zabbix 7 web interface:
 Check after installation: `hydra test zabbix`. If it says "Not authorized" although the
 token is valid, Apache does not pass the header through: `hydra fix zabbix`.
 
-The Zabbix webhook to Keep is set up later (chapter 13).
+The Zabbix webhook to Hydra is set up later (chapter 13).
 
 ---
 
@@ -459,7 +458,7 @@ overwritten), then asks:
 ### Hydra server
 | Question | Example | Note |
 |---|---|---|
-| Base domain | `hydra.example.lan` | subdomains: `portal.`, `auth.`, `keep.`… |
+| Base domain | `hydra.example.lan` | subdomains: `portal.`, `auth.`, `superset.`… |
 | Hydra server IP address | `10.10.20.12` | ClickHouse accounts allow sign-in only from this address |
 | Time zone | `Europe/Belgrade` | |
 | Docker networks | `192.168.252` | first three octets of a free /24 |
@@ -541,7 +540,7 @@ Each of these fields may stay empty (Enter):
 
 | Skipped | What works until then | How to complete it |
 |---|---|---|
-| AI server | everything except the AI analysis; Keep sends the email "AI analysis FAILED" | option 1 → AI server IP |
+| AI server | everything except the AI analysis; hydra-intake sends the email "AI analysis FAILED" | option 1 → AI server IP |
 | Storage server (ClickHouse) | Vector receives logs and keeps them in a disk buffer (up to 1 GB); Superset without a source | option 1 → Storage server IP, then `clickhouse_init.sql` |
 | Zabbix | the webhook is closed (accepts only from the server itself); HolmesGPT without Zabbix tools | option 1 → URL and token, then option 4 |
 | SMTP / recipients | alerts and the archive work, no email is sent | option 1 |
@@ -567,7 +566,6 @@ the Zabbix token and AD password are not asked if that system was skipped):
 1. Writes `.env` (no passwords). Lines you added by hand (e.g. `MEM_CLICKHOUSE=8g`) are kept.
 2. Certificate: uses `certs/hydra.crt` or offers to create a Hydra CA.
 3. Renders from templates:
-   - `runtime/keep/workflows/` (AI triage and alert archive);
    - `out/clickhouse_init.sql` (with the ClickHouse account passwords);
    - `out/postgres_external_init.sql` (external PostgreSQL only).
 4. **Docker networks** in `HYDRA_DOCKER_NET` (writes `/etc/docker/daemon.json` and restarts Docker if needed).
@@ -581,7 +579,7 @@ the Zabbix token and AD password are not asked if that system was skipped):
 8. `docker compose up -d --pull never`.
 9. Installs the `hydra` command and the nightly backup (`/etc/cron.d/hydra-backup`).
 
-The first start takes 2–4 minutes (database migrations for Keep, NetBox, Superset). A local
+The first start takes 2–4 minutes (database migrations for NetBox, Superset). A local
 LLM then loads the model into memory for up to 15 minutes (vLLM). During that time option 3
 reports that the LLM does not answer.
 
@@ -698,24 +696,25 @@ Option 4 asks for the token, saves it and restarts HolmesGPT.
 > Local NetBox: sign in first as a member of `Hydra-Admins` (gets superuser
 > rights automatically), then do the steps above.
 
-### 13B. Zabbix → Keep webhook
+### 13B. Zabbix → Hydra webhook
 
-> The complete, step-by-step Zabbix ↔ Keep ↔ Hydra setup (API account, media type, action, sync, tests, moving to another Zabbix) is in **[ZABBIX_INTEGRATION.md](ZABBIX_INTEGRATION.md)**.
+> The complete, step-by-step Zabbix ↔ Hydra setup (API account, media type, action, sync, tests, moving to another Zabbix) is in **[ZABBIX_INTEGRATION.md](ZABBIX_INTEGRATION.md)**.
 The portal builds a ready media type for this Hydra (URL and API key already inside):
 
 1. Portal → **Settings → Zabbix → Hydra alerts → DOWNLOAD MEDIA TYPE FOR ZABBIX**
    (administrators only).
 2. Zabbix: **Alerts → Media types → Import** → choose the file → turn on **Update existing**
-   (when "Hydra Keep" is already there) → Import. Then click **Test** on "Hydra Keep" (keep the
+   (when "Hydra" is already there) → Import. Then click **Test** on "Hydra" (keep the
    defaults) — expect "Media type test successful". The test message is not stored in Hydra.
 3. **Administration → Macros**: global macro `{$ZABBIX.URL}` (with the `$`) =
    `https://zabbix.example.lan/zabbix` (used for the link in the alert).
 4. **Users → Users** → the user who receives alerts (e.g. Admin) → **Media → Add**:
-   Type "Hydra Keep", Send to "hydra", all severities → Add → Update.
+   Type "Hydra", Send to "hydra", all severities → Add → Update.
 5. **Alerts → Actions → Trigger actions → Create action** "Hydra AI triage":
-   - *Conditions*: start with one test host (Host equals …) AND Trigger severity ≥ High;
-   - *Operations*: Send to users → that user, Send only to → Hydra Keep;
-   - *Recovery operations*: Notify all involved (**required**: without recovery Keep does
+   - *Conditions*: start with one test host (Host equals …) AND Trigger severity ≥ **Warning**
+     (the AI analyses Warning, Average, High and Disaster; with ≥ High Hydra never sees the rest);
+   - *Operations*: Send to users → that user, Send only to → Hydra;
+   - *Recovery operations*: Notify all involved (**required**: without recovery Hydra does
      not know the problem is resolved, so MTTR does not work).
    - *Update operations*: Notify all involved — acknowledge, close and suppress then reach
      Hydra at once (ACK badge, closed/suppressed problems disappear, their AI analysis stops).
@@ -726,7 +725,7 @@ The media type tries 10 times, once a minute, so a Hydra restart or update does 
 alerts. Whatever is still missed (Hydra was down longer), the **sync with Zabbix** catches up:
 at start, every `ZABBIX_SYNC_MINUTES` (5), with the **⟳ SYNC WITH ZABBIX** button above
 INCIDENTS, or `hydra zabbix sync`. It only READS Zabbix (the `hydra-read` token). Keep
-`ZABBIX_SYNC_SEVERITY` (default `high`) the same as the action condition.
+`ZABBIX_SYNC_SEVERITY` (default `warning`) the same as the action condition.
 
 Delete the downloaded file after the import (it contains the API key). The Zabbix server must
 trust Hydra's certificate: the internal CA or `certs/ca/hydra-ca.crt` in the system certificate
@@ -746,7 +745,7 @@ see TROUBLESHOOTING.md §31.
 | Severity tiles | number of active problems per Zabbix severity (Disaster, High, Average, Warning, Information, Not classified); clicking one filters INCIDENTS, clicking again shows all |
 | INCIDENTS | current incidents with Zabbix severities and colors, repeats in the last 30 days, and the HolmesGPT analysis of each; rate each analysis with 1–5 stars |
 | INVESTIGATION | questions to HolmesGPT (e.g. "Why is switch X Gi1/0/24 down?") with live steps, follow-up questions, FAST/DEEP mode and a STOP button; skills list |
-| WEB | cards for Keep, NetBox, Superset and Zabbix |
+| WEB | cards for NetBox, Superset and Zabbix |
 | PIPELINE | the system map: each tile is a component with a status light; dots move only on real events |
 | SETTINGS | administrators only: all settings (read-only), Zabbix media type download, backups, theme |
 
@@ -780,10 +779,10 @@ By hand:
      --query "SELECT timestamp, host, message FROM hydra.logs ORDER BY timestamp DESC LIMIT 5"
    ```
    On the portal the "logs/min" number grows and dots move devices → Vector → ClickHouse.
-2. **Alert:** in Zabbix test the `Hydra Keep` media type (severity **High**, status PROBLEM)
-   or cause a real problem on a test host.
-3. **Keep:** the alert appears on `https://keep.hydra.example.lan`; in *Workflows*
-   "Hydra: AI triage of Zabbix incidents" starts.
+2. **Alert:** cause a real problem on a test host (Warning or higher). The **Test** button of the
+   `Hydra` media type only checks the connection (a test message is not stored).
+3. **INCIDENTS:** the alert appears in the portal within seconds; `hydra logs intake` shows it arrived
+   and that it went to the AI queue.
 4. **AI:** after 1–5 minutes (GPU) or longer (CPU) the email "[Hydra AI] High | …" with the analysis arrives.
    The portal shows "investigation in progress…", then the finished analysis.
 5. **Archive:** in Superset (SQL Lab, database *Hydra ClickHouse*):
@@ -793,7 +792,7 @@ By hand:
    ```
 6. **Recovery:** when Zabbix sends the recovery, `hydra.v_incident_mttr` gets a row with the resolution time.
 
-If no email arrives: `hydra errors keep-api` and `hydra errors holmes`.
+If no email arrives: `hydra logs intake`, `hydra errors portal` and `hydra errors holmes`.
 If the email "AI analysis FAILED" arrives, the AI server or a data source was not available
 (option 3).
 
@@ -836,8 +835,8 @@ list: `hydra backup list`; restore: `hydra restore <file>`. Settings: `BACKUP_*`
 | What | In the backup |
 |---|---|
 | Secrets, settings, certificates | `secrets/`, `.env`, `certs/`, `runtime/` |
-| PostgreSQL (Keep, NetBox, Superset, Authelia incl. 2FA phones) | `pg_dumpall` |
-| NetBox files, Keep state | small Docker volumes |
+| PostgreSQL (NetBox, Superset, Authelia incl. 2FA phones) | `pg_dumpall` |
+| NetBox files, Authelia data, hydra-intake's store (`runtime/intake`) | small Docker volumes, `runtime/` |
 | Local ClickHouse | AI reports, alert history, ratings, log sources (`hydra.logs` only with `BACKUP_CLICKHOUSE_LOGS=true`) |
 | ClickHouse on a Storage server | **not included** — `clickhouse-backup` or a disk snapshot there |
 | Local LLM models | **not included** — `models/` (can also be downloaded again while online) |
@@ -864,4 +863,4 @@ DROP USER hydra_ro, hydra_writer, hydra_rating;
 DROP SETTINGS PROFILE hydra_readonly_profile, hydra_writer_profile;
 ```
 
-In Zabbix remove the action "Hydra AI triage", the media type "Hydra Keep" and the user `hydra-ro`.
+In Zabbix remove the action "Hydra AI triage", the media type "Hydra" (and "Hydra Keep" from before 2.0) and the user `hydra-ro`.

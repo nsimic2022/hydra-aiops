@@ -205,5 +205,5 @@ def _ch_query(sql: str, params: dict[str, Any] | None = None) -> list[dict[str, 
 
 
 def _utc(ts: int | float) -> str:
-    """Keep reads lastReceived as YYYY.MM.DD HH:MM:SS; Hydra stores UTC (like the webhook)."""
+    """lastReceived as the media type sends it (YYYY.MM.DD HH:MM:SS); Hydra stores UTC."""
     return time.strftime("%Y.%m.%d %H:%M:%S", time.gmtime(ts))

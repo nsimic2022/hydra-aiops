@@ -7,7 +7,7 @@
 `hydra loadtest` fills a **test** Zabbix with test hosts and fires random incidents and syslog at Hydra. It shows
 how the whole chain reacts under load:
 
-- Zabbix → Keep → INCIDENTS;
+- Zabbix → intake → INCIDENTS;
 - the AI queue;
 - the emails;
 - LOGS and Drain3;
@@ -26,7 +26,6 @@ report) is [LOADTEST.md](../LOADTEST.md). This page is for maintainers.
 | State | `runtime/loadtest/` (journal `run-*.jsonl`, `last-run`, `STOP`), mounted read-write in the generator and read-only in the portal |
 | Secret | `loadtest_zabbix_token` only |
 | In the portal | `config/portal/loadtest_gate.py` (AI only for the first alert of each kind) |
-| In Keep | the workflow `hydra-ai-incident-triage-loadtest` (email only to `LOADTEST_EMAIL`) |
 
 ## How it talks to the rest
 
@@ -34,7 +33,7 @@ report) is [LOADTEST.md](../LOADTEST.md). This page is for maintainers.
 |---|---|---|---|
 | out | test Zabbix | JSON-RPC: `host.create`, `item.create`, `trigger.create`, `history.push`, `problem.get`, `event.acknowledge`, `host.delete` | `loadtest_zabbix_token` |
 | out | Vector | syslog TCP to the host's published port 514 (`hydra-host:host-gateway`) | Vector's sender allowlist (its network is inside `HYDRA_DOCKER_NET.0/24`) |
-| ↺ | Zabbix → Keep → portal | the normal webhook path; the tag `environment=loadtest` selects the load test workflow and the AI gate | — |
+| ↺ | Zabbix → intake → portal | the normal webhook path; the tag `environment=loadtest` selects the load test email (`LOADTEST_EMAIL`) and the AI gate | — |
 | report | portal container | `hydra loadtest report` runs `report.py` there: ClickHouse as `hydra_ro`, the portal's own API | — |
 | clean | local ClickHouse | `hydra loadtest clean` deletes `host LIKE 'lt-%'` rows as admin (or prints the SQL for a Storage server) | admin |
 

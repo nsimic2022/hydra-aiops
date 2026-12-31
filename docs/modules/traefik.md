@@ -7,7 +7,7 @@
 Traefik is the only way into Hydra from the network for web traffic:
 
 * It terminates **TLS** on 443 and redirects 80 to 443.
-* It **routes** by host name: `portal.`, `auth.`, `keep.`, `keep-api.`, `superset.`, and optionally `netbox.`
+* It **routes** by host name: `portal.`, `auth.`, `superset.`, optionally `netbox.`, and `keep-api.` (only the webhook of media types made before 2.0)
   under `HYDRA_DOMAIN`.
 * It asks **Authelia** for every page whether the user is signed in, and passes on the user and groups
   (forward-auth).
@@ -30,9 +30,9 @@ Traefik is the only way into Hydra from the network for web traffic:
 | Direction | Peer | How |
 |---|---|---|
 | in | browsers | HTTPS 443 (80 → redirect) |
-| in | Zabbix | HTTPS 443, `keep-api.<domain>/alerts/event/zabbix` |
+| in | Zabbix | HTTPS 443, `portal.<domain>/alerts/zabbix` (older: `/webhook/zabbix`, `keep-api.<domain>/alerts/event/zabbix`) |
 | out | Authelia | `http://authelia:9091/api/authz/forward-auth-session` |
-| out | portal, keep-ui, keep-api, netbox, superset | plain HTTP on internal Docker networks |
+| out | portal, intake, netbox, superset | plain HTTP on internal Docker networks |
 
 ## Rules
 
@@ -40,10 +40,10 @@ Traefik is the only way into Hydra from the network for web traffic:
   or a published web port. HolmesGPT and Vector's internal ports have no route on purpose.
 * **Every browser route** has the middlewares `strip-identity-headers`, `authelia` and `security-headers`. The
   sign-in page itself has no `authelia`.
-* **The webhook routes** (`keep-api.<domain>/alerts/event/zabbix` → Keep, and `portal.<domain>/webhook/zabbix`,
-  router `hydra-zabbix-webhook`, POST only → the portal) have `strip-identity-headers`, `zabbix-only` (IP allowlist
-  from `ZABBIX_SOURCE_CIDRS`; empty = closed except for the host itself) and `webhook-ratelimit`, no `authelia`: the
-  key `keep_zabbix_api_key` is checked by Keep and by the portal.
+* **The webhook routes** (router `zabbix-webhook`: `portal.<domain>/alerts/zabbix` and `/webhook/zabbix`; router
+  `legacy-zabbix-webhook`: `keep-api.<domain>/alerts/event/zabbix`; POST only, all → hydra-intake) have
+  `strip-identity-headers`, `zabbix-only` (IP allowlist from `ZABBIX_SOURCE_CIDRS`; empty = closed except for the
+  host itself) and `webhook-ratelimit`, no `authelia`: the key `zabbix_webhook_key` is checked by hydra-intake.
 * **No Docker socket, no dashboard, no update checks, no telemetry.**
 * **Long answers are allowed.** `writeTimeout` is 3600 s, because an AI chat answer is one long stream (queue +
   `AI_MAX_RUN_MINUTES`).

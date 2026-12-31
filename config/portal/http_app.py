@@ -20,7 +20,6 @@ from loadtest_gate import give_back as lt_give_back, is_loadtest, skipped_answer
 from host_history import add_footer as history_footer, facts as history_facts, section as history_section, stages as history_stages
 from light_mode import light_on, light_question, mark as light_mark
 import llm_relay              # llm_relay.py: cloud AI relay with a request brake (test phase only)
-from zabbix_events import MAX_BODY as WEBHOOK_MAX_BODY, webhook_event
 from alert_notify import finish, report_info
 
 from ai_queue import (
@@ -122,7 +121,7 @@ from zabbix_sync import (
 
 
 ADMIN_PATHS = {"/settings", "/settings.html", "/api/settings", "/api/users",
-               "/downloads/zabbix-hydra-keep.yaml", "/api/inventory", "/api/inventory/template.csv"}   # super admins only (Authelia checks it too)
+               "/downloads/zabbix-hydra.yaml", "/api/inventory", "/api/inventory/template.csv"}   # super admins only (Authelia checks it too)
 
 STATIC_FILES = {
     "/": ("index.html", "text/html; charset=utf-8"),
@@ -207,7 +206,7 @@ class Handler(BaseHTTPRequestHandler):
         "/api/settings": "_get_api_settings",
         "/api/inventory": "_get_api_inventory",
         "/api/inventory/template.csv": "_get_api_inventory_template_csv",
-        "/downloads/zabbix-hydra-keep.yaml": "_get_downloads_zabbix_hydra_keep_yaml",
+        "/downloads/zabbix-hydra.yaml": "_get_downloads_zabbix_hydra_yaml",
         "/api/skills": "_get_api_skills",
         "/api/status": "_get_api_status",
     }
@@ -336,8 +335,8 @@ class Handler(BaseHTTPRequestHandler):
         if self.command != "HEAD":
             self.wfile.write(body)
 
-    def _get_downloads_zabbix_hydra_keep_yaml(self, path: str) -> None:
-        """The ready Zabbix media type 'Hydra Keep' with this Hydra's URL and key (super admins)."""
+    def _get_downloads_zabbix_hydra_yaml(self, path: str) -> None:
+        """The ready Zabbix media type 'Hydra' with this Hydra's URL and key (super admins)."""
         try:
             body = zabbix_mediatype_yaml().encode("utf-8")
         except OSError:
@@ -345,7 +344,7 @@ class Handler(BaseHTTPRequestHandler):
             return
         self.send_response(200)
         self.send_header("Content-Type", "application/x-yaml; charset=utf-8")
-        self.send_header("Content-Disposition", 'attachment; filename="zabbix_mediatype_hydra_keep.yaml"')
+        self.send_header("Content-Disposition", 'attachment; filename="zabbix_mediatype_hydra.yaml"')
         self.send_header("Content-Length", str(len(body)))
         self.send_header("Cache-Control", "no-store")
         for key, value in SECURITY_HEADERS.items():
@@ -415,7 +414,6 @@ class Handler(BaseHTTPRequestHandler):
         "/internal/ai/stop": "_post_internal_ai_stop",
         "/internal/zabbix/sync": "_post_internal_zabbix_sync",
         "/internal/llm/v1/chat/completions": "_internal_llm",
-        "/webhook/zabbix": "_post_webhook_zabbix",
         "/api/users": "_post_api_users",
         "/api/me/password": "_post_api_users",
         "/api/inventory/upload": "_post_api_inventory_upload",
@@ -446,7 +444,7 @@ class Handler(BaseHTTPRequestHandler):
         self._rating()
 
     def _post_internal_ask(self, path: str) -> None:
-        """Keep's alert question to the AI through the shared queue (needs the HolmesGPT API key)."""
+        """hydra-intake's alert question to the AI through the shared queue (needs the HolmesGPT API key)."""
         self._internal_ask()
 
     def _post_internal_ai_stop(self, path: str) -> None:
@@ -457,19 +455,6 @@ class Handler(BaseHTTPRequestHandler):
         """A sync with Zabbix now (hydra zabbix sync; needs the API key)."""
         if self._api_key_ok():
             self._json(200, zabbix_sync("cli"))
-
-    def _post_webhook_zabbix(self, path: str) -> None:
-        """Zabbix's direct webhook: a problem, recovery or update straight into INCIDENTS (Keep webhook key)."""
-        key = read_secret("keep_zabbix_api_key")
-        given = self.headers.get("X-API-KEY") or ""
-        if not key or not hmac.compare_digest(given.encode(), key.encode()):
-            self._json(401, {"error": "API key required"})
-            return
-        body = self._read_json(WEBHOOK_MAX_BODY)
-        if body is None:
-            return
-        code, res = webhook_event(body)
-        self._json(code, res)
 
     def _post_api_users(self, path: str) -> None:
         """Settings → Users actions (super admins) and changing your own password."""
@@ -536,7 +521,7 @@ class Handler(BaseHTTPRequestHandler):
         return body
 
     def _internal_ask(self) -> None:
-        """Keep workflow -> HolmesGPT (same queue as the chat). Needs the HolmesGPT API key."""
+        """hydra-intake -> HolmesGPT (same queue as the chat). Needs the HolmesGPT API key."""
         key = read_secret("holmes_api_key")
         given = self.headers.get("X-API-Key") or ""
         if not key or not hmac.compare_digest(given.encode(), key.encode()):
@@ -552,7 +537,7 @@ class Handler(BaseHTTPRequestHandler):
         inv_ip = str(body.pop("hydra_ip", "") or "").strip()[:64]
         loadtest = kind == "alert" and is_loadtest(str(body.pop("hydra_env", "") or ""))
         body.pop("stream", None)
-        # Keep's workflow asks asynchronously (hydra_async): "accepted" at once, so no Keep workflow place
+        # hydra-intake asks asynchronously (hydra_async): "accepted" at once, so nothing
         # waits for the AI; the report and the email are done here when the analysis ends (alert_notify.py)
         run_async = str(body.pop("hydra_async", "") or "") == "yes" and kind == "alert"
         info = report_info(body)
@@ -561,7 +546,7 @@ class Handler(BaseHTTPRequestHandler):
             return
         lt_name = str(body.get("hydra_alert") or "")
         if kind == "alert" and ai_paused():
-            # hydra ai pause: the alert is stored and shown (Keep, INCIDENTS), only not analysed
+            # hydra ai pause: the alert is stored and shown (INCIDENTS), only not analysed
             if run_async:
                 threading.Thread(target=finish, args=(info, 200, paused_answer(), True), name="hydra-ai-paused",
                                  daemon=True).start()
@@ -590,7 +575,7 @@ class Handler(BaseHTTPRequestHandler):
         st_skills: list[str] = []
         st_mem = ""
         if light:
-            # Light AI mode (tests): the short question with the light skill instead of Keep's long one;
+            # Light AI mode (tests): the short question with the light skill instead of the long one;
             # the history in a few lines, no skill catalog (light_mode.py)
             body.pop("hydra_alert", None)
             body["ask"] = light_question(info, inventory_index().card_line(inv_host, inv_ip),
@@ -792,7 +777,7 @@ class Handler(BaseHTTPRequestHandler):
             pass  # HolmesGPT left (the analysis was stopped)
 
     def _api_key_ok(self) -> bool:
-        """Internal calls (Keep, CLI): the HolmesGPT API key; sends 401 itself."""
+        """Internal calls (hydra-intake, CLI): the HolmesGPT API key; sends 401 itself."""
         key = read_secret("holmes_api_key")
         given = self.headers.get("X-API-Key") or ""
         if not key or not hmac.compare_digest(given.encode(), key.encode()):

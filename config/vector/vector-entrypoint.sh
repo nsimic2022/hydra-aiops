@@ -34,7 +34,7 @@ if ls /etc/hydra/trusted/*.crt /etc/hydra/trusted/*.pem >/dev/null 2>&1; then
 fi
 tr -d '\r\n' < /run/secrets/ch_writer_password > "${SECRETS_DIR}/clickhouse_writer_password"
 
-# Password for the internal inputs 8688/8689 (AI reports and alert states from Keep)
+# Password for the internal inputs 8688/8689 (AI reports from the portal, alert states from hydra-intake)
 if [ -s /run/secrets/vector_ingest_password ]; then
   tr -d '\r\n' < /run/secrets/vector_ingest_password > "${SECRETS_DIR}/ingest_password"
 else

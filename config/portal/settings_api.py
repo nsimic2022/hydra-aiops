@@ -1,5 +1,5 @@
 """Hydra portal — settings_api: Settings that are only viewed here (values from .env, no passwords), the backup card, the ready Zabbix
-media type 'Hydra Keep', and the skill editor card (Settings → Skills)."""
+media type 'Hydra', and the skill editor card (Settings → Skills)."""
 from __future__ import annotations
 
 import json
@@ -84,11 +84,11 @@ SETTINGS_GROUPS: list[dict[str, Any]] = [
 
 
 # -----------------------------------------------------------------------------
-# Zabbix: ready media type "Hydra Keep" to import (Alerts → Media types → Import)
+# Zabbix: ready media type "Hydra" to import (Alerts → Media types → Import)
 # -----------------------------------------------------------------------------
 # The file is made for THIS Hydra: the URL and API key are already in it, so nothing
 # has to be typed or pasted in Zabbix. That is why only administrators get it (it contains the key).
-ZBX_SCRIPT_PATH = ENV("HYDRA_ZABBIX_SCRIPT", "/hydra/zabbix/keep-webhook-mediatype.js")   # mounted ./config/zabbix
+ZBX_SCRIPT_PATH = ENV("HYDRA_ZABBIX_SCRIPT", "/hydra/zabbix/hydra-webhook-mediatype.js")   # mounted ./config/zabbix
 ZBX_PARAMS = [
     ("description", "{TRIGGER.DESCRIPTION}"), ("event_ack", "{EVENT.ACK.STATUS}"),
     ("hostIp", "{HOST.IP}"), ("hostName", "{HOST.NAME}"), ("HTTPProxy", ""),
@@ -101,32 +101,26 @@ ZBX_PARAMS = [
 ]
 
 
-def keep_webhook_url() -> str:
-    """The address Zabbix sends alerts to (Keep's webhook through Traefik)."""
-    return f"https://keep-api.{DOMAIN}/alerts/event/zabbix"
-
-
-def hydra_webhook_url() -> str:
-    """The direct webhook into INCIDENTS (the portal through Traefik; Zabbix IPs only)."""
-    return f"https://portal.{DOMAIN}/webhook/zabbix"
+def webhook_url() -> str:
+    """The address Zabbix sends alerts to (hydra-intake through Traefik; Zabbix IPs only)."""
+    return f"https://portal.{DOMAIN}/alerts/zabbix"
 
 
 def zabbix_mediatype_yaml() -> str:
-    """The ready Zabbix media type 'Hydra Keep' for this Hydra (URL and API key filled in, the webhook script)."""
+    """The ready Zabbix media type 'Hydra' for this Hydra (URL and API key filled in, the webhook script)."""
     def q(v: str) -> str:
         return "'" + v.replace("'", "''") + "'"
     with open(ZBX_SCRIPT_PATH, encoding="utf-8") as handle:
         script = handle.read().replace("\t", "  ").rstrip("\n")
-    params = ZBX_PARAMS + [("keepApiKey", read_secret("keep_zabbix_api_key")), ("keepApiUrl", keep_webhook_url()),
-                           ("hydraUrl", hydra_webhook_url())]
+    params = ZBX_PARAMS + [("hydraKey", read_secret("zabbix_webhook_key")), ("hydraUrl", webhook_url())]
     out = [
-        "# Hydra AIOps — Zabbix media type \"Hydra Keep\" for " + DOMAIN,
+        "# Hydra AIOps — Zabbix media type \"Hydra\" for " + DOMAIN,
         "# CONTAINS THE API KEY: import it, then delete this file.",
         "# Zabbix: Alerts -> Media types -> Import -> select this file -> Import",
         "zabbix_export:",
         "  version: '7.0'",
         "  media_types:",
-        "    - name: 'Hydra Keep'",
+        "    - name: 'Hydra'",
         "      type: WEBHOOK",
         "      parameters:",
     ]
@@ -138,7 +132,7 @@ def zabbix_mediatype_yaml() -> str:
     out += [("        " + line) if line else "" for line in script.split("\n")]
     out += [
         "      timeout: 10s",
-        "      description: " + q("Sends Zabbix problems and recoveries to Hydra AIOps (Keep). Only one HTTPS request; changes nothing."),
+        "      description: " + q("Sends Zabbix problems and recoveries to Hydra AIOps. Only one HTTPS request; changes nothing."),
         "      message_templates:",
         "        - event_source: TRIGGERS",
         "          operation_mode: PROBLEM",
@@ -180,8 +174,8 @@ def settings_view(admin: bool = False) -> dict[str, Any]:
         groups.append({"id": g["id"], "title": g["title"], "how": g["how"], "items": items,
                        "configured": configured})
     # HolmesGPT skills are shown in the AI / LLM card
-    webhook = {"url": keep_webhook_url(), "admin": admin,
-               "key_set": bool(read_secret("keep_zabbix_api_key")), "script": os.path.exists(ZBX_SCRIPT_PATH)}
+    webhook = {"url": webhook_url(), "admin": admin,
+               "key_set": bool(read_secret("zabbix_webhook_key")), "script": os.path.exists(ZBX_SCRIPT_PATH)}
     return {"read_only": True, "groups": groups, "skills": list_skills(), "webhook": webhook,
             "backup": backup_status()}
 

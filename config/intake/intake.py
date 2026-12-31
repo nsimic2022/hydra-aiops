@@ -1,4 +1,4 @@
-"""Hydra intake — receives Zabbix alerts and hands them on, in place of Keep.
+"""Hydra intake — receives the Zabbix alerts and hands them on.
 
 What it does with every message of the "Hydra" Zabbix media type (problem, update, recovery):
   1. checks the webhook key (Docker secret), answers 202 at once and keeps the message on disk
@@ -16,7 +16,7 @@ Only Python's standard library. The rows and the emails are built by the portal'
 (zabbix_events.py, alert_notify.py, mounted read-only), so the two never disagree.
 Read-only towards everything outside Hydra: it only receives, and writes to Vector and the portal.
 
-Commands (docker compose exec intake python3 /app/intake.py …):
+Commands (docker compose exec intake python /app/intake.py …):
   serve (default) · purge-loadtest (delete what is stored of load test alerts) · count-loadtest
 """
 from __future__ import annotations
@@ -45,7 +45,7 @@ GIVE_UP = float(ENV("INTAKE_ASK_GIVE_UP_MINUTES", "15") or 15) * 60
 ARCHIVE_GIVE_UP = 24 * 3600
 KEEP_DAYS = int(ENV("INTAKE_KEEP_DAYS", "30") or 30)
 MAX_BODY = 256 * 1024
-PATHS = ("/alerts/zabbix", "/alerts/event/zabbix", "/webhook/zabbix")   # the last two: media types made for Keep
+PATHS = ("/alerts/zabbix", "/alerts/event/zabbix", "/webhook/zabbix")   # the last two: older media types
 QUESTION = os.path.join(os.path.dirname(os.path.abspath(__file__)), "alert_question.txt")
 
 _DB_LOCK = threading.Lock()
@@ -81,12 +81,12 @@ def is_loadtest(host: str, environment: str) -> bool:
 
 
 def webhook_key() -> str:
-    """The key Zabbix sends (X-API-KEY); the old Keep key file until install.sh has renamed it."""
-    return read_secret("zabbix_webhook_key") or read_secret("keep_zabbix_api_key")
+    """The key Zabbix sends (X-API-KEY)."""
+    return read_secret("zabbix_webhook_key")
 
 
 # -----------------------------------------------------------------------------
-# The rule (what Keep's workflow "AI triage of Zabbix incidents" did)
+# The rule: which alerts go to the AI
 # -----------------------------------------------------------------------------
 def ai_floor() -> int:
     """Lowest Zabbix level the AI analyses (AI_MIN_SEVERITY: information … disaster; default warning)."""
@@ -95,7 +95,7 @@ def ai_floor() -> int:
 
 
 def level(row: dict[str, str]) -> int:
-    """The Zabbix level (0-5) of a row: the original name the media type sends, else Keep's severity."""
+    """The Zabbix level (0-5) of a row: the original name the media type sends, else the severity class."""
     name = row["zabbix_severity"].strip().lower()
     if name.isdigit():
         return min(5, int(name))
@@ -120,12 +120,14 @@ def info_of(p: dict[str, Any], row: dict[str, str]) -> dict[str, str]:
 
 
 class _Safe(dict):
+    """Values for the question; a placeholder with no value becomes empty."""
+
     def __missing__(self, key: str) -> str:
         return ""
 
 
 def ask_body(info: dict[str, str]) -> dict[str, str]:
-    """The portal's /internal/ask body, field for field what Keep's workflow sent."""
+    """The portal's /internal/ask body (the alert facts, hydra_r_* for the report, the question)."""
     with open(QUESTION, encoding="utf-8") as fh:
         question = fh.read().format_map(_Safe(info))
     body = {"hydra_dedup": info["host"], "hydra_event": info["event"], "hydra_host": info["host"],

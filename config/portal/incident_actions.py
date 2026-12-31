@@ -1,4 +1,4 @@
-"""Hydra portal — incident_actions: Manual actions on an incident: Re-analyze (the same question as Keep's), Stop, Dismiss (Hydra only; Zabbix
+"""Hydra portal — incident_actions: Manual actions on an incident: Re-analyze (the same question as hydra-intake's), Stop, Dismiss (Hydra only; Zabbix
 is not changed), and the details the chat commands inc / an show."""
 from __future__ import annotations
 
@@ -6,8 +6,6 @@ import base64
 import glob
 import json
 import os
-import re
-import textwrap
 import threading
 import time
 import urllib.error
@@ -65,35 +63,28 @@ from skills_api import (
 # -----------------------------------------------------------------------------
 # Manual actions on an incident: re-analyze, stop, dismiss, details (chat "inc", "an")
 # -----------------------------------------------------------------------------
-KEEP_WF_TRIAGE = ENV("HYDRA_KEEP_WORKFLOWS", "/hydra/keep-workflows") + "/ai_incident_triage.yaml"
-_MUSTACHE = re.compile(r"\{\{\{?\s*alert\.(\w+)\s*\}?\}\}")
+ALERT_QUESTION = ENV("HYDRA_ALERT_QUESTION", "/hydra/intake/alert_question.txt")
+
+
+class _Blank(dict):
+    """Values for the question; a placeholder with no value becomes empty."""
+
+    def __missing__(self, key: str) -> str:
+        return ""
 
 
 def alert_prompt(d: dict[str, Any]) -> str:
-    """The SAME question Keep asks (read from the Keep workflow, one source), filled in for this event."""
-    lines: list[str] = []
+    """The SAME question hydra-intake asks (config/intake/alert_question.txt, one source), filled in for this event."""
     try:
-        with open(KEEP_WF_TRIAGE, encoding="utf-8") as fh:
-            src = fh.read().splitlines()
-        for n, line in enumerate(src):
-            if line.strip() == "ask: |":
-                ind = len(line) - len(line.lstrip())
-                for nxt in src[n + 1:]:
-                    if nxt.strip() and len(nxt) - len(nxt.lstrip()) <= ind:
-                        break
-                    lines.append(nxt)
-                break
+        with open(ALERT_QUESTION, encoding="utf-8") as fh:
+            body = fh.read().strip()
     except OSError:
-        pass
-    if not lines:
-        lines = ["Investigate this Zabbix alert (read-only) and find the most likely root cause:",
-                 "- Alert name: {{{ alert.name }}}", "- Host: {{ alert.hostname }} ({{ alert.ip_address }})",
-                 "- Severity: {{ alert.zabbixSeverity }}", "- Zabbix event ID: {{ alert.id }}"]
-    body = textwrap.dedent("\n".join(lines)).strip()
-    values = {"name": d.get("name", ""), "hostname": d.get("host", ""), "ip_address": d.get("ip", ""),
-              "zabbixSeverity": d.get("severity", ""), "lastReceived": d.get("first", ""), "id": d.get("id", ""),
-              "triggerId": d.get("trigger", ""), "environment": d.get("env", ""), "description": "", "message": ""}
-    return _MUSTACHE.sub(lambda m: str(values.get(m.group(1), "")), body)
+        body = ("Investigate this Zabbix alert (read-only) and find the most likely root cause:\n"
+                "- Alert name: {name}\n- Host: {host} ({ip})\n- Severity: {severity}\n- Zabbix event ID: {event}")
+    values = {"name": d.get("name", ""), "host": d.get("host", ""), "ip": d.get("ip", ""),
+              "severity": d.get("severity", ""), "time": d.get("first", ""), "event": d.get("id", ""),
+              "trigger": d.get("trigger", ""), "environment": d.get("env", ""), "description": "", "message": ""}
+    return body.format_map(_Blank(values))
 
 
 def incident_details(event: str) -> dict[str, Any] | None:
@@ -115,14 +106,14 @@ def incident_details(event: str) -> dict[str, Any] | None:
 
 
 def _archive_report(d: dict[str, Any], res: dict[str, Any], who: str) -> None:
-    """A manual analysis goes to hydra.ai_reports exactly like Keep's (Vector, internal port, password)."""
+    """A manual analysis goes to hydra.ai_reports like every other report (Vector, internal port, password)."""
     calls = "".join(f"{t.get('tool_name', '')} — {t.get('description', '')}\n" for t in res.get("tool_calls") or [])
     body = {"alert_fingerprint": "", "alert_name": d["name"], "alert_source": "zabbix", "zabbix_event_id": d["id"],
             "zabbix_trigger_id": d["trigger"], "host": d["host"], "host_ip": d["ip"], "severity": d["severity"],
             "environment": d["env"], "alert_started_at": d["first"], "alert_description": "",
             "ai_analysis": res.get("analysis", ""), "ai_model": ENV("AI_LLM_MODEL", ""), "ai_tool_calls": calls,
             "notified_to": f"manual re-analysis by {who}"}
-    auth = base64.b64encode(f"keep:{read_secret('vector_ingest_password')}".encode()).decode()
+    auth = base64.b64encode(f"hydra:{read_secret('vector_ingest_password')}".encode()).decode()
     req = urllib.request.Request(ENV("VECTOR_REPORTS_URL", "http://vector:8688/"), data=json.dumps(body, ensure_ascii=False).encode(),
                                  headers={"Content-Type": "application/json", "Authorization": f"Basic {auth}"})
     with urllib.request.urlopen(req, timeout=30) as resp:
@@ -130,7 +121,7 @@ def _archive_report(d: dict[str, Any], res: dict[str, Any], who: str) -> None:
 
 
 def reanalyze(event: str, who: str, skill: str = "") -> dict[str, Any]:
-    """Re-analyze: the same question as Keep's, put into the AI queue; the answer is archived like Keep's."""
+    """Re-analyze: the same question as hydra-intake's, put into the AI queue; the answer is archived."""
     with _ASK_LOCK:
         if any(i.get("event") == event for i in _ASK_INFO.values()):
             return {"ok": False, "msg": f"event {event} is already being analyzed or waiting"}

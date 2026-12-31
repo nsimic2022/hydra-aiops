@@ -36,7 +36,7 @@ about an alert, rule matching, the background loop). HolmesGPT mounts `runtime/s
 ## How it talks to the rest
 
 ```
-Keep alert ─► portal: alert_facts(host, ip, event, name)
+Zabbix alert ─► intake ─► portal: alert_facts(host, ip, event, name)
                  ├─ Zabbix (read-only): host groups, templates, tags of the host
                  └─ inventory: role, OS, cluster, application
               skill_hint(facts) ─► "## Skills for this alert" in the AI question

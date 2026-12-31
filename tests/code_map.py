@@ -27,15 +27,14 @@ CONFIG = {
     "clickhouse": "Schema: logs, alerts, AI reports, ratings, inventory, vectors, the pattern view; accounts and grants",
     "intake": "hydra-intake: receives the Zabbix alerts, keeps them on disk, archives them and asks the portal for the AI analysis",
     "holmes": "HolmesGPT: model settings, the read-only tools (Zabbix, NetBox, ClickHouse, K8s) and the skills",
-    "keep": "Keep: the workflows (AI triage through the portal, archive of alert states) and its start script",
     "llm": "The optional local AI server (vLLM or Ollama) settings",
     "netbox": "The optional local NetBox settings",
     "portal": "The Hydra portal (this map, above): Python standard library only, static/ and the built UI",
-    "postgres": "PostgreSQL: databases and users for Keep, NetBox, Superset, Authelia",
+    "postgres": "PostgreSQL: databases and users for NetBox, Superset, Authelia",
     "superset": "Superset: sign-in through Authelia, the ClickHouse connection and the dashboards",
     "traefik": "Traefik: the only HTTPS entry, routes, Authelia in front of every tool, security headers, TLS",
     "vector": "Vector: syslog / JSON in, noise filter, sender allowlist and rate limit, batches into ClickHouse, SIEM copy",
-    "zabbix": "The Zabbix webhook script for the 'Hydra Keep' media type",
+    "zabbix": "The Zabbix webhook script for the 'Hydra' media type",
 }
 SCRIPTS = ["install.sh", "hydra", "lib/common.sh", "lib/tunnel_client.py", "diag.sh", "testlinks.sh", "backup.sh", "paste/cmd.sh", "tests/run.sh"]
 NONE = "(no description)"
@@ -88,10 +87,10 @@ def main() -> int:
              "  http_app.py        GET_ROUTES / POST_ROUTES: path → method; role and Origin checks; static files",
              "  core.py            settings, secrets, ClickHouse with {name:Type} parameters, roles, snapshot()",
              "  checks.py          every REFRESH_SECONDS: component checks + incidents → snapshot() → /api/status",
-             "  ai_queue.py        every AI question waits here for a HolmesGPT slot (chat, Keep alert, Re-analyze)",
-             "  holmes.py          HolmesGPT stream → steps, progress, answer; one analysis per host for Keep alerts",
+             "  ai_queue.py        every AI question waits here for a HolmesGPT slot (chat, Zabbix alert, Re-analyze)",
+             "  holmes.py          HolmesGPT stream → steps, progress, answer; one analysis per host for Zabbix alerts",
              "  memory / skills_api / inventory_api   add earlier cases, matching skills and the inventory to an alert question",
-             "Keep ──/internal/ask (API key)──► portal ──► HolmesGPT ──► LLM;  Zabbix ◄──*.get only── zabbix_sync.py",
+             "Zabbix ──webhook──► intake ──/internal/ask (API key)──► portal ──► HolmesGPT ──► LLM;  Zabbix ◄──*.get only── zabbix_sync.py",
              "```", "",
              "## 2. Portal files", "", "| File | Lines | What it does | Uses | Used by |", "|---|---|---|---|---|"]
     for m in ORDER:
@@ -108,7 +107,7 @@ def main() -> int:
         if isinstance(n, ast.AnnAssign) and isinstance(n.target, ast.Name) and n.target.id.endswith("_ROUTES"):
             tables[n.target.id] = ast.literal_eval(n.value)
     lines += ["", "## 3. HTTP routes", "",
-              "Every route of the portal (`http_app.py`). `/internal/*` need the HolmesGPT API key (Keep, `hydra` commands);",
+              "Every route of the portal (`http_app.py`). `/internal/*` need the HolmesGPT API key (hydra-intake, `hydra` commands);",
               "Authelia also blocks them from browsers. Super-admin paths are checked by Authelia and again here.", "",
               "| Method | Path | Answered by | What it does |", "|---|---|---|---|"]
     for method, key in (("GET", "GET_ROUTES"), ("POST", "POST_ROUTES")):

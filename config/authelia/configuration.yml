@@ -78,7 +78,7 @@ authentication_backend:
 access_control:
   default_policy: 'deny'
   rules:
-    # Keep -> portal only (inside Docker); never from a browser
+    # hydra-intake -> portal only (inside Docker); never from a browser
     - domain: 'portal.{{ env "HYDRA_DOMAIN" }}'
       resources:
         - '^/+internal.*$'
@@ -107,7 +107,6 @@ access_control:
     # Two-factor (TOTP) is set with HYDRA_2FA in .env: off | admin | all (hydra update).
     - domain:
         - 'portal.{{ env "HYDRA_DOMAIN" }}'
-        - 'keep.{{ env "HYDRA_DOMAIN" }}'
         - 'netbox.{{ env "HYDRA_DOMAIN" }}'
         - 'superset.{{ env "HYDRA_DOMAIN" }}'
       subject:

@@ -1,12 +1,9 @@
-"""Hydra portal — alert_notify: the report and the email of a Keep alert, once its AI analysis is done.
+"""Hydra portal — alert_notify: the report and the email of a Zabbix alert, once its AI analysis is done.
 
-Keep's AI workflow hands an alert to the portal and gets "accepted" at once (hydra_async), so
-none of Keep's 4 workflow places waits for the AI. The analysis runs in the portal's AI queue;
-when it ends, this module does what Keep's workflow used to do after the analysis:
-  * archives the report in hydra.ai_reports (Vector 8688, the same fields as before);
-  * emails it to the L2/L3 list (MAIL_TO), or for load test hosts to LOADTEST_EMAIL only;
-  * when the analysis failed: the "AI analysis FAILED" email with the alert alone.
-The texts are the same as Keep's templates, so the team sees no difference.
+hydra-intake hands an alert to the portal and gets "accepted" at once (hydra_async), so nothing waits
+for the AI. The analysis runs in the portal's AI queue; when it ends, this module archives the report
+in hydra.ai_reports (Vector 8688) and emails it (or "AI analysis FAILED") to MAIL_TO (load test:
+LOADTEST_EMAIL). hydra-intake uses the same message() and send_email() for its own FAILED email.
 """
 from __future__ import annotations
 
@@ -24,12 +21,12 @@ from core import ENV, read_secret
 # The answer Hydra gives when Zabbix closed the problem while the AI was still working (holmes.py)
 _CLOSED = re.compile(r"_?AI analysis (stopped|skipped):")
 
-# The fields Keep's workflow sends with an asynchronous question (flat: Keep renders every value)
+# The fields hydra-intake sends with an asynchronous question (flat strings)
 FIELDS = ("name", "host", "ip", "severity", "time", "event", "trigger", "environment", "description", "fingerprint")
 
 
 def report_info(body: dict[str, Any]) -> dict[str, str]:
-    """Takes the hydra_r_* fields out of Keep's question (they must not reach HolmesGPT)."""
+    """Takes the hydra_r_* fields out of the question (they must not reach HolmesGPT)."""
     return {f: str(body.pop(f"hydra_r_{f}", "") or "")[:4000] for f in FIELDS}
 
 
@@ -40,7 +37,7 @@ def recipients(loadtest: bool) -> list[str]:
 
 
 def archive(info: dict[str, str], result: dict[str, Any], loadtest: bool) -> None:
-    """The report into hydra.ai_reports, with the same fields Keep's archive action used."""
+    """The report into hydra.ai_reports."""
     calls = "".join(f"{t.get('tool_name', '')} — {t.get('description', '')}\n" for t in result.get("tool_calls") or [])
     body = {"alert_fingerprint": info["fingerprint"], "alert_name": info["name"], "alert_source": "zabbix",
             "zabbix_event_id": info["event"], "zabbix_trigger_id": info["trigger"], "host": info["host"],
@@ -48,7 +45,7 @@ def archive(info: dict[str, str], result: dict[str, Any], loadtest: bool) -> Non
             "alert_started_at": info["time"], "alert_description": info["description"],
             "ai_analysis": str(result.get("analysis") or ""), "ai_model": _model(), "ai_tool_calls": calls,
             "notified_to": ",".join(recipients(loadtest))}
-    auth = base64.b64encode(f"keep:{read_secret('vector_ingest_password')}".encode()).decode()
+    auth = base64.b64encode(f"hydra:{read_secret('vector_ingest_password')}".encode()).decode()
     req = urllib.request.Request(ENV("VECTOR_REPORTS_URL", "http://vector:8688/"),
                                  data=json.dumps(body, ensure_ascii=False).encode(),
                                  headers={"Content-Type": "application/json", "Authorization": f"Basic {auth}"})
@@ -104,7 +101,7 @@ def message(info: dict[str, str], result: dict[str, Any] | None, loadtest: bool)
 
 
 def send_email(to: list[str], subject: str, text: str) -> None:
-    """One email with Hydra's SMTP settings (the same ones Keep uses); nothing when SMTP is not set up."""
+    """One email with Hydra's SMTP settings; nothing when SMTP is not set up."""
     host = ENV("SMTP_HOST", "")
     if not host or not to:
         return

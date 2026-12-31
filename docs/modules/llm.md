@@ -67,7 +67,7 @@ tests and demos, `hydra ai light on` keeps the **whole flow** (alert → INCIDEN
 
 | | Full (default) | Light (`AI_LIGHT=on`) |
 |---|---|---|
-| Question | Keep's question + inventory + skills + memory + host history | alert facts, one inventory line, host history (a few lines), the **light skill** |
+| Question | the alert question (`config/intake/alert_question.txt`) + inventory + skills + memory + host history | alert facts, one inventory line, host history (a few lines), the **light skill** |
 | Fixed part from HolmesGPT | ~9000 tokens | ~1000 tokens (intro only, no skill catalog, no guidelines) |
 | Tools | Zabbix, NetBox, ClickHouse, Kubernetes, skills, planning | Zabbix and ClickHouse only |
 | Model calls | `AI_MAX_STEPS` (15–30) | `AI_LIGHT_STEPS` (3 = two lookups + the answer) |

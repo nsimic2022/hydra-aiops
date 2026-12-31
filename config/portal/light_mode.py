@@ -6,7 +6,7 @@ same (alert → INCIDENTS → AI → report, email); only the analysis is short:
 
 * HolmesGPT (holmes-entrypoint.sh) keeps only the Zabbix and ClickHouse tools, cuts every tool answer and
   allows at most AI_LIGHT_STEPS model calls;
-* the portal replaces Keep's long question with this short one: the alert facts, one inventory line, the
+* the portal replaces the long alert question with this short one: the alert facts, one inventory line, the
   host's history in a few lines (host_history.py: repeats, flapping, the earlier conclusion, other hosts
   at the same time) and the light skill (at most two tool calls, a three-part answer). The skill catalog
   and the longer memory section are left out.
@@ -66,7 +66,7 @@ Verdict: conclusive or nonconclusive (last line)"""
 
 
 def light_question(fields: dict[str, Any], inventory_line: str = "", history: str = "") -> str:
-    """The short alert question (instead of Keep's long one): the alert facts, the host's history
+    """The short alert question (instead of the long one): the alert facts, the host's history
     (host_history.py, compact) and the light skill."""
     host = _clean(fields.get("host"), 255)
     event = _clean(fields.get("event"), 32)

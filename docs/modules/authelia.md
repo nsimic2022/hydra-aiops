@@ -10,7 +10,7 @@ Users. It knows the user's **groups** and decides who may open what:
 
 | Group (`.env`) | Default | May |
 |---|---|---|
-| `LDAP_USERS_GROUP` | `Hydra-Users` | the portal, Keep, Superset, NetBox |
+| `LDAP_USERS_GROUP` | `Hydra-Users` | the portal, Superset, NetBox |
 | `LDAP_ADMINS_GROUP` | `Hydra-Admins` | the above + Settings and the admin tasks |
 | `HYDRA_SUPERADMINS_GROUP` | `Hydra-SuperAdmins` | the above + the portal's Settings, Users, inventory import and downloads (the media type with the API key) |
 
@@ -43,7 +43,7 @@ Users. It knows the user's **groups** and decides who may open what:
 * **Admin paths are protected twice.** Authelia allows `/settings`, `/api/settings*`, `/api/users*`,
   `/api/inventory*` and `/downloads/*` only to super admins (with 2FA when `HYDRA_2FA` is `admin` or `all`), and
   the portal checks the role again.
-* **`/internal/*` is denied for browsers.** Those paths are only for Keep and `hydra` commands, with the API key.
+* **`/internal/*` is denied for browsers.** Those paths are only for hydra-intake and `hydra` commands, with the API key.
 * **Passwords are changed in AD**, not in Hydra (`password_reset: disable`). Local accounts get a one-time password
   from the portal.
 * **The session** ends after 1 hour without activity.

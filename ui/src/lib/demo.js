@@ -11,9 +11,9 @@ export function demoStatus() {
   return {
     overall: "warn", problems: 1, age_s: 2, domain: "hydra.example.lan",
     k8s_enabled: true, siem_enabled: false, netbox_mode: "local", model: "Qwen/Qwen3.6-35B-A3B",
-    urls: { zabbix: "#", keep: "#", netbox: "#", superset: "#" },
+    urls: { zabbix: "#", netbox: "#", superset: "#" },
     services: {
-      zabbix: svc("ok", "Zabbix 7.0.2", 18), keep: svc("ok", "API running", 9), intake: svc("ok", "receiving", 3), holmes: svc("ok", "ready", 4),
+      zabbix: svc("ok", "Zabbix 7.0.2", 18), intake: svc("ok", "receiving", 3), holmes: svc("ok", "ready", 4),
       vllm: svc("ok", "Qwen3.6-35B-A3B", 41), email: svc("ok", "SMTP reachable", 3), netbox: svc("ok", "local NetBox", 12),
       k8s: svc("ok", "read-only access"), devices: svc("ok", "340 logs/min"), vector: svc("ok", "receiving logs", 1),
       clickhouse: svc("ok", "22 ms query", 6), superset: svc("ok", "running", 15), authelia: svc("ok", "SSO running", 3),

@@ -26,8 +26,8 @@ from unusual import (
 # with the newest HolmesGPT analysis for the same Zabbix event. Most severe and newest first.
 #
 # The level is shown with the Zabbix name (disaster, high, average, warning, information,
-# not classified). Keep merges Average and Warning, so the zabbix_severity column is used
-# (sent by the Hydra webhook); for older records the level is derived from the Keep level.
+# not classified). The severity class merges Average and Warning, so the zabbix_severity column
+# is used (sent by the Hydra webhook); for older records the level is derived from the class.
 _SEV_EXPR = """multiIf(
     lower(zs) IN ('disaster', 'high', 'average', 'warning', 'information', 'not classified'), lower(zs),
     ks = 'critical', 'disaster', ks = 'high', 'high', ks = 'warning', 'warning',

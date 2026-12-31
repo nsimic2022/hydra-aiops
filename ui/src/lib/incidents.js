@@ -136,7 +136,7 @@ export function skillFor(x) {
   return "";
 }
 
-/** The first message of an incident chat: what Keep asked HolmesGPT automatically */
+/** The first message of an incident chat: what Hydra asked HolmesGPT automatically */
 export function autoQuestion(x) {
   if (x.kind === "silent") {
     return { skills: [], text: `Log source check (Hydra)\n${x.host}${x.host_ip ? ` (${x.host_ip})` : ""} sent logs regularly, ` +

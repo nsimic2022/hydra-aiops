@@ -7,7 +7,6 @@
 #  Addresses (example HYDRA_DOMAIN=hydra.example.lan):
 #    https://portal.hydra.example.lan    → Hydra portal (incidents, AI chat, system map)
 #    https://auth.hydra.example.lan      → Authelia (sign-in)
-#    https://keep.hydra.example.lan      → Keep UI
 #    https://netbox.hydra.example.lan    → NetBox (only if NETBOX_MODE=local)
 #    https://superset.hydra.example.lan  → Superset
 #    https://portal.hydra.example.lan/alerts/zabbix        → receiving the Zabbix webhook (hydra-intake)
@@ -35,14 +34,6 @@ http:
       service: portal
       tls: {}
 
-    # --- Keep UI --------------------------------------------------------------
-    keep:
-      rule: "Host(`keep.{{ $domain }}`)"
-      entryPoints: [websecure]
-      middlewares: [strip-identity-headers, authelia, security-headers]
-      service: keep-ui
-      tls: {}
-
     # --- hydra-intake: ONLY receiving the Zabbix webhook ----------------------
     # No SSO (Zabbix is not a user), but:
     #   1) only the IPs of the Zabbix server/proxies are allowed (ipAllowList)
@@ -51,7 +42,7 @@ http:
     #   4) Remote-* headers are removed so nobody can fake an identity
     # Three addresses lead to it, so every Zabbix media type keeps working unchanged:
     #   https://portal.<domain>/alerts/zabbix         (the media type's address from now on)
-    #   https://keep-api.<domain>/alerts/event/zabbix (media types made for Keep)
+    #   https://keep-api.<domain>/alerts/event/zabbix (older media types; Keep itself is gone)
     #   https://portal.<domain>/webhook/zabbix        (their second, "direct" address)
     # A message that comes in twice (both addresses of an old media type) is kept once.
     zabbix-webhook:
@@ -61,7 +52,7 @@ http:
       middlewares: [strip-identity-headers, zabbix-only, webhook-ratelimit, security-headers]
       service: intake
       tls: {}
-    keep-zabbix-webhook:
+    legacy-zabbix-webhook:
       rule: "Host(`keep-api.{{ $domain }}`) && PathPrefix(`/alerts/event/zabbix`) && Method(`POST`)"
       entryPoints: [websecure]
       middlewares: [strip-identity-headers, zabbix-only, webhook-ratelimit, security-headers]
@@ -157,14 +148,6 @@ http:
       loadBalancer:
         servers:
           - url: "http://portal:8080"
-    keep-ui:
-      loadBalancer:
-        servers:
-          - url: "http://keep-ui:3000"
-    keep-api:
-      loadBalancer:
-        servers:
-          - url: "http://keep-api:8080"
     intake:
       loadBalancer:
         servers:

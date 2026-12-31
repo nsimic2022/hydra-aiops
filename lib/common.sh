@@ -39,7 +39,7 @@ hydra_ch_sql() {
       2>"$([[ "${how}" == "strict" ]] && echo /dev/null || echo /dev/stdout)"
 }
 
-# AI investigations (portal chat, Keep alerts, hydra test links --ai), through the portal:
+# AI investigations (portal chat, Zabbix alerts, hydra test links --ai), through the portal:
 #   hydra_ai DIR list               → lines "state|kind|what|seconds|detail"
 #   hydra_ai DIR stop "REASON"      → stops them all (the model is free at once); same lines
 # Returns 1 when the portal is not running (or is an older version without this endpoint).

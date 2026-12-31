@@ -89,7 +89,7 @@ the LOGS summary and the Drain3 Settings card.
 
 **golden** — the portal's behaviour, recorded: a walk through every route (GET and POST, as a super admin
 and as a user) on a real ClickHouse with fixed rows, and what the portal sends to Zabbix, HolmesGPT
-(the full alert question with inventory, skills and memory), Keep and Vector — against fake servers.
+(the full alert question with inventory, skills and memory), hydra-intake and Vector — against fake servers.
 The answers are stored in `tests/golden/portal_api.json`; times, random ports and generated passwords
 are replaced by placeholders, everything else must stay exactly the same. A code cleanup or split that
 changes any answer fails here. After a **deliberate** change, record again and review the diff in git:

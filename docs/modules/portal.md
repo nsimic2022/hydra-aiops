@@ -14,12 +14,11 @@ The portal is the Hydra page and the small service behind it. It shows:
 
 Behind the page it also does the following:
 
-* It runs **the AI queue**. Every question to HolmesGPT waits there: chat, Keep alert, Re-analyze, test.
-* It is the **door Keep uses** to hand over an alert for analysis (`POST /internal/ask`). Keep's question is
-  asynchronous: the portal answers "accepted" at once, runs the analysis in its AI queue and then archives the report
-  and emails it itself (`alert_notify.py`).
-* It takes the **direct Zabbix webhook** (`POST /webhook/zabbix`, `zabbix_events.py`): every alert reaches INCIDENTS
-  in 1–2 seconds, whatever Keep is doing.
+* It runs **the AI queue**. Every question to HolmesGPT waits there: chat, Zabbix alert, Re-analyze, test.
+* It is the **door hydra-intake uses** to hand over an alert for analysis (`POST /internal/ask`,
+  [intake.md](intake.md)). The question is asynchronous: the portal answers "accepted" at once, runs the analysis in
+  its AI queue and then archives the report and emails it itself (`alert_notify.py`).
+* It builds the **alert_events row** of a Zabbix message (`zabbix_events.py`), for hydra-intake and the sync.
 * It adds **earlier cases, skills and the inventory** to every alert question.
 * It **checks every component** every 10 seconds, read-only, for the map and the tiles.
 * It keeps **Hydra in step with Zabbix**: a read-only sync of problems the webhook missed.
@@ -38,8 +37,8 @@ Behind the page it also does the following:
 | Port | 8080 inside Docker only; reached through Traefik (`portal.<domain>`) |
 | Networks | `hydra_edge`, `hydra_data` |
 | Writes to | `runtime/portal` (Drain3 settings), `runtime/skills` (edited skills), `runtime/authelia/users.yml` (local users, below the marker only) |
-| Reads | `runtime/backup` (backup card), `config/zabbix` (media type), `config/keep/workflows`, `config/holmes/skills`, `certs/trusted`, `runtime/loadtest` + `loadtest/` (load test report) |
-| Secrets | `ch_ro_password`, `ch_rating_password`, `holmes_api_key`, `zabbix_api_token`, `keep_zabbix_api_key`, `vector_ingest_password`, `llm_api_key`, `ai_cloud_key` |
+| Reads | `runtime/backup` (backup card), `config/zabbix` (media type), `config/intake` (the alert question for Re-analyze), `config/holmes/skills`, `certs/trusted`, `runtime/loadtest` + `loadtest/` (load test report) |
+| Secrets | `ch_ro_password`, `ch_rating_password`, `holmes_api_key`, `zabbix_api_token`, `zabbix_webhook_key`, `vector_ingest_password`, `llm_api_key`, `ai_cloud_key` |
 
 ### Inside: 22 files with one job each
 
@@ -58,7 +57,7 @@ groups:
 | Inventory | `inventory_api.py`, `inventory.py` | RVTools / CSV import and the in-memory index ([inventory.md](inventory.md)) |
 | Logs | `unusual.py`, `log_anomaly.py`, `logs_api.py` | Drain3 check, findings, LOGS tab ([unusual-logs.md](unusual-logs.md)) |
 | Zabbix | `zabbix_sync.py` | read-only sync of missed problems, resolutions, ACK and suppress ([zabbix.md](zabbix.md)) |
-| Zabbix | `zabbix_events.py` | the direct webhook: a Zabbix message → one `hydra.alert_events` row, mapped as Keep maps it |
+| Zabbix | `zabbix_events.py` | a Zabbix message → one `hydra.alert_events` row (used by hydra-intake and the sync) |
 | AI reports | `alert_notify.py` | after an asynchronous analysis: report into `hydra.ai_reports`, the L2/L3 email (or the FAILED email) |
 | Admin | `users.py`, `settings_api.py` | local accounts in Authelia's `users.yml`; Settings cards |
 | Test phase | `loadtest_gate.py`, `llm_relay.py` | per-kind AI limit in a load test; cloud AI relay |
@@ -72,7 +71,7 @@ module that owns a name, not the facade (checked by a static test).
 | Loop | Every | What |
 |---|---|---|
 | `refresher` | 10 s | the status round (`checks.collect`); another server is checked at most once a minute while it is ok |
-| `zabbix-sync` | `ZABBIX_SYNC_MINUTES` (1) | reads open problems with the read-only token; writes what the webhooks missed straight into INCIDENTS, and new problems also to Keep |
+| `zabbix-sync` | `ZABBIX_SYNC_MINUTES` (1) | reads open problems with the read-only token; writes what the webhook missed straight into INCIDENTS; new problems go to hydra-intake |
 | `inventory` | 10 min (and right after an import) | loads the inventory index from ClickHouse |
 | `skills` | 1 min | keeps the active skills folder HolmesGPT reads in step with the standard skills and the editor |
 | `unusual-logs` | `LOG_ANOMALY_EVERY_MIN` | the Drain3 check on `hydra.log_patterns_hourly` |
@@ -83,8 +82,7 @@ module that owns a name, not the facade (checked by a static test).
 | Direction | Peer | How | Auth |
 |---|---|---|---|
 | in | Browser (through Traefik) | HTTPS → HTTP 8080 | Authelia headers `Remote-User`, `Remote-Groups`; POSTs also need the portal's own Origin |
-| in | Keep | `POST /internal/ask` | `X-API-Key` = `holmes_api_key` |
-| in | Zabbix (through Traefik) | `POST /webhook/zabbix` | `X-API-KEY` = `keep_zabbix_api_key`, Zabbix IP allowlist |
+| in | hydra-intake | `POST /internal/ask` | `X-API-Key` = `holmes_api_key` |
 | out | Vector | HTTP 8688 (reports), 8689 (alert states) | basic auth `keep:<vector_ingest_password>` |
 | out | SMTP | `SMTP_HOST:SMTP_PORT` | `SMTP_USER` + `smtp_password` |
 | in | HolmesGPT *(cloud AI on)* | `/internal/llm/v1/*` | `Authorization: Bearer <holmes_api_key>` |
@@ -92,8 +90,8 @@ module that owns a name, not the facade (checked by a static test).
 | out | HolmesGPT | `POST /api/chat` (SSE) | `X-API-Key` |
 | out | ClickHouse | HTTP 8123/8443 | `hydra_ro` (read), `hydra_rating` (ratings, dismissals, inventory, vectors) |
 | out | Zabbix | JSON-RPC | `zabbix_api_token` (`*.get` only) |
-| out | Keep | `POST /alerts/event/zabbix` | `keep_zabbix_api_key` (sync only) |
-| out | Vector 8688 | HTTP | `vector_ingest_password` (Re-analyze archives its report like Keep) |
+| out | hydra-intake | `POST /alerts/zabbix` | `zabbix_webhook_key` (sync only) |
+| out | Vector 8688 | HTTP | `vector_ingest_password` (every AI report) |
 | out | embedding model | HTTP | none |
 | out | cloud LLM *(test only)* | HTTPS | `ai_cloud_key` |
 | out | every component | HTTP/TCP probes | none (status only) |
@@ -157,6 +155,6 @@ The usual problems are in [TROUBLESHOOTING.md](../TROUBLESHOOTING.md):
 |---|---|
 | security | unprivileged, read-only container; roles; Origin; keys in constant time; SQL parameters; CSP; every answer has the security headers; bad input is refused without a crash |
 | logic | Drain3 settings and detection, semantic vectors, memory, skill rules and versions, inventory parsing, attacks (billion laughs, XXE, zip bomb, `users.yml` injection, ReDoS), the INCIDENTS "cannot read" message, cloud relay, SMTP test script |
-| golden | every route on a real ClickHouse with fake Zabbix, HolmesGPT, Keep, Vector and embeddings; the answers must stay identical (`tests/golden/portal_api.json`). This is where the AI queue, the Zabbix sync and the admin routes are covered |
+| golden | every route on a real ClickHouse with fake Zabbix, HolmesGPT, Vector and embeddings; the answers must stay identical (`tests/golden/portal_api.json`). This is where the AI queue, the Zabbix sync and the admin routes are covered |
 | integration | schema, the accounts' rights, unusual logs, memory and semantic memory, the portal end to end on a real ClickHouse |
 | static | code map up to date; every function has a docstring; every route is in the golden walk; tests do not patch the facade |

@@ -42,7 +42,7 @@ notes still help most: they tell right from wrong. The memory is only a hint; Ho
 ```
 INCIDENTS ★ ─► POST rating ─► portal ─► hydra.ai_ratings (hydra_rating)
 semantic-memory loop (2 min, every new analysis) ─► embedding model ─► hydra.case_vectors (hydra_rating)
-Keep alert ─► portal: host_history.facts(event, host, name) (hydra_ro: alert_events, ai_reports)
+Zabbix alert ─► intake ─► portal: host_history.facts(event, host, name) (hydra_ro: alert_events, ai_reports)
               ─► portal: memory_for(event, host, name)
                 ├─ same name: earlier reports, rated or not (hydra_ro)
                 └─ similar meaning: cosineDistance on case_vectors ≥ AI_MEMORY_MIN_SIMILARITY

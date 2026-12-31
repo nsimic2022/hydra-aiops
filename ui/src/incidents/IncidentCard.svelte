@@ -37,7 +37,7 @@
     x.kind === "logx" ? null : ["repeat", "Occurrences:", occ > 1 ? `${occ} in 30 days` : "1 (first time in 30 days)", occ > 1 ? "warn" : ""],
     ["group", "Environment:", x.environment || "—"],
     x.inv ? ["network", "Runs on:", x.inv, "wrap"] : null,
-    open ? ["network", "Source:", silent ? "Hydra (Vector → ClickHouse)" : "Zabbix → Keep"] : null,
+    open ? ["network", "Source:", silent ? "Hydra (Vector → ClickHouse)" : "Zabbix → Hydra"] : null,
   ].filter(Boolean));
 
   // the chat of this incident; rebuilt when the analysis arrives (or is new) and nobody has asked anything yet

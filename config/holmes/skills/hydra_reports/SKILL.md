@@ -20,7 +20,7 @@ description: "Reports from the Hydra archive (ClickHouse) — daily/weekly alert
 ## Tables (database `hydra`)
 - `alert_events` — every Zabbix event: `event_time`, `zabbix_event_id`,
   `zabbix_trigger_id`, `alert_name`, `host`, `host_ip`, `severity`
-  (Keep level), `zabbix_severity` (Zabbix level), `status` (`firing`/`resolved`),
+  (severity class: low, info, warning, high, critical), `zabbix_severity` (Zabbix level), `status` (`firing`/`resolved`),
   `environment`.
 - `ai_reports` — HolmesGPT analyses: `created_at`, `zabbix_event_id`,
   `alert_name`, `host`, `ai_analysis`, `ai_model`.

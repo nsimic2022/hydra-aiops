@@ -6,8 +6,8 @@
 #  ───────────────────────────────────────  ─────────────────────────────────────
 #  :514/udp+tcp  syslog (devices, servers) ─┐
 #  :8687/tcp     JSON logs (applications) ─┴─► guard ─► noise filter ─► hydra.logs
-#  :8688/tcp     AI reports from Keep    ───────────────────► hydra.ai_reports
-#  :8689/tcp     alert states from Keep  ───────────────────► hydra.alert_events
+#  :8688/tcp     AI reports (portal)     ───────────────────► hydra.ai_reports
+#  :8689/tcp     alert states (intake)   ───────────────────► hydra.alert_events
 #  (8688/8689 are reachable ONLY on the Docker network hydra_edge, with a password; not published)
 #
 #  Tuned for a spinning HDD on the Storage server:
@@ -69,22 +69,22 @@ decoding.codec = "json"
 # Sender address goes to source_ip (allowlist, rate limit); the app's own "host" field is kept
 host_key = "source_ip"
 
-# --- AI reports from the Keep workflow (internal) -----------------------------
-[sources.keep_ai_reports]
+# --- AI reports from the portal (internal) ------------------------------------
+[sources.ai_reports_in]
 type = "http_server"
 address = "0.0.0.0:8688"
 decoding.codec = "json"
-# Only Keep knows this password (secrets/vector_ingest_password)
-auth.username = "keep"
+# Only the portal and hydra-intake know this password (secrets/vector_ingest_password)
+auth.username = "hydra"
 auth.password = "SECRET[hydra.ingest_password]"
 
-# --- Zabbix alert states from the Keep workflow (internal, for MTTR) ----------
-[sources.keep_alert_events]
+# --- Zabbix alert states from hydra-intake (internal, for MTTR) ---------------
+[sources.alert_events_in]
 type = "http_server"
 address = "0.0.0.0:8689"
 decoding.codec = "json"
-# Only Keep knows this password (secrets/vector_ingest_password)
-auth.username = "keep"
+# Only the portal and hydra-intake know this password (secrets/vector_ingest_password)
+auth.username = "hydra"
 auth.password = "SECRET[hydra.ingest_password]"
 
 # =============================================================================
@@ -163,7 +163,7 @@ source = '''
 # --- AI reports: allowed fields only, limited length -------------------------
 [transforms.normalize_ai_reports]
 type = "remap"
-inputs = ["keep_ai_reports"]
+inputs = ["ai_reports_in"]
 drop_on_error = true
 reroute_dropped = true
 source = '''
@@ -219,7 +219,7 @@ merge_strategies.source_ip = "retain"
 # --- Alert states: allowed fields only ----------------------------------------
 [transforms.normalize_alert_events]
 type = "remap"
-inputs = ["keep_alert_events"]
+inputs = ["alert_events_in"]
 drop_on_error = true
 reroute_dropped = true
 source = '''
@@ -243,7 +243,7 @@ source = '''
   if starts_with(.event_ack, "{") { .event_ack = "" }
   if starts_with(.ack_user, "{") { .ack_user = "" }
   if starts_with(.update_action, "{") { .update_action = "" }
-  # Only Zabbix level names; anything else (empty, "None", unrendered template) → derive from the Keep level
+  # Only Zabbix level names; anything else (empty, "None", unrendered template) → derive from the internal level
   zs = .zabbix_severity
   if !includes(["not classified", "information", "warning", "average", "high", "disaster"], zs) {
     sev = downcase(.severity)

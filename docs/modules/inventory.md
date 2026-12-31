@@ -29,7 +29,7 @@ It is the inventory to use while NetBox is not reachable, and it can stay alongs
 ```
 Settings → Inventory (super admin) ─► POST import ─► inventory.py parses ─► hydra.inventory (hydra_rating)
 inventory loop ─► SELECT (hydra_ro) ─► in-memory index
-Keep alert / incident card ─► inventory_index(host, ip) ─► "Inventory" block (card + AI question)
+Zabbix alert / incident card ─► inventory_index(host, ip) ─► "Inventory" block (card + AI question)
 HolmesGPT ─► may also SELECT hydra.inventory (hydra_ro)
 ```
 

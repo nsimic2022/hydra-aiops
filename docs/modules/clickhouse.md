@@ -33,8 +33,8 @@ on the isolated network `hydra_data`.
 | Table | Kept | Written by | Read by | What |
 |---|---|---|---|---|
 | `logs` | 90 days | Vector (`hydra_writer`) | portal, HolmesGPT, Superset | syslog / JSON logs, sorted by `(host, timestamp)` |
-| `alert_events` | 2 years | Vector (from Keep) | portal (INCIDENTS, search, MTTR), Superset | every state of every Zabbix event |
-| `ai_reports` | 2 years | Vector (from Keep, portal Re-analyze) | portal, HolmesGPT, Superset | AI analyses |
+| `alert_events` | 2 years | Vector (from hydra-intake) | portal (INCIDENTS, search, MTTR), Superset | every state of every Zabbix event |
+| `ai_reports` | 2 years | Vector (from the portal) | portal, HolmesGPT, Superset | AI analyses |
 | `log_sources` | 30 days | Vector | portal | events per sender and minute → silent sources, LOGS |
 | `log_patterns_hourly` | 30 days | view `mv_log_patterns_hourly` (from `logs`) | portal | log kinds per device and hour (numbers masked) → Drain3 |
 | `ai_ratings` | 2 years | portal (`hydra_rating`) | portal, Superset | stars and notes |

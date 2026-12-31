@@ -26,11 +26,11 @@ step-by-step installation is in [INSTALL.md](INSTALL.md).
 | Server | Role | What runs on it |
 |---|---|---|
 | **AI server** (existing) | AI inference | vLLM + **Qwen3.6-35B-A3B** on NVIDIA H200, OpenAI-compatible API on `:8000/v1`; **Ollama** (`:11434/v1`) also works |
-| **Hydra server** | Hydra AIOps (this repository) | Docker Compose: Traefik, Authelia, portal, Keep, HolmesGPT, NetBox, Superset, Vector, PostgreSQL, Redis |
+| **Hydra server** | Hydra AIOps (this repository) | Docker Compose: Traefik, Authelia, portal, hydra-intake, HolmesGPT, NetBox, Superset, Vector, PostgreSQL, Redis |
 | **Storage server** | Archive and analytics | ClickHouse (`:8123` HTTP / `:8443` HTTPS, `:9000` native) on a large HDD |
 | **DB server** (optional) | PostgreSQL | Only if you do not want the database in a container on the Hydra server |
 | **NetBox server** (optional, existing) | Source of Truth | If you already have NetBox, Hydra uses it instead of its own container (read-only via the API) |
-| Zabbix 7.x (existing) | Monitoring | Sends alerts to Keep; HolmesGPT only reads it |
+| Zabbix 7.x (existing) | Monitoring | Sends alerts to hydra-intake; HolmesGPT only reads it |
 
 > **Everything on one server (optional):** ClickHouse and the LLM are meant for separate
 > servers, but the installer can also run them as containers on the Hydra server:
@@ -47,12 +47,12 @@ Docker Engine 24+ and Docker Compose v2.24+.
 | 1 | **Zabbix 7.x** | separate server | Monitors the network, servers and Kubernetes; **raises alerts** |
 | 2 | **Vector 0.63** | Hydra server | **Receives syslog**, drops noise (below `LOG_MIN_SEVERITY`, default DEBUG only), writes to ClickHouse in batches |
 | 3 | **ClickHouse 26.8** | Storage server | **Archive** of logs, AI reports and alert history; old data is deleted automatically (TTL) |
-| 4 | **Keep 0.55** | Hydra server | **Alert hub**: deduplicates, groups into incidents, runs workflows |
+| 4 | **hydra-intake** | Hydra server | **Alert intake** (Hydra's own): keeps every alert on disk, drops repeats, archives, hands Warning and up to the AI |
 | 5 | **HolmesGPT 0.49** | Hydra server | **AI detective**: only reads Zabbix, NetBox, ClickHouse and K8s and looks for the cause |
 | 6 | **vLLM + Qwen3.6-35B-A3B** | AI server | **The brain** behind HolmesGPT |
 | 7 | **NetBox 4.7** | Hydra server **or an existing NetBox** | **Network map**: ports, cables, VLANs, IP addresses, racks |
 | 8 | **Superset 6.1** | Hydra server | **Reports**: failure trends, MTTR, archive of AI analyses |
-| 9 | **PostgreSQL 16** | Hydra server or DB server | Databases for Keep, NetBox, Superset and Authelia |
+| 9 | **PostgreSQL 16** | Hydra server or DB server | Databases for NetBox, Superset and Authelia |
 | 10 | **Redis 7** | Hydra server | Cache, queues, sessions |
 | 11 | **Traefik 3.8** | Hydra server | **The only way in** (HTTPS :443) |
 | 12 | **Authelia 4.39** | Hydra server | **Sign-in** with one AD password for all tools (optional 2FA) |
@@ -71,9 +71,9 @@ Docker Engine 24+ and Docker Compose v2.24+.
    queue as the chat; one investigation per host during alert storms).
 5. **HolmesGPT ↔ LLM:** 5–30 rounds in which the AI chooses what to check.
 6. **HolmesGPT only reads:** Zabbix (history, metrics), NetBox (cables, VLANs), ClickHouse (syslog) and K8s.
-7. **HolmesGPT → Keep:** the finished analysis (cause, evidence, recommendations).
-8. **Keep → SMTP → L2/L3:** email with the alert and the AI analysis.
-9. **Keep → Vector → ClickHouse:** the report is archived in `hydra.ai_reports`.
+7. **HolmesGPT → portal:** the finished analysis (cause, evidence, recommendations).
+8. **Portal → SMTP → L2/L3:** email with the alert and the AI analysis.
+9. **Portal → Vector → ClickHouse:** the report is archived in `hydra.ai_reports`.
 10. **Superset** shows reports, trends and MTTR.
 
 If the AI fails (e.g. the AI server is unavailable), engineers **still get an email** with the alert.
@@ -92,7 +92,7 @@ Everything not listed: **DENY**. Direction = who opens the connection.
 | # | Source | Destination | Port | Purpose |
 |---|---|---|---|---|
 | 1 | Engineers' network | Hydra server | 443/tcp (80 → redirect) | Web portal |
-| 2 | Zabbix server (and proxies) | Hydra server | 443/tcp | Webhook to Keep |
+| 2 | Zabbix server (and proxies) | Hydra server | 443/tcp | Webhook to hydra-intake |
 | 3 | Network devices, servers | Hydra server | 514/udp, 514/tcp | Syslog to Vector |
 | 4 | Applications (optional) | Hydra server | 8687/tcp | JSON logs to Vector |
 | 5 | Hydra server | AI server | 8000/tcp | HolmesGPT → vLLM |
@@ -108,7 +108,7 @@ Everything not listed: **DENY**. Direction = who opens the connection.
 
 The AI server and the Storage server **never open a connection** to the Hydra server.
 
-**DNS (internal):** `portal`, `auth`, `keep`, `keep-api`, `superset` (and `netbox` if it is local) +
+**DNS (internal):** `portal`, `auth`, `superset` (and `netbox` if it is local) +
 `.<HYDRA_DOMAIN>` → the Hydra server IP. The easiest is a wildcard record
 `*.hydra.example.lan`.
 
@@ -218,8 +218,8 @@ loadtest, backup) shows one topic; `hydra help all | less` shows everything.
 | `hydra test` | end-to-end proof: coded log → database → HolmesGPT |
 | `hydra selftest` | Hydra's own tests: scripts, configs, docs links, security rules, logic (changes nothing; see [docs/TESTING.md](TESTING.md)) |
 | `hydra test zabbix` | Zabbix: URL, token, hosts, read-only |
-| `hydra test email [address]` | one test email with Hydra's SMTP settings, sent from keep-api (the container that sends the real emails); says whether the sign-in, TLS or the network is the problem |
-| `hydra test links [--ai]` | every link between tools with a real call (HolmesGPT → Zabbix/NetBox through its tool, Keep, portal, Vector, LLM, SMTP, webhook route); `--ai`: does the AI answer correctly |
+| `hydra test email [address]` | one test email with Hydra's SMTP settings, sent from the portal (the container that sends the real emails); says whether the sign-in, TLS or the network is the problem |
+| `hydra test links [--ai]` | every link between tools with a real call (HolmesGPT → Zabbix/NetBox through its tool, hydra-intake, portal, Vector, LLM, SMTP, webhook route); `--ai`: does the AI answer correctly |
 | `hydra fix zabbix [user]` | on the Zabbix server (SSH): let Apache pass the API token through |
 | `hydra paste [show]` | run commands prepared on git (shows a description, asks first) |
 | `hydra errors [service]` | errors only, last 30 min |
@@ -313,13 +313,13 @@ sudo ./install.sh 4      # or: hydra setup
 `hydra-holmes` with **"Can view" only** and an API token with "Write enabled" off.
 The script saves it and restarts HolmesGPT.
 
-**B) Zabbix → Keep webhook.** In the portal: **Settings → Zabbix → Hydra alerts → DOWNLOAD**
+**B) Zabbix → Hydra webhook.** In the portal: **Settings → Zabbix → Hydra alerts → DOWNLOAD**
 (administrators only). The file already contains this Hydra's URL and API key, so nothing
 has to be typed in Zabbix:
-1. **Alerts → Media types → Import** → the file → Import, then **Test** on "Hydra Keep".
-2. **Users → Users** → the user who receives alerts → **Media** → type "Hydra Keep".
+1. **Alerts → Media types → Import** → the file → Import, then **Test** on "Hydra".
+2. **Users → Users** → the user who receives alerts → **Media** → type "Hydra".
 3. **Alerts → Actions → Trigger actions:** an action that sends *problem* and *recovery*
-   to that user through "Hydra Keep" (start with one test host).
+   to that user through "Hydra" (severity ≥ Warning; start with one test host).
 4. The Zabbix server must trust the Hydra CA (`certs/ca/hydra-ca.crt`) or your internal CA.
 
 Delete the downloaded file after the import (it contains the API key).
@@ -361,7 +361,7 @@ see [docs/ZABBIX_ANOMALY_TRIGGERS.md](ZABBIX_ANOMALY_TRIGGERS.md).
 | Identity spoofing | Traefik removes `Remote-*` headers from client requests; only Authelia sets them. The load test (test Zabbix only) cannot reach the services that trust those headers. |
 | Webhook | Allowed only from the Zabbix IP, only `POST /alerts/event/zabbix`, with an API key and a rate limit. |
 | Docker socket | Traefik does **not** use the Docker socket (routes are in a file). |
-| Alert storms | Keep deduplication; the portal queue runs one investigation per host (`ALERT_DEDUP_MINUTES`). |
+| Alert storms | hydra-intake drops repeats; the portal queue runs one investigation per host (`ALERT_DEDUP_MINUTES`). |
 | Log senders | Optional allowlist (`LOG_SOURCE_CIDRS`) and a per-sender rate limit (`LOG_MAX_PER_MIN_PER_SOURCE`). |
 | Memory | Every service has a memory limit (`MEM_<SERVICE>`), so one service cannot take the whole server down. |
 | Backups | Automatic before every update and every night (`hydra backup`, `hydra restore`). |
@@ -385,12 +385,12 @@ hydra status                 # health
 hydra selftest               # Hydra's own tests (after an update)
 hydra logs holmes -f         # logs of one service
 hydra diag quick             # full check
-hydra restart keep-api       # restart a service
+hydra restart intake         # restart a service
 hydra backup list            # backups
 ```
 
-- **Changing a workflow:** edit `config/keep/workflows/*.yaml`, then `hydra update`
-  (renders `runtime/` and restarts Keep).
+- **Changing the alert question or rule:** the question is `config/intake/alert_question.txt`, the level
+  `AI_MIN_SEVERITY` in `.env`; then `hydra update` (restarts hydra-intake and the portal).
 - **New or changed AI skill:** Settings → Skills (edit, rules, versions, test on an incident — no restart).
 - **Inventory without NetBox:** Settings → Inventory → upload an RVTools export (`.xlsx`) or a device list (Excel/CSV). The AI then knows where every host lives (see CONFIGURATION §13a).
 - **Backup:** automatic (before every update and every night at 02:17, `BACKUP_*` in `.env`).
@@ -409,7 +409,7 @@ hydra backup list            # backups
 | Authelia: "LDAP Result Code 49" | Wrong password or DN of the service account (`secrets/ldap_bind_password`, `LDAP_BIND_USER`). |
 | Authelia: x509 error to AD | The AD CA certificate is missing in `certs/trusted/`. |
 | Zabbix webhook: HTTP 403 | The Zabbix IP is not in `ZABBIX_SOURCE_CIDRS`. |
-| Zabbix webhook: HTTP 401 | `keepApiKey` in Zabbix does not match `secrets/keep_zabbix_api_key` (download the media type again from Settings). |
+| Zabbix webhook: HTTP 401 | `hydraKey` in Zabbix does not match `secrets/zabbix_webhook_key` (download the media type again from Settings). |
 | No logs in ClickHouse | Vector logs (`hydra logs vector`); do devices send to `:514`; are they in `LOG_SOURCE_CIDRS`; the `hydra_writer` account on the Storage server. Messages that are not valid syslog are dropped by Vector (see its log). |
 | HolmesGPT does not see NetBox | Token not entered (option 4). With an external NetBox: firewall (rule 12a), `NETBOX_URL` in `.env`, or a CA certificate missing in `certs/trusted/`. |
 | Superset without the ClickHouse database | The Storage server was not reachable during initialization: `docker compose up superset-init`. |
@@ -427,7 +427,7 @@ hydra/                      (default /opt/hydra)
 ├── testlinks.sh                  ← every link between tools (hydra test links)
 ├── backup.sh                     ← backup and restore (hydra backup / hydra restore)
 ├── lib/common.sh                 ← helpers shared by the scripts
-├── lib/smtp_test.py              ← hydra test email (runs inside keep-api)
+├── lib/smtp_test.py              ← hydra test email (runs inside the portal)
 ├── loadtest/                     ← hydra loadtest: test hosts + incidents + syslog for a TEST Zabbix, report
 ├── docker-compose.yml            ← all services of the Hydra server
 ├── versions.env                  ← fixed Docker image versions
@@ -435,7 +435,7 @@ hydra/                      (default /opt/hydra)
 ├── docs/
 │   ├── INSTALL.md                ← step-by-step installation
 │   ├── CONFIGURATION.md          ← reference of all settings
-│   ├── ZABBIX_INTEGRATION.md     ← Zabbix ↔ Keep ↔ Hydra setup guide
+│   ├── ZABBIX_INTEGRATION.md     ← Zabbix ↔ Hydra setup guide
 │   ├── ZABBIX_ANOMALY_TRIGGERS.md ← unusual metrics: baseline/anomaly trigger recipes
 │   ├── TROUBLESHOOTING.md        ← common errors and how to fix them
 │   ├── ARCHITECTURE.md           ← diagrams, flows, ports, read-only guarantees
@@ -453,11 +453,7 @@ hydra/                      (default /opt/hydra)
 │   ├── portal/                   ← home page server (Python stdlib): server.py starts it; one file per area
 │   │                               (core, checks, incidents, ai_queue, holmes, zabbix_sync, memory, logs_api,
 │   │                               users, settings_api, http_app …), vendor/drain3, static/ui (built UI)
-│   ├── keep/
-│   │   ├── keep-api-entrypoint.sh
-│   │   └── workflows/
-│   │       ├── ai_incident_triage.yaml        ← Zabbix → HolmesGPT → email → ClickHouse (+ load test copy)
-│   │       └── alert_events_to_clickhouse.yaml← alert history (MTTR)
+│   ├── intake/                   ← hydra-intake: intake.py (receives Zabbix alerts), alert_question.txt
 │   ├── holmes/
 │   │   ├── config.yaml           ← model, disabled tools
 │   │   ├── custom_toolsets.yaml  ← Zabbix, NetBox, ClickHouse (read-only)
@@ -470,7 +466,7 @@ hydra/                      (default /opt/hydra)
 │   ├── netbox/extra.py           ← only for the local NetBox container
 │   ├── superset/                 ← Dockerfile (ClickHouse driver), config, init
 │   ├── postgres/init/            ← databases and accounts on first start
-│   └── zabbix/keep-webhook-mediatype.js
+│   └── zabbix/hydra-webhook-mediatype.js
 ├── ui/                           ← portal UI source (Svelte 5 + Vite) → builds to config/portal/static/ui/
 ├── tests/                        ← Hydra's own tests (tests/run.sh = hydra selftest)
 ├── paste/cmd.sh                  ← commands for "hydra paste"
@@ -493,7 +489,7 @@ All components are free for self-hosting, with no commercial licenses:
 |---|---|
 | Traefik, Authelia, NetBox, Superset, ClickHouse, vLLM | Apache 2.0 |
 | Ollama | MIT |
-| Keep (without the `ee/` directory, which is not used), HolmesGPT | MIT |
+| HolmesGPT | MIT |
 | Vector | MPL 2.0 |
 | PostgreSQL | PostgreSQL License |
 | Redis 7.2 (pinned version; 7.4+ is no longer open source) | BSD-3 |

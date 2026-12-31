@@ -153,8 +153,8 @@ class Page(unittest.TestCase):
 
     def test_web_and_pipeline_map(self):
         pg = self.open("web")
-        self.assertEqual(pg.locator("#cards .card").count(), 4)
-        for gone in ("RUNDECK", "ZAMMAD"):
+        self.assertEqual(pg.locator("#cards .card").count(), 3)
+        for gone in ("RUNDECK", "ZAMMAD", "KEEP"):
             self.assertNotIn(gone, pg.locator("#cards").inner_text().upper())
         pg = self.open("pipeline")
         self.assertEqual(pg.locator("#map g.node").count(), 14)

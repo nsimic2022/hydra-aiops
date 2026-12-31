@@ -5,7 +5,7 @@
 ## What it does
 
 HolmesGPT is the AI agent that investigates an alert. It gets a question from the portal's AI queue (an alert
-from Keep, a chat question, a Re-analyze or a test). It thinks with the LLM and calls read-only tools for facts:
+from hydra-intake, a chat question, a Re-analyze or a test). It thinks with the LLM and calls read-only tools for facts:
 
 * **Zabbix:** problems, events, history, triggers, maintenance.
 * **NetBox:** devices, interfaces, IPs, cabling.
@@ -37,7 +37,7 @@ anything. The engineer reads the report and decides.
 | out | ClickHouse | database tool `hydra-clickhouse`, `read_only: true` | `hydra_ro` |
 | out | Kubernetes | built-in `kubernetes/core`, `kubernetes/logs` | `kubeconfig` with the `view` role (only when `K8S_ENABLED=true`) |
 
-Keep never talks to HolmesGPT directly. Every question goes through the portal's queue, so storms, stops and
+hydra-intake never talks to HolmesGPT directly. Every question goes through the portal's queue, so storms, stops and
 limits are handled in one place.
 
 ## Rules

@@ -1,7 +1,7 @@
-"""hydra test email: sends one test email with Hydra's SMTP settings, from the keep-api container.
+"""hydra test email: sends one test email with Hydra's SMTP settings, from the portal container.
 
-keep-api is the container that sends the real emails, so this tests the same settings, password
-and network path. Runs there as `python3 - <address>`; prints one result line:
+The portal sends the real emails, so this tests the same settings, password and network path.
+Runs there as `python -I - <address>`; prints one result line:
 OK / AUTH <code> <message> / TLS <message> / NET <message> / ERR <message>.
 """
 import os

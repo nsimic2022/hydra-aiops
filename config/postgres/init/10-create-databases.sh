@@ -7,7 +7,7 @@
 #  them to psql as a variable, so they are never printed.
 #
 #  Every application gets its OWN database and its OWN account (owner of its own
-#  database only) — Keep cannot read the NetBox database and vice versa.
+#  database only) — Superset cannot read the NetBox database and vice versa.
 # =============================================================================
 set -euo pipefail
 
@@ -43,8 +43,8 @@ REVOKE CREATE ON SCHEMA public FROM PUBLIC;
 EOSQL
 }
 
-for app in netbox keep superset authelia; do
+for app in netbox superset authelia; do
   create_app_db "${app}"
 done
 
-echo "[hydra-init] Databases netbox, keep, superset and authelia are ready."
+echo "[hydra-init] Databases netbox, superset and authelia are ready."

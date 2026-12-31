@@ -147,8 +147,8 @@ usage() {
     say "${B}hydra${N} — Hydra AIOps (${HYDRA_DIR})"
     for t in "${HELP_TOPICS[@]}"; do say ""; usage_topic "${t}"; done
     say ""
-    say "Services: portal, keep-api, keep-ui, holmes, vector, clickhouse, superset, netbox, authelia, traefik,"
-    say "ollama-cpu, keep-api … (list: hydra ps)"
+    say "Services: portal, intake, holmes, vector, clickhouse, superset, netbox, authelia, traefik,"
+    say "ollama-cpu, … (list: hydra ps)"
     return 0
   fi
   if [[ -n "${t}" ]]; then
@@ -548,7 +548,6 @@ cmd_urls() {
   local d
   d="$(env_val HYDRA_DOMAIN)"
   say "Portal      https://portal.${d}"
-  say "Keep        https://keep.${d}"
   say "Superset    https://superset.${d}"
   [[ "$(env_val NETBOX_MODE)" == "local" ]] && say "NetBox      https://netbox.${d}"
   local z; z="$(env_val ZABBIX_WEB_URL)"; [[ -n "${z}" ]] && say "Zabbix      ${z}"
@@ -771,7 +770,7 @@ cmd_fix_zabbix() {
   cmd_test_zabbix
 }
 
-# --- hydra test email [address]: one test email with Hydra's SMTP settings (from keep-api) ---
+# --- hydra test email [address]: one test email with Hydra's SMTP settings (from the portal) ---
 cmd_test_email() {
   need_env
   local to="${1:-}" r host
@@ -782,8 +781,7 @@ cmd_test_email() {
   [[ -n "${host}" ]] || die "SMTP is not set up — ./install.sh, option 1 (Email)."
   say "Sending a test email to ${to} through ${host}:$(env_val SMTP_PORT) ($(env_val SMTP_ENCRYPTION)), user $(env_val SMTP_USER | grep . || echo '—') …"
   # shellcheck disable=SC2016  # $1 and $(command …) are expanded inside the container
-  r="$(dc exec -T -e HYDRA_MAIL_FROM="$(env_val MAIL_FROM)" keep-api \
-        sh -c 'exec "$(command -v python3 || echo /venv/bin/python)" - "$1"' _ "${to}" \
+  r="$(dc exec -T -e HYDRA_MAIL_FROM="$(env_val MAIL_FROM)" portal python -I - "${to}" \
         < "${HYDRA_DIR}/lib/smtp_test.py" 2>&1 | tail -n 1)" || true
   case "${r}" in
     OK) ok "Sent. Check the inbox (and Spam) of ${to}." ;;
@@ -795,7 +793,7 @@ cmd_test_email() {
       fi ;;
     NET*) warn "SMTP server not reachable: ${r#NET }"; say "  Firewall / DNS: the server must reach ${host}:$(env_val SMTP_PORT)." ;;
     TLS*) warn "TLS problem: ${r#TLS }"; say "  Check SMTP_ENCRYPTION (587 = TLS/STARTTLS, 465 = SSL)." ;;
-    "") warn "No answer — is keep-api running? (hydra status)" ;;
+    "") warn "No answer — is the portal running? (hydra status)" ;;
     *) warn "${r#ERR }" ;;
   esac
 }
@@ -943,8 +941,8 @@ cmd_loadtest() {
     email)
       [[ "${1:-}" =~ ^[^[:space:],]+@[^[:space:],]+$ || "${1:-}" == "off" ]] || die "Usage: hydra loadtest email <address> | off"
       if [[ "$1" == "off" ]]; then env_set LOADTEST_EMAIL ""; else env_set LOADTEST_EMAIL "$1"; fi
-      say "Applying (Keep workflows) …"
-      "${HYDRA_DIR}/install.sh" update >/dev/null 2>&1 || warn "hydra update failed — run it by hand"
+      say "Applying (the portal and hydra-intake read it at start) …"
+      dc up -d --no-deps portal intake >/dev/null 2>&1 || warn "Could not restart the portal — run: hydra update"
       if [[ "$1" == "off" ]]; then ok "Load test alarms send no email."; else ok "Load test emails go to $1 only (the L2/L3 list gets none)."; fi ;;
     plan|check|setup|resolve)
       lt_running && [[ "${sub}" != "check" && "${sub}" != "plan" ]] && die "A load test is running — first: hydra loadtest stop"
@@ -1048,14 +1046,14 @@ cmd_loadtest() {
       say ""
       say "Containers now (CPU, memory):"
       docker stats --no-stream --format '  {{.Name}}\t{{.CPUPerc}}\t{{.MemUsage}}' \
-        | grep -E 'portal|keep|holmes|vector|clickhouse|ollama|llm|loadtest' || true ;;
+        | grep -E 'portal|intake|holmes|vector|clickhouse|ollama|llm|loadtest' || true ;;
     leftovers)
       lt_leftovers ;;
     clean)
       lt_running && die "A load test is running — first: hydra loadtest stop"
       local ans=""
       say "This deletes: the test hosts (lt-*) in the test Zabbix; in Hydra their logs, alerts, AI reports, ratings,"
-      say "memory vectors and statistics; Keep's test alerts and workflow runs; the run journals."
+      say "memory vectors and statistics; hydra-intake's stored test alerts; the run journals."
       say "The text reports in logs/ stay. Real hosts and real alerts are never touched."
       read -r -p "Delete ALL of it? [y/N] " ans || true
       [[ "${ans}" =~ ^[dDyY]$ ]] || { say "Nothing deleted."; return 0; }
@@ -1076,7 +1074,7 @@ ${B}hydra loadtest${N} — fire hundreds of test incidents and syslog at Hydra (
   hydra loadtest report       what was sent vs. what Hydra received, AI, logs, response times
   hydra loadtest resolve      close every test problem
   hydra loadtest clean        delete the test hosts and EVERYTHING the tests left in Hydra (asks first; reports stay)
-  hydra loadtest leftovers    read-only: what of the load test is still anywhere (ClickHouse, Keep, files, Zabbix)
+  hydra loadtest leftovers    read-only: what of the load test is still anywhere (ClickHouse, intake, files, Zabbix)
 Settings in .env: LOADTEST_HOSTS (1200), LOADTEST_START_OPEN (20), LOADTEST_PEAK_OPEN (150),
 LOADTEST_MINUTES (120, max 1440), LOADTEST_LOGS_PER_SEC (40), LOADTEST_AI_PER_KIND (3), LOADTEST_AI_MAX (60).
 Guide: docs/LOADTEST.md
@@ -1088,7 +1086,6 @@ EOF
 # Every ClickHouse table that can hold a load test host (lt-*): the clean deletes from all of them and
 # "hydra loadtest leftovers" counts them. inventory / inventory_imports never hold test hosts.
 LT_CH_TABLES=(logs alert_events ai_reports ai_ratings case_vectors log_sources log_patterns_hourly incident_dismissals)
-LT_KEEP_WHERE="(event::json ->> 'hostname') LIKE 'lt-%' AND (event::json ->> 'environment') = 'loadtest'"
 
 # SQL on the local ClickHouse as its admin (the password stays inside the container)
 lt_ch() {
@@ -1097,8 +1094,8 @@ lt_ch() {
 }
 
 # Deletes everything the load test left in Hydra, after the test hosts are gone from Zabbix:
-# ClickHouse rows (host lt-*), Keep's test alerts and workflow runs (loadtest/keep_purge.sql: only alerts
-# with host lt-* AND environment loadtest), the run journals and AI reports of the tests, the portal's memory.
+# ClickHouse rows (host lt-*), hydra-intake's stored test alerts (host lt-* or environment loadtest),
+# the run journals and AI reports of the tests, the portal's memory.
 lt_purge() {
   local t sql=""
   if [[ "$(env_val CLICKHOUSE_MODE)" != "local" ]]; then
@@ -1115,18 +1112,6 @@ lt_purge() {
     else
       warn "Could not delete the rows from ClickHouse (hydra logs clickhouse)."
     fi
-  fi
-  if [[ "$(env_val PG_HOST | grep . || echo postgres)" == "postgres" ]]; then
-    local kout krc
-    kout="$(dc exec -T postgres psql -q -U postgres -d keep < "${HYDRA_DIR}/loadtest/keep_purge.sql" 2>&1)"; krc=$?
-    sed -n 's/^.*NOTICE:  *//p' <<< "${kout}" | sed 's/^/  /'
-    if [[ "${krc}" -eq 0 ]]; then
-      ok "Keep: the load test alerts, their history and their workflow runs deleted."
-    else
-      warn "Could not clean Keep's database — nothing was changed there: $(grep -m1 -i error <<< "${kout}")"
-    fi
-  else
-    say "Keep's database is on another PostgreSQL server: its administrator runs loadtest/keep_purge.sql there (database keep)."
   fi
   local iout
   if iout="$(dc exec -T intake python /app/intake.py purge-loadtest 2>&1)"; then
@@ -1176,11 +1161,6 @@ lt_leftovers() {
     fi
   else
     say "  ClickHouse: on the Storage server — not checked here"
-  fi
-  if [[ "$(env_val PG_HOST | grep . || echo postgres)" == "postgres" ]]; then
-    line="$(dc exec -T postgres psql -tA -U postgres -d keep -c "SELECT count(*) FROM alert WHERE ${LT_KEEP_WHERE}" 2>/dev/null | tr -d '[:space:]')"
-    printf '  Keep       %-22s %s\n' "alerts" "${line:-?}"
-    [[ "${line}" =~ ^[0-9]+$ ]] && total=$((total + line))
   fi
   line="$(dc exec -T intake python /app/intake.py count-loadtest 2>/dev/null | grep -oE '^[0-9]+' | head -n 1)"
   printf '  Intake     %-22s %s\n' "alerts" "${line:-?}"

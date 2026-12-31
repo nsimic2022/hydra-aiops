@@ -237,7 +237,6 @@ def tool_urls() -> dict[str, str]:
     netbox_web = ENV("NETBOX_WEB_URL", "") or f"https://netbox.{DOMAIN}"
     urls = {
         "zabbix": ENV("ZABBIX_WEB_URL", ""),
-        "keep": f"https://keep.{DOMAIN}",
         "netbox": netbox_web,
         "superset": f"https://superset.{DOMAIN}",
     }
@@ -278,7 +277,6 @@ def collect() -> dict[str, Any]:
     started = time.monotonic()
     probes: dict[str, Any] = {
         "zabbix": probe_zabbix,
-        "keep": lambda: probe_http_service("http://keep-api:8080/", label="API running"),
         "intake": probe_intake,
         "holmes": lambda: probe_http_service("http://holmes:5050/healthz", label="ready"),
         "vllm": probe_cloud_ai if cloud_on() else probe_vllm,

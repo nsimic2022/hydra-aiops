@@ -77,7 +77,6 @@ export const EDGES = [
 
 export const CARDS = [
   { id: "zabbix", code: "H/01", name: "ZABBIX", desc: "Network & server monitoring", color: COLORS.src },
-  { id: "keep", code: "H/02", name: "KEEP", desc: "Alerts, incidents, AI triage", color: COLORS.alert },
   { id: "netbox", code: "H/06", name: "NETBOX", desc: "Ports, cables, VLANs, IPs", color: COLORS.data },
   { id: "superset", code: "H/11", name: "SUPERSET", desc: "Trends, MTTR, AI archive", color: COLORS.data },
 ];

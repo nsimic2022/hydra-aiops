@@ -1,4 +1,4 @@
-"""Hydra portal — holmes: Talking to HolmesGPT: Keep alerts (one analysis per host at a time, reused for ALERT_DEDUP_MINUTES), the SSE
+"""Hydra portal — holmes: Talking to HolmesGPT: Zabbix alerts (one analysis per host at a time, reused for ALERT_DEDUP_MINUTES), the SSE
 stream turned into short JSON lines for the chat, live progress, and plain-words reasons when an analysis fails."""
 from __future__ import annotations
 
@@ -127,8 +127,8 @@ def with_ai_state(incidents: list[dict[str, Any]]) -> list[dict[str, Any]]:
 # only do one thing at a time), and the same host is not investigated twice:
 #  - an investigation for that host is already running -> wait and reuse its answer
 #  - the host was investigated less than ALERT_DEDUP_MINUTES ago -> reuse that answer
-#  - waited longer than ALERT_QUEUE_MAX_S -> HTTP 503 (Keep sends "AI analysis failed")
-ALERT_QUEUE_MAX_S = 2700           # Keep waits 3600 s for this step
+#  - waited longer than ALERT_QUEUE_MAX_S -> HTTP 503 (hydra-intake tries again, later emails "AI analysis FAILED")
+ALERT_QUEUE_MAX_S = 2700           # longest wait in the queue for an alert
 _ALERT_LOCK = threading.Lock()
 _ALERT_RUNNING: dict[str, threading.Event] = {}
 _ALERT_DONE: dict[str, tuple[float, int, dict[str, Any]]] = {}
@@ -170,7 +170,7 @@ def _holmes_collect(payload: dict[str, Any], ctl: dict[str, Any]) -> tuple[int, 
 
 
 def _stopped_answer(ctl: dict[str, Any], waiting: bool = False) -> tuple[int, dict[str, Any]]:
-    """Closed/suppressed in Zabbix → a normal answer (Keep must not send "AI analysis FAILED")."""
+    """Closed/suppressed in Zabbix → a normal answer (no "AI analysis FAILED" email)."""
     if ctl.get("closed"):
         return 200, {"analysis": f"AI analysis {'skipped' if waiting else 'stopped'}: {ctl['stopped']} "
                                  "before it finished.", "tool_calls": [], "conversation_history": []}
@@ -195,7 +195,7 @@ def forget_alert(key: str) -> None:
 
 def ask_for_alert(payload: dict[str, Any], key: str, ctl: dict[str, Any], kind: str = "alert",
                   event: str = "", what: str = "") -> tuple[int, dict[str, Any]]:
-    """One Keep alert → HolmesGPT through the queue: at most one analysis per host at a time, reused for ALERT_DEDUP_MINUTES."""
+    """One Zabbix alert → HolmesGPT through the queue: at most one analysis per host at a time, reused for ALERT_DEDUP_MINUTES."""
     now = time.time()
     with _ALERT_LOCK:
         for k in [k for k, (t, _c, _r) in _ALERT_DONE.items() if now - t > _alert_dedup_s()]:
@@ -206,7 +206,7 @@ def ask_for_alert(payload: dict[str, Any], key: str, ctl: dict[str, Any], kind: 
             mins = max(1, int((now - t) / 60))
             reused = dict(res)
             if event and event == _ALERT_DONE_EVENT.get(key):
-                # Keep sent the SAME Zabbix event again (an update of it): it is analysed, reported and
+                # the SAME Zabbix event came again (an update of it): it is analysed, reported and
                 # emailed already — nothing new to store or send
                 reused["hydra_same_event"] = True
             reused["analysis"] = (f"The same host was analyzed {mins} min ago — that analysis is shown again.\n\n"

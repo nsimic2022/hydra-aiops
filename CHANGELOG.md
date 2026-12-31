@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+**Keep removed: hydra-intake does it all**
+- No Keep containers (keep-api, keep-ui, keep-state-init), no `keep.` route, no Keep database or workflows. The
+  AI question is `config/intake/alert_question.txt` (Re-analyze uses the same file).
+- New Zabbix media type "Hydra": one request to `https://portal.<domain>/alerts/zabbix` with `hydraKey`. The old
+  "Hydra Keep" media type keeps working unchanged (its addresses lead to hydra-intake).
+- `hydra test email` sends from the portal; `hydra test links` and `hydra diag` check hydra-intake.
+- On the next `hydra update` (or option 1) Keep is retired: the `keep` database, the `keep_state` volume and
+  `runtime/keep/` are saved once as `retired-keep-<date>.tar.gz` in `BACKUP_DIR`, then only Hydra's own items are
+  deleted, each one printed. The old webhook key goes only when `zabbix_webhook_key` holds the same value.
+
 **The AI analyses Warning, Average, High and Disaster**
 - hydra-intake hands every new problem at `AI_MIN_SEVERITY` or above to the AI (default `warning`: Warning,
   Average, High, Disaster; was High and Disaster only). Lower levels are archived and shown, not analysed.

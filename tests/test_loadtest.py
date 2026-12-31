@@ -339,10 +339,9 @@ class PortalGate(unittest.TestCase):
 
 
 class Wiring(unittest.TestCase):
-    def test_keep_workflow_and_compose(self):
-        wf = (ROOT / "config/keep/workflows/ai_incident_triage.yaml").read_text()
-        self.assertIn('environment __HYDRA_ENV_OP__ "loadtest"', wf)
-        self.assertIn('hydra_env: "{{ alert.environment }}"', wf)
+    def test_intake_passes_the_environment_and_compose(self):
+        src = (ROOT / "config/intake/intake.py").read_text()
+        self.assertIn('"hydra_env": info["environment"]', src)      # the portal limits load test alerts by it
         dc = (ROOT / "docker-compose.yml").read_text()
         block = dc[dc.index("\n  loadtest:\n"):dc.index("\n  # ====", dc.index("\n  loadtest:\n"))]
         self.assertIn('profiles: ["loadtest"]', block)

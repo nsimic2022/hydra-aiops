@@ -76,7 +76,7 @@ def give_back(name: str, event: str = "") -> None:
 
 
 def skipped_answer(name: str, host: str = "", history: str = "") -> dict[str, Any]:
-    """The answer Keep gets for a skipped load test alert (archived, no email: mail = "no"): why, which alerts of
+    """The answer for a skipped load test alert (archived, no email: mail = "no"): why, which alerts of
     this kind the AI did analyse (event, host, when — same host marked), and Hydra's history of this host."""
     kind = alarm_kind(name)
     with _LOCK:

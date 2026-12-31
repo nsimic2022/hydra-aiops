@@ -23,7 +23,7 @@ Always first: **`hydra diag`**, full diagnostics in one command:
 It checks, in order: the system (disk, memory, version, Docker networks, permissions of
 `secrets/`, unencrypted links), all containers (and restarts / memory kills), web tools through
 Traefik (no DNS needed), sign-in (AD or local admin), Superset (500 errors),
-Keep and Zabbix, NetBox, HolmesGPT and the LLM, ClickHouse (accounts, tables, schema), the log
+hydra-intake and Zabbix, NetBox, HolmesGPT and the LLM, ClickHouse (accounts, tables, schema), the log
 flow, what the portal sees, and errors in the logs of all containers in the last 15 minutes.
 Each problem comes with a suggestion of what to run. It changes nothing and prints no
 passwords. The report is saved in `diag/diag-<date>-<time>.txt`.
@@ -32,7 +32,7 @@ Other `hydra` commands for a quick check (they work from any folder):
 
 | Command | What it does |
 |---|---|
-| `hydra test links` | **every link between tools** with a real call (HolmesGPT → Zabbix/NetBox through its tool, Keep → HolmesGPT through the portal queue, webhook route, portal, Vector, LLM, SMTP); `--ai`: does the AI answer correctly |
+| `hydra test links` | **every link between tools** with a real call (HolmesGPT → Zabbix/NetBox through its tool, hydra-intake → the portal's AI queue, webhook route, portal, Vector, LLM, SMTP); `--ai`: does the AI answer correctly |
 | `hydra test zabbix` | Zabbix: URL, token, visible hosts, whether the token is really read-only |
 | `hydra errors [service]` | errors only (30 min), with the whole last Python traceback |
 | `hydra paste` | runs commands prepared on git (shows a description and asks first) |
@@ -69,7 +69,7 @@ If the server console has no copy/paste, connect over SSH from a machine that ha
 
 15. [Rundeck, StackStorm and Zammad are gone after an update](#15-rundeck-stackstorm-and-zammad-are-gone-after-an-update)
 16. [Superset: error 500](#16-superset-error-500)
-17. [Keep: "API server not available"](#17-keep-api-server-not-available)
+17. [hydra-intake: alerts do not arrive in INCIDENTS](#17-hydra-intake-alerts-do-not-arrive-in-incidents)
 18. [HolmesGPT, LLM, Vector, ClickHouse do not open a web page](#18-holmesgpt-llm-vector-clickhouse-do-not-open-a-web-page)
 19. [Portal changes are not visible](#19-portal-changes-are-not-visible)
 
@@ -77,7 +77,7 @@ If the server console has no copy/paste, connect over SSH from a machine that ha
 
 20. [How to read a log and find the real error](#20-how-to-read-a-log-and-find-the-real-error)
 21. [Getting fixes (git pull) and applying them](#21-getting-fixes-git-pull-and-applying-them)
-22. [Keep: "Permission denied: '/state/…'" / "Error creating API key"](#22-keep-permission-denied-state--error-creating-api-key)
+22. [hydra-intake: alerts wait / "AI analysis FAILED" from intake](#22-hydra-intake-alerts-wait--ai-analysis-failed-from-intake)
 23. [Hosts in 172.17–172.31 are unreachable from Hydra](#23-hosts-in-1721717231-are-unreachable-from-hydra)
 
 **Zabbix**
@@ -88,7 +88,7 @@ If the server console has no copy/paste, connect over SSH from a machine that ha
 27. [The token does not paste or is pasted wrong](#27-the-token-does-not-paste-or-is-pasted-wrong)
 28. [Zabbix read-only user: Deny/Allow list, "Permissions: None"](#28-zabbix-read-only-user-denyallow-list-permissions-none)
 29. [Zabbix agent: ZBX is grey or red](#29-zabbix-agent-zbx-is-grey-or-red)
-30. [Zabbix → Keep: "ZABBIX_SOURCE_CIDRS is empty"](#30-zabbix--keep-zabbix_source_cidrs-is-empty)
+30. [Zabbix → Hydra: "ZABBIX_SOURCE_CIDRS is empty"](#30-zabbix--hydra-zabbix_source_cidrs-is-empty)
 31. [Zabbix webhook: the Test button fails](#31-zabbix-webhook-the-test-button-fails)
 
 **HolmesGPT and AI**
@@ -232,7 +232,7 @@ that is not reachable).
 ### 7. Option 3 reports an error for `superset-init`
 
 This is **not an error**. These containers (`superset-init`, `keep-state-init`) do one job
-(Superset preparation, permissions on the Keep folder) and
+(Superset preparation) and
 exit with code 0. Option 3 shows them
 as "finished". It is a real error only if the code is not 0:
 
@@ -277,7 +277,7 @@ On the machine with the browser add one line (with your IP and domain):
 
 - Linux / Mac:
   ```bash
-  echo "<HYDRA-SERVER-IP>  portal.hydra.example.lan auth.hydra.example.lan keep.hydra.example.lan keep-api.hydra.example.lan superset.hydra.example.lan netbox.hydra.example.lan" | sudo tee -a /etc/hosts
+  echo "<HYDRA-SERVER-IP>  portal.hydra.example.lan auth.hydra.example.lan superset.hydra.example.lan netbox.hydra.example.lan" | sudo tee -a /etc/hosts
   ```
 - Windows: Notepad **as administrator** → `C:\Windows\System32\drivers\etc\hosts` →
   the same line at the end → save.
@@ -374,6 +374,12 @@ in their own tools. Since 2.0 it has no automation tools and no helpdesk any mor
   (Zammad's), their Docker networks and images, `runtime/rundeck/`, `runtime/stackstorm/`, their secrets
   and `/etc/sysctl.d/99-hydra-zammad.conf` — only items with Hydra's exact names.
 
+**Keep** (replaced by Hydra's own hydra-intake, [modules/intake.md](modules/intake.md)) is retired the same way:
+its database `keep`, the volume `keep_state` and `runtime/keep/` go once into `retired-keep-<date>.tar.gz`; then
+the database and account `keep`, the volume, the Keep images, `pg_keep_password` and `keep_nextauth_secret` are
+deleted. The old webhook key `keep_zabbix_api_key` is deleted only when `zabbix_webhook_key` holds the same value,
+so Zabbix keeps working without a change. With the database on a DB server, its administrator drops `keep` there.
+
 Every deleted item is printed. Delete the archive when you no longer need it.
 
 ### 16. Superset: error 500
@@ -387,18 +393,17 @@ sudo docker compose logs superset | grep -v "/health" | tail -60
 form instead of recognizing the user from the Hydra sign-in. Fixed in the repository
 (`config/superset/superset_config.py`): `hydra update`, and wait until `hydra ps` shows superset `healthy`.
 
-### 17. Keep: "API server not available"
+### 17. hydra-intake: alerts do not arrive in INCIDENTS
 
-The Keep web page cannot reach its API.
-
-1. Check that `keep-api` runs and has finished the database migrations (the first start takes a while):
+1. Did Zabbix send it? Zabbix *Reports → Action log* (Sent / Failed and the error; item 31).
+2. Did hydra-intake take it?
    ```bash
-   hydra ps
-   hydra logs keep-api | tail -40
+   hydra logs intake | tail -40
+   hydra test links          # Zabbix → Intake (route, key), Intake → AI queue / Vector / SMTP
    ```
-   When `Application startup complete` appears, the API is ready.
-2. Reload the page with **Ctrl+F5**.
-3. If it still does not work, see `hydra errors keep-ui`.
+3. Is the level high enough? Hydra shows what the Zabbix action sends (condition *Trigger severity ≥ Warning*)
+   and what the sync reaches (`ZABBIX_SYNC_SEVERITY`, `hydra zabbix level warning`).
+4. Vector or ClickHouse down → hydra-intake keeps the alerts on disk and sends them when they are back.
 
 An empty incident list is normal until Zabbix sends the first alert.
 
@@ -461,7 +466,7 @@ What it does, in order:
 4. makes a **backup** of the current state (`BACKUP_ON_UPDATE`);
 5. adds to `.env` only the settings the new version needs (existing ones are kept);
    creates only the missing secrets — **passwords, tokens, `.env` and certificates stay the same**;
-6. renders `runtime/` again (Keep workflows, Authelia…);
+6. renders `runtime/` again (Authelia, ClickHouse SQL…);
 7. recreates the Docker networks if their layout changed (short stop, data is kept);
 8. pulls new Docker images from `versions.env` (or loads them from the offline bundle),
    and rebuilds the Superset image only if its Dockerfile changed;
@@ -486,28 +491,17 @@ hydra move /opt/hydra
 Secrets (`secrets/`), `.env`, `certs/`, `runtime/` and `models/` are not in git, so `git pull`
 never touches them.
 
-### 22. Keep: "Permission denied: '/state/…'" / "Error creating API key"
+### 22. hydra-intake: alerts wait / "AI analysis FAILED" from intake
 
-The `keep-api` log shows the lines
-`Error creating API key: [Errno 13] Permission denied: '/state/keep-webhook'`,
-`Error retrieving webhook settings` and `Unsupported authentication scheme: Bearer`.
+**Symptom:** PIPELINE → Intake shows "N alert(s) waiting for … min", or an "AI analysis FAILED" email
+arrives although the AI server works.
 
-**Cause:** Docker creates the `keep_state` volume (folder `/state`) as `root`, while Keep runs
-as the user `keep` (UID 1000), so it cannot write its keys. The *Settings → Webhook* page in
-Keep then does not work.
+**Cause:** hydra-intake keeps every alert on disk and retries; it waits for Vector (the archive) or for the
+portal (the AI queue). When the portal does not take an alert for `INTAKE_ASK_GIVE_UP_MINUTES` (15),
+intake emails "AI analysis FAILED" so the alert is not lost.
 
-**Fix:** the one-shot container `keep-state-init` sets the owner of the folder before Keep starts:
-```bash
-hydra update
-sudo docker compose logs keep-state-init     # [hydra] /state -> 1000:1000
-```
-Then open *Settings → Webhook* in Keep again.
-
-**Note:** the message `Unsupported authentication scheme: Bearer` (ERROR) stays after the fix
-and appears on every load of a Keep page. It is harmless: the Keep UI sends
-`Authorization: Bearer …` with every request, Keep first tries it as an API key, fails and logs
-it, then signs the user in from the Authelia headers and the request goes through. `diag.sh`
-does not count this message as an error.
+**Fix:** `hydra logs intake | tail -40` names what it waits for; `hydra ps` (is the portal or Vector down?),
+then `hydra restart portal` or `hydra restart vector`. The waiting alerts go out by themselves when it is back.
 
 ### 23. Hosts in 172.17–172.31 are unreachable from Hydra
 
@@ -532,7 +526,7 @@ Data, passwords and settings stay. Check: `hydra diag` → "Docker networks: 192
 
 ## Zabbix
 
-> Setup guide for the whole Zabbix ↔ Keep ↔ Hydra chain: [ZABBIX_INTEGRATION.md](ZABBIX_INTEGRATION.md).
+> Setup guide for the whole Zabbix ↔ Hydra chain: [ZABBIX_INTEGRATION.md](ZABBIX_INTEGRATION.md).
 
 ### 24. Zabbix: "404 Not Found" or the link opens an empty Apache page
 
@@ -627,27 +621,27 @@ Check: `hydra test zabbix` — step 3 "Sees N hosts", step 4 "Read-only: Zabbix 
   and `grep <host> /var/log/zabbix/zabbix_server.log` ("connection restored" = works).
 - Messages "not supported … not enough data" for disks at the beginning are normal.
 
-### 30. Zabbix → Keep: "ZABBIX_SOURCE_CIDRS is empty"
+### 30. Zabbix → Hydra: "ZABBIX_SOURCE_CIDRS is empty"
 
-**Symptom:** `hydra test links` → "Zabbix → Keep (IP filter): ZABBIX_SOURCE_CIDRS is empty".
+**Symptom:** `hydra test links` → "Zabbix → Intake (IP filter): ZABBIX_SOURCE_CIDRS is empty".
 
 **Cause:** Traefik lets the webhook through only from the addresses in `ZABBIX_SOURCE_CIDRS`;
 empty = nobody (except the server itself). Usually the installation was stopped before the value was saved.
 
 **Fix:** `hydra install` (Zabbix part — it offers the Zabbix server IP) or in `.env`
 `ZABBIX_SOURCE_CIDRS=10.20.0.10`, then `hydra update`.
-Check: the line "Zabbix → Keep (route) … only 10.20.0.10 may send".
+Check: the line "Zabbix → Intake (route) … only 10.20.0.10 may send".
 
 ### 31. Zabbix webhook: the Test button fails
 
-The "Hydra Keep" media type is imported from the portal (**Settings → Zabbix → Hydra alerts → DOWNLOAD**),
+The "Hydra" media type is imported from the portal (**Settings → Zabbix → Hydra alerts → DOWNLOAD**),
 so the URL and key cannot be mistyped. If Test still fails, the message says why:
 
 | Message in Zabbix | Cause | Fix |
 |---|---|---|
-| `Keep returned HTTP 403` | Traefik IP filter: the Zabbix server is not in `ZABBIX_SOURCE_CIDRS` | item 30 |
-| `Keep returned HTTP 401` | the key is not valid (e.g. a file from another Hydra) | download the file again from **this** Hydra and import (Update existing) |
-| `Couldn't resolve host` | the Zabbix server does not know `keep-api.<domain>` | DNS record or `/etc/hosts` on the Zabbix server |
+| `Hydra returned HTTP 403` (old media type: `Keep returned …`) | Traefik IP filter: the Zabbix server is not in `ZABBIX_SOURCE_CIDRS` | item 30 |
+| `Hydra returned HTTP 401` | the key is not valid (e.g. a file from another Hydra) | download the file again from **this** Hydra and import (Update existing) |
+| `Couldn't resolve host` | the Zabbix server does not know `portal.<domain>` (old media type: `keep-api.<domain>`) | DNS record or `/etc/hosts` on the Zabbix server |
 | `SSL certificate problem` | the Zabbix server does not trust the Hydra CA | `certs/ca/hydra-ca.crt` from Hydra into `/usr/local/share/ca-certificates/` + `update-ca-certificates` on the Zabbix server |
 | `Timeout` | firewall between Zabbix and Hydra (443) | network team / `ufw` on Hydra |
 
@@ -681,7 +675,7 @@ hydra test links
 
 ### 34. Portal: HolmesGPT is busy / question waits in the queue
 
-A local CPU model answers **one question at a time**. Chat questions and Keep alerts wait in one
+A local CPU model answers **one question at a time**. Chat questions and Zabbix alerts wait in one
 queue ("Queued: HolmesGPT is answering another question …"), and the state is shown in the
 INVESTIGATION header (*HOLMESGPT BUSY · 3 min · 1 WAITING*). A long question can be stopped with
 **STOP**. Number of parallel questions: `HOLMES_PORTAL_PARALLEL` in `.env`.
@@ -769,8 +763,8 @@ hydra backup               # now
 hydra backup list          # list (newest first)
 hydra restore <file>       # restore: asks first, backs up the CURRENT state, stops Hydra briefly
 ```
-It contains: `.env`, `secrets/`, `certs/`, `runtime/`, PostgreSQL (Keep, NetBox, Authelia with the
-2FA phones, Superset), small Docker volumes (Keep keys, NetBox files)
+It contains: `.env`, `secrets/`, `certs/`, `runtime/`, PostgreSQL (NetBox, Authelia with the
+2FA phones, Superset), small Docker volumes (NetBox files, Authelia)
 and the local ClickHouse without the logs table
 (`BACKUP_CLICKHOUSE_LOGS=true` to include it). Folder: `BACKUP_DIR` (default
 `/var/backups/hydra`, root only); the newest `BACKUP_KEEP` are kept. The state is shown in the
@@ -818,10 +812,10 @@ in `.env`, then `hydra update`. The default limits are in `docker-compose.yml` (
 
 ### 47. Alert storm: "Same host was investigated … reused" / "HolmesGPT was busy too long"
 
-Keep calls HolmesGPT through the portal, in the **same queue** as chat
+hydra-intake hands alerts to HolmesGPT through the portal, in the **same queue** as chat
 questions (a local model does one thing at a time):
 - the same host within `ALERT_DEDUP_MINUTES` (15 min) → the same analysis is reused (noted at the top);
-- if the queue waits longer than 45 minutes → Keep sends the email "AI analysis FAILED" and the
+- if the queue waits longer than 45 minutes → the portal sends the email "AI analysis FAILED" and the
   alert is triaged by hand.
 
 During an alert storm this is expected. On GPU servers (vLLM) the queue empties much faster.
@@ -834,12 +828,12 @@ SETTINGS link.
 
 ### 49. An old AI question keeps the model busy ("still working…", queue does not move)
 
-Every AI question (portal chat, Keep alert, `hydra test`, `hydra test links --ai`) goes through
+Every AI question (portal chat, Zabbix alert, `hydra test`, `hydra test links --ai`) goes through
 the portal queue and is **streamed**, so it can be stopped at any time:
 - `hydra ai` — what is running or waiting, and for how long;
 - `hydra ai stop` — stops everything, restarts HolmesGPT, the model is free at once;
 - a question is stopped automatically after `AI_MAX_RUN_MINUTES` (30), when the browser tab is
-  closed, when Keep gives up, or with Ctrl+C in `hydra test`;
+  closed, or with Ctrl+C in `hydra test`;
 - `hydra restart holmes|portal|llm|all`, `hydra stop` and `hydra update` stop running questions
   **before** the restart, print a warning and write them to `runtime/ai-interrupted.log`.
   A stopped chat question shows "Stopped: …" in the portal — ask it again.
@@ -868,8 +862,8 @@ AI queue, never a guess): **ANALYZING n MIN** (green, slow blink), **QUEUED #n**
 FAILED and STOPPED are kept in the portal's memory — after a portal restart only saved reports remain.
 
 Open an incident (click) for three small buttons — they are not on the closed card, so they are not hit by mistake:
-- **⟳ Re-analyze** — a new analysis with the same question Keep asks (any level, also Warning);
-  the report is saved like Keep's (`notified_to` = "manual re-analysis by <user>").
+- **⟳ Re-analyze** — a new analysis with the same question hydra-intake asks (any level);
+  the report is saved like the automatic ones (`notified_to` = "manual re-analysis by <user>").
 - **✕ Dismiss** (administrators) — the first click asks "Confirm dismiss?", the second hides the
   incident in Hydra only and stops its analysis; who/when go to `hydra.incident_dismissals`.
 - **Close ↗** — opens the problem in Zabbix to close it there (Hydra never writes to Zabbix);
@@ -976,7 +970,7 @@ The line above `✗` names the test and the reason (file and line, or the route)
 
 ### 62. Email: `hydra test email` fails (Gmail and other SMTP)
 
-`hydra test email <address>` sends one email from `keep-api` with Hydra's settings and names the problem:
+`hydra test email <address>` sends one email from the portal with Hydra's settings and names the problem:
 - **"refused the sign-in" (535)**:
   * With Gmail, the password must be the 16-letter **App Password**, not the normal Gmail password.
   * 2-Step Verification must be on before myaccount.google.com/apppasswords offers one.
@@ -1016,7 +1010,7 @@ The line above `✗` names the test and the reason (file and line, or the route)
 
 ### 65. A password is lost: which command helps
 
-**Tools without a password of their own.** The portal, Keep, NetBox and Superset sign people in through
+**Tools without a password of their own.** The portal, NetBox and Superset sign people in through
 the Hydra sign-in (Authelia), with the same user and password. No separate command is needed.
 
 **Sign-in problems:**
