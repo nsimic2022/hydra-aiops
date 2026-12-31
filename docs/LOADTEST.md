@@ -176,8 +176,19 @@ hydra loadtest clean
 ```
 
 This closes every test problem and waits a minute, so that Hydra sees them close. Then it deletes every
-test host from the test Zabbix, with its items, triggers and history. Last, it deletes the test rows
-(`host LIKE 'lt-%'`) from Hydra's ClickHouse: logs, alerts, AI reports, ratings, the memory vectors (so
-test cases never become hints for real alerts) and log statistics. The text files in `logs/` stay. With ClickHouse
+test host from the test Zabbix, with its items, triggers and history. Then, in Hydra:
+
+| Where | What is deleted |
+|---|---|
+| ClickHouse (every table with a host: logs, alert_events, ai_reports, ai_ratings, case_vectors, log_sources, log_patterns_hourly, incident_dismissals) | rows of `lt-*` hosts — so test cases never become hints for real alerts |
+| Keep's database (`loadtest/keep_purge.sql`) | alerts with host `lt-*` **and** environment `loadtest`, their last state, enrichments, history, raw events and the workflow runs that ran only for them — one transaction |
+| Files | the run journals (`runtime/loadtest/`) and `logs/ai-report-loadtest-*.txt` |
+| Portal | restarted, so its memory of the test analyses is empty |
+
+At the end it runs **`hydra loadtest leftovers`** (read-only, also on its own): how many test rows are still
+in each ClickHouse table, in Keep, in files and in the test Zabbix — "Nothing of the load test is left in
+Hydra" when all are 0. Not counted: emails already sent, the containers' own logs (they rotate), and the
+`Hydra loadtest` group, user group and user in the test Zabbix (delete them by hand when you no longer test).
+With ClickHouse or PostgreSQL on another server, it prints the SQL for that server's administrator. With ClickHouse
 on a separate Storage server, it prints the SQL for that server's administrator instead. Finally, delete
 the `Hydra loadtest` host group, user group and user in the test Zabbix.

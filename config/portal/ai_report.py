@@ -100,13 +100,17 @@ def build(args: list[str]) -> str:
         hours = int(args[0]) if args and args[0].isdigit() and 0 < int(args[0]) <= 24 * 90 else 24
         t0, t1 = now - hours * 3600, now
         period = f"last {hours} h: {utc(t0)} – {utc(t1)}"
-    rows = _ch_query("""SELECT toUnixTimestamp64Milli(created_at) AS ms, alert_name AS name, host, host_ip AS ip,
-        severity, zabbix_event_id AS event, zabbix_trigger_id AS trigger, ai_model AS model, ai_tool_calls AS tools,
-        ai_analysis AS analysis, notified_to AS notified
-        FROM hydra.ai_reports
-        WHERE created_at BETWEEN fromUnixTimestamp({t0:UInt32}) AND fromUnixTimestamp({t1:UInt32})
-          AND (NOT {test:UInt8} OR host LIKE 'lt-%')
-        ORDER BY created_at DESC LIMIT {lim:UInt32} FORMAT JSON""",
+    # one row per Zabbix event (its newest report): a repeated delivery of the same event is not a new analysis
+    rows = _ch_query("""SELECT toUnixTimestamp64Milli(max(created_at)) AS ms, argMax(alert_name, created_at) AS name,
+        argMax(host, created_at) AS host, argMax(host_ip, created_at) AS ip, argMax(severity, created_at) AS severity,
+        any(zabbix_event_id) AS event, argMax(zabbix_trigger_id, created_at) AS trigger, argMax(ai_model, created_at) AS model,
+        argMax(ai_tool_calls, created_at) AS tools, argMax(ai_analysis, created_at) AS analysis,
+        argMax(notified_to, created_at) AS notified
+        FROM (SELECT * FROM hydra.ai_reports
+              WHERE created_at BETWEEN fromUnixTimestamp({t0:UInt32}) AND fromUnixTimestamp({t1:UInt32})
+                AND (NOT {test:UInt8} OR host LIKE 'lt-%'))
+        GROUP BY if(zabbix_event_id = '', toString(created_at), zabbix_event_id)
+        ORDER BY ms DESC LIMIT {lim:UInt32} FORMAT JSON""",
                       {"t0": int(t0), "t1": int(t1) + 60, "test": int(test_only), "lim": MAX_ROWS})
     results = portal_results()
     by_event = {str(r.get("event")): r for r in results or []}

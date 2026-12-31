@@ -105,6 +105,8 @@ def with_ai_state(incidents: list[dict[str, Any]]) -> list[dict[str, Any]]:
                 st = {"ai_status": "stopped"}
             elif text.startswith("Load test: AI skipped"):
                 st = {"ai_status": "skipped"}
+            elif text.startswith("AI paused"):
+                st = {"ai_status": "paused"}
             elif text:
                 st = {"ai_status": "nonconclusive" if verdict_of(text) == "nonconclusive" else "finished"}
             elif x.get("kind") in ("silent", "logx"):
@@ -130,6 +132,7 @@ ALERT_QUEUE_MAX_S = 2700           # Keep waits 3600 s for this step
 _ALERT_LOCK = threading.Lock()
 _ALERT_RUNNING: dict[str, threading.Event] = {}
 _ALERT_DONE: dict[str, tuple[float, int, dict[str, Any]]] = {}
+_ALERT_DONE_EVENT: dict[str, str] = {}   # which Zabbix event each remembered analysis was for
 
 
 def _alert_dedup_s() -> int:
@@ -181,10 +184,15 @@ def ask_for_alert(payload: dict[str, Any], key: str, ctl: dict[str, Any], kind: 
     with _ALERT_LOCK:
         for k in [k for k, (t, _c, _r) in _ALERT_DONE.items() if now - t > _alert_dedup_s()]:
             _ALERT_DONE.pop(k, None)
+            _ALERT_DONE_EVENT.pop(k, None)
         if key and key in _ALERT_DONE:
             t, code, res = _ALERT_DONE[key]
             mins = max(1, int((now - t) / 60))
             reused = dict(res)
+            if event and event == _ALERT_DONE_EVENT.get(key):
+                # Keep sent the SAME Zabbix event again (an update of it): it is analysed, reported and
+                # emailed already — nothing new to store or send
+                reused["hydra_same_event"] = True
             reused["analysis"] = (f"The same host was analyzed {mins} min ago — that analysis is shown again.\n\n"
                                   + str(res.get("analysis") or ""))
             return code, reused
@@ -233,6 +241,7 @@ def ask_for_alert(payload: dict[str, Any], key: str, ctl: dict[str, Any], kind: 
         if key and code == 200 and not ctl.get("stopped"):
             with _ALERT_LOCK:
                 _ALERT_DONE[key] = (time.time(), code, res)
+                _ALERT_DONE_EVENT[key] = event
         return code, res
     finally:
         ctl["done"].set()

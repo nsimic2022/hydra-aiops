@@ -43,6 +43,7 @@ run "logic"    python3 -m unittest test_portal_units
 run "loadtest" python3 -m unittest test_loadtest
 run "zammad"   python3 -m unittest test_zammad
 run "tunnel"   python3 -m unittest test_llm_tunnel
+run "clean"    python3 -m unittest test_keep_purge
 
 if command -v node >/dev/null; then
   run "ui" node --test --test-reporter=dot "${ROOT}"/ui/tests/*.test.js

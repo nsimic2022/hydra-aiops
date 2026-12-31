@@ -5,6 +5,7 @@ from __future__ import annotations
 import re
 import select
 import socket
+import os
 import threading
 import time
 from typing import Any
@@ -171,6 +172,26 @@ def ai_result(event: str, state: str, msg: str = "", log: list[str] | None = Non
                              "secs": int(secs), "what": what[:255], "work": work or {}}
         for k in sorted(_AI_RESULT, key=lambda k: _AI_RESULT[k]["at"])[:-500]:
             _AI_RESULT.pop(k, None)
+
+
+def _pause_file() -> str:
+    """The flag file of "hydra ai pause" (in the portal's data folder: no restart needed to pause or resume)."""
+    return os.path.join(os.environ.get("PORTAL_DATA_DIR", "/hydra/portal-data"), "ai-paused")
+
+
+def ai_paused() -> bool:
+    """True while the AI is paused (hydra ai pause): new alerts are stored and shown, but not analysed."""
+    return os.path.exists(_pause_file())
+
+
+PAUSED = "AI paused"
+
+
+def paused_answer() -> dict[str, Any]:
+    """The answer for an alert that arrived while the AI was paused (stored, no email)."""
+    return {"analysis": f"{PAUSED} (hydra ai pause) — this alert was stored but not analysed. "
+                        "Re-analyze runs it now; hydra ai start resumes the automatic analyses.",
+            "tool_calls": [], "conversation_history": [], "mail": "no"}
 
 
 def ai_work(event: str) -> dict[str, Any]:

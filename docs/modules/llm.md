@@ -89,6 +89,8 @@ Switching restarts HolmesGPT and the portal, and stops analyses that are running
 | Logs | `hydra logs ollama-cpu` / `hydra logs ollama` / `hydra logs vllm` (local) |
 | New model (local Ollama) | `OLLAMA_MODEL` in option 1; `hydra update` downloads it when there is internet; the offline bundle brings it |
 | New model (vLLM) | put it in `models/hf/`, set `VLLM_HF_REPO` / `VLLM_MODEL_DIR` |
+| Pause the AI (alerts still stored and shown) | `hydra ai pause`; resume: `hydra ai start` (flag `runtime/portal/ai-paused`, no restart; the page shows AI PAUSED) |
+| Full or light | `hydra ai full` / `hydra ai light on` (`hydra ai status` shows which) |
 | What did the AI do? | `hydra ai report` (`config/portal/ai_report.py`, last 24 h) or `hydra ai report loadtest` → `logs/ai-report-<…>.txt`: every analysis with its tools, answer, verdict and time, and the failed ones with why |
 | Slow answers on CPU | `hydra ai light on` for tests; otherwise TROUBLESHOOTING 35 and 52: `AI_MAX_STEPS=15`, `AI_ALERT_MODE=fast`, a smaller context |
 | Backup | models are not in the backup; they come from the offline bundle or are downloaded again |

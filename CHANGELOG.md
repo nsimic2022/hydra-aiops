@@ -2,6 +2,20 @@
 
 ## Unreleased
 
+**hydra ai: status, pause, start, full**
+- `hydra ai status` (model, full/light, active/paused, the queue), `hydra ai pause` (new alerts stored and
+  shown, not analysed; AI PAUSED on the page and on the cards), `hydra ai start` (resume, start the AI
+  containers), `hydra ai full [on|off]`.
+
+**Load test: nothing stays behind**
+- `hydra loadtest clean` now also cleans Keep's database (test alerts, history, workflow runs; only alerts
+  with host lt-* and environment loadtest, one transaction, tested on PostgreSQL), the run journals and the
+  load test AI reports, and restarts the portal. `hydra loadtest leftovers` counts what is left everywhere.
+
+**Fixes**
+- The same Zabbix event delivered again by Keep no longer stores a second report or sends a second email.
+- `hydra ai report` shows one row per event.
+
 **Load test clean**
 - `hydra loadtest clean` also deletes the test ratings and memory vectors (every analysis is a vector now).
 - Test and real never mix: real alerts never get load test cases as memory or as "other hosts at the same

@@ -131,6 +131,16 @@ class RealClickHouse(ClickHouseFixture, unittest.TestCase):
             test = [c["event"] for c in server.similar_cases("610", "lt-linux-0002", "Service sshd is not running")]
         self.assertNotIn("609", real)
         self.assertEqual(test, ["609"])
+        # hydra ai report: the real SQL, one row per event even when an event was reported twice
+        self.sql("INSERT INTO hydra.ai_reports (alert_fingerprint, alert_name, alert_source, zabbix_event_id, host, severity,"
+                 " alert_started_at, ai_analysis, ai_model, created_at) VALUES "
+                 "('u4', 'Service sshd is not running', 'zabbix', '601', 'hx', 'high', now64(3), '## Summary\\nOOM killed sshd.', 'm', now64(3) - 3500)")
+        import ai_report
+        with mock.patch.object(ai_report, "portal_results", return_value=[]):
+            text = ai_report.build(["24"])
+        self.assertNotIn("ClickHouse is not readable", text)
+        self.assertEqual(text.count("event 601,"), 1, "event 601 once, though reported twice")
+        self.assertEqual(text.count("event 609,"), 1)
         # resolved in Zabbix: listed for RESOLVED_SHOW_MINUTES, with its AI report
         self.sql("INSERT INTO hydra.alert_events (event_time, alert_fingerprint, zabbix_event_id, zabbix_trigger_id, alert_name,"
                  " host, host_ip, severity, zabbix_severity, status, environment) VALUES"

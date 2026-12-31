@@ -1030,3 +1030,28 @@ class AiWorkTimeline(unittest.TestCase):
         self.assertEqual(st[2]["text"], "3rd time in 24 h, flapping; earlier analysis 41; 2 other hosts at the same time")
         self.assertEqual(st[4]["text"], "2 earlier similar case(s)")
         self.assertEqual([s["name"] for s in host_history.stages({}, "", None, "", False)], ["alert"])
+
+
+class AiPause(unittest.TestCase):
+    """hydra ai pause / start: a flag file in the portal's data folder; new alerts are stored, not analysed."""
+
+    def test_flag_answer_state_and_wiring(self):
+        import ai_queue
+        import holmes
+        d = tempfile.mkdtemp(prefix="hydra-pause-")
+        with mock.patch.dict(os.environ, {"PORTAL_DATA_DIR": d}):
+            self.assertFalse(ai_queue.ai_paused())
+            open(os.path.join(d, "ai-paused"), "w").close()
+            self.assertTrue(ai_queue.ai_paused())
+        a = ai_queue.paused_answer()
+        self.assertEqual(a["mail"], "no")
+        self.assertTrue(a["analysis"].startswith("AI paused (hydra ai pause)"))
+        st = holmes.with_ai_state([{"id": "1", "host": "h", "severity": "high", "ai_analysis": a["analysis"], "ai_ts": 1}])
+        self.assertEqual(st[0]["ai_status"], "paused")
+        app = (ROOT / "config" / "portal" / "http_app.py").read_text(encoding="utf-8")
+        self.assertLess(app.index('if kind == "alert" and ai_paused():'), app.index("if loadtest and not lt_take("))
+        cli = (ROOT / "hydra").read_text(encoding="utf-8")
+        self.assertIn(': > "${HYDRA_DIR}/runtime/portal/ai-paused"', cli)
+        self.assertIn('rm -f "${HYDRA_DIR}/runtime/portal/ai-paused"', cli)
+        for sub in ("status", "stop", "pause", "start", "light", "full", "report"):
+            self.assertIn(f"  hydra ai {sub}", cli)

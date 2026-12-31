@@ -33,12 +33,14 @@ from ai_queue import (
     HOLMES_MAX_PARALLEL,
     _HOLMES_SLOTS,
     _shutdown_resp,
+    ai_paused,
     ai_results,
     alert_behavior,
     ask_finished,
     ask_register,
     ask_running,
     new_ctl,
+    paused_answer,
     socket_closed,
     stop_ctl,
     watchdog,
@@ -557,6 +559,15 @@ class Handler(BaseHTTPRequestHandler):
             self._json(400, {"error": "ask is required"})
             return
         lt_name = str(body.get("hydra_alert") or "")
+        if kind == "alert" and ai_paused():
+            # hydra ai pause: the alert is stored and shown (Keep, INCIDENTS), only not analysed
+            if run_async:
+                threading.Thread(target=finish, args=(info, 200, paused_answer(), True), name="hydra-ai-paused",
+                                 daemon=True).start()
+                self._json(202, {"accepted": True, "async": True, "paused": True})
+            else:
+                self._json(200, paused_answer())
+            return
         if loadtest and not lt_take(lt_name, event=event, host=inv_host or dedup):
             # Load test: this alarm kind was already analysed — answer at once, the model stays free
             if run_async:
@@ -636,11 +647,16 @@ class Handler(BaseHTTPRequestHandler):
                 except Exception as exc:  # noqa: BLE001 — the FAILED email must still go out
                     ctl["done"].set()
                     code, result = 500, {"error": f"{type(exc).__name__}: {exc}"}
+                if result.pop("hydra_same_event", False):
+                    # the same Zabbix event came again: its report and email exist already
+                    print(f"[hydra-portal] event {event} came again — already analysed, reported and emailed", flush=True)
+                    return
                 finish(info, code, result, loadtest)
             threading.Thread(target=run_and_report, name="alert-ai", daemon=True).start()
             return
         threading.Thread(target=watchdog, args=(ctl, lambda: socket_closed(sock)), name="alert-guard", daemon=True).start()
         code, result = run()
+        result.pop("hydra_same_event", None)
         try:
             self._json(code, result)
         except OSError:

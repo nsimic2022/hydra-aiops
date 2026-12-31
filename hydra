@@ -89,8 +89,11 @@ EOF
     ;;
     ai) cat <<EOF
 ${B}AI (HolmesGPT and the model)${N}
-  hydra ai                  what the AI is doing now (running, waiting)
-  hydra ai stop             stop every analysis and free the model
+  hydra ai status           model, mode (full / light), active or paused, and what it is doing now (also: hydra ai)
+  hydra ai stop             stop every analysis now and free the model
+  hydra ai pause            no new analyses (alerts are still stored and shown); running ones finish
+  hydra ai start            resume after a pause (and start HolmesGPT and the model if they are down)
+  hydra ai full [on|off]    full analyses (on) — off = light mode
   hydra ai light [on|off]   light mode for tests: short analyses on a small model (off = full)
   hydra ai report [h|loadtest]  what the AI did, as a text file in logs/ (default: last 24 hours)
   hydra ai cloud | local    TEST ONLY: a cloud LLM through the portal; local = back
@@ -118,7 +121,8 @@ ${B}Load test${N} (TEST Zabbix only, group "Hydra loadtest")
   hydra loadtest ai <n> [max]  AI analyses per alarm kind (default 3), at most max in total (60)
   hydra loadtest email <a|off>  where load test emails go
   hydra loadtest resolve    close every open test problem
-  hydra loadtest clean      delete the test hosts from Zabbix and their rows from Hydra (asks first)
+  hydra loadtest clean      delete the test hosts and everything the tests left in Hydra (asks first)
+  hydra loadtest leftovers  read-only: what of the load test is still anywhere
   hydra loadtest token      save the token of the Zabbix load test user (asked hidden)
   hydra loadtest check      only the safety checks — changes nothing (plan: what setup would create)
   hydra loadtest help       all load test commands and settings
@@ -262,7 +266,8 @@ cmd_ai() {
     stop)
       hydra_ai_interrupt "${HYDRA_DIR}" "hydra ai stop"
       dc restart holmes >/dev/null && ok "HolmesGPT restarted — the model is free." ;;
-    ""|list)
+    ""|list|status)
+      say "AI: model ${B}$(env_val AI_LLM_MODEL)${N} ($(env_val AI_MODE) / $(env_val AI_ENGINE)$([[ "$(env_val LLM_TUNNEL)" == "on" ]] && echo ", through the tunnel")) · mode ${B}$([[ "$(env_val AI_LIGHT)" == "on" ]] && echo "LIGHT (test)" || echo FULL)${N} · $([[ -e "${HYDRA_DIR}/runtime/portal/ai-paused" ]] && echo "${Y}PAUSED${N} (hydra ai start)" || echo "${G}active${N}")"
       out="$(hydra_ai "${HYDRA_DIR}" list)" || { warn "The portal does not answer (hydra ps; after an update: hydra update)."; return 1; }
       max="$(env_val AI_MAX_RUN_MINUTES)"
       if [[ -z "${out}" ]]; then ok "The AI is idle — nothing running or waiting."; else
@@ -283,8 +288,23 @@ cmd_ai() {
       ok "Cloud AI is off: HolmesGPT uses the local model again ($(env_val AI_LLM_MODEL))."
       say "The cloud key stays in secrets/ai_cloud_key (empty it to remove it)." ;;
     light) cmd_ai_light "${2:-}"; return $? ;;
+    full)
+      case "${2:-on}" in on) cmd_ai_light off ;; off) cmd_ai_light on ;; *) die "Usage: hydra ai full [on|off]" ;; esac
+      return $? ;;
+    pause)
+      mkdir -p "${HYDRA_DIR}/runtime/portal"
+      : > "${HYDRA_DIR}/runtime/portal/ai-paused" && chmod 644 "${HYDRA_DIR}/runtime/portal/ai-paused"
+      ok "AI paused: new alerts are still stored and shown in INCIDENTS, but not analysed (no AI email)."
+      say "Analyses already running or waiting finish. The page shows AI PAUSED. Resume: hydra ai start"
+      return 0 ;;
+    start)
+      rm -f "${HYDRA_DIR}/runtime/portal/ai-paused"
+      dc up -d --pull never --no-build >/dev/null 2>&1 || warn "could not start every container — hydra ps"
+      ok "AI active: new alerts are analysed again (HolmesGPT and the model are running)."
+      say "Alerts that came while it was paused: Re-analyze on their card."
+      return 0 ;;
     report) cmd_ai_report "${2:-}"; return $? ;;
-    *) die "Usage: hydra ai [stop | cloud | local | light on|off | report [hours|loadtest]]" ;;
+    *) die "Usage: hydra ai [status | stop | pause | start | light on|off | full on|off | report [hours|loadtest] | cloud | local]" ;;
   esac
   if [[ "$(env_val AI_LIGHT)" == "on" ]]; then
     say "${Y}LIGHT AI mode is on (test): short analyses, $(env_val AI_LIGHT_STEPS) model calls at most. Full analyses: hydra ai light off${N}"
@@ -945,7 +965,7 @@ cmd_loadtest() {
   local sub="${1:-help}" st="${HYDRA_DIR}/runtime/loadtest" tok
   [[ $# -gt 0 ]] && shift
   mkdir -p "${st}"; chown 65534:65534 "${st}"; chmod 755 "${st}"
-  case "${sub}" in plan|check|setup|resolve|run|start|clean) lt_subnet ;; esac
+  case "${sub}" in plan|check|setup|resolve|run|start|clean|leftovers) lt_subnet ;; esac
   [[ -f "${HYDRA_DIR}/secrets/loadtest_zabbix_token" ]] || { : > "${HYDRA_DIR}/secrets/loadtest_zabbix_token"; chmod 644 "${HYDRA_DIR}/secrets/loadtest_zabbix_token"; }
   case "${sub}" in
     token)
@@ -1021,10 +1041,15 @@ cmd_loadtest() {
       say "Containers now (CPU, memory):"
       docker stats --no-stream --format '  {{.Name}}\t{{.CPUPerc}}\t{{.MemUsage}}' \
         | grep -E 'portal|keep|holmes|vector|clickhouse|ollama|llm|loadtest' || true ;;
+    leftovers)
+      lt_leftovers ;;
     clean)
       lt_running && die "A load test is running — first: hydra loadtest stop"
       local ans=""
-      read -r -p "Delete ALL load test hosts (lt-*) from the test Zabbix and their rows from Hydra? [y/N] " ans || true
+      say "This deletes: the test hosts (lt-*) in the test Zabbix; in Hydra their logs, alerts, AI reports, ratings,"
+      say "memory vectors and statistics; Keep's test alerts and workflow runs; the run journals and the load test"
+      say "AI reports in logs/. Real hosts and real alerts are never touched."
+      read -r -p "Delete ALL of it? [y/N] " ans || true
       [[ "${ans}" =~ ^[dDyY]$ ]] || { say "Nothing deleted."; return 0; }
       lt_run clean || exit $?
       lt_purge ;;
@@ -1042,7 +1067,8 @@ ${B}hydra loadtest${N} — fire hundreds of test incidents and syslog at Hydra (
   hydra loadtest stop         stop now; every open test problem is closed first
   hydra loadtest report       what was sent vs. what Hydra received, AI, logs, response times
   hydra loadtest resolve      close every test problem
-  hydra loadtest clean        delete the test hosts from Zabbix and their rows from Hydra
+  hydra loadtest clean        delete the test hosts and EVERYTHING the tests left in Hydra (asks first)
+  hydra loadtest leftovers    read-only: what of the load test is still anywhere (ClickHouse, Keep, files, Zabbix)
 Settings in .env: LOADTEST_HOSTS (1200), LOADTEST_START_OPEN (20), LOADTEST_PEAK_OPEN (150),
 LOADTEST_MINUTES (120, max 1440), LOADTEST_LOGS_PER_SEC (40), LOADTEST_AI_PER_KIND (3), LOADTEST_AI_MAX (60).
 Guide: docs/LOADTEST.md
@@ -1051,25 +1077,98 @@ EOF
   esac
 }
 
-# Deletes the load test rows (host lt-*) from Hydra's ClickHouse (local ClickHouse only)
+# Every ClickHouse table that can hold a load test host (lt-*): the clean deletes from all of them and
+# "hydra loadtest leftovers" counts them. inventory / inventory_imports never hold test hosts.
+LT_CH_TABLES=(logs alert_events ai_reports ai_ratings case_vectors log_sources log_patterns_hourly incident_dismissals)
+LT_KEEP_WHERE="(event::json ->> 'hostname') LIKE 'lt-%' AND (event::json ->> 'environment') = 'loadtest'"
+
+# SQL on the local ClickHouse as its admin (the password stays inside the container)
+lt_ch() {
+  # shellcheck disable=SC2016  # $(cat ...) runs inside the container on purpose
+  dc exec -T clickhouse sh -c 'umask 077; f=$(mktemp); printf "<clickhouse><password>%s</password></clickhouse>" "$(cat /run/secrets/ch_admin_password)" > "$f"; clickhouse-client --config-file "$f" --multiquery; rc=$?; rm -f "$f"; exit $rc'
+}
+
+# Deletes everything the load test left in Hydra, after the test hosts are gone from Zabbix:
+# ClickHouse rows (host lt-*), Keep's test alerts and workflow runs (loadtest/keep_purge.sql: only alerts
+# with host lt-* AND environment loadtest), the run journals and AI reports of the tests, the portal's memory.
 lt_purge() {
   local t sql=""
   if [[ "$(env_val CLICKHOUSE_MODE)" != "local" ]]; then
     say "ClickHouse is on the Storage server: ask its administrator to run (as an admin user):"
-    for t in logs alert_events ai_reports ai_ratings case_vectors log_sources log_patterns_hourly incident_dismissals; do
+    for t in "${LT_CH_TABLES[@]}"; do
       say "  DELETE FROM hydra.${t} WHERE host LIKE 'lt-%';"
     done
-    return 0
-  fi
-  for t in logs alert_events ai_reports ai_ratings case_vectors log_sources log_patterns_hourly incident_dismissals; do
-    sql+="DELETE FROM hydra.${t} WHERE host LIKE 'lt-%'; "
-  done
-  # shellcheck disable=SC2016  # $(cat ...) runs inside the container on purpose
-  if printf '%s' "${sql}" | dc exec -T clickhouse sh -c 'umask 077; f=$(mktemp); printf "<clickhouse><password>%s</password></clickhouse>" "$(cat /run/secrets/ch_admin_password)" > "$f"; clickhouse-client --config-file "$f" --multiquery; rc=$?; rm -f "$f"; exit $rc'; then
-    ok "Load test rows deleted from Hydra (logs, alerts, AI reports, ratings, memory vectors, log statistics)."
   else
-    warn "Could not delete the rows from ClickHouse (hydra logs clickhouse)."
+    for t in "${LT_CH_TABLES[@]}"; do
+      sql+="DELETE FROM hydra.${t} WHERE host LIKE 'lt-%'; "
+    done
+    if printf '%s' "${sql}" | lt_ch; then
+      ok "ClickHouse: load test rows deleted (logs, alerts, AI reports, ratings, memory vectors, log statistics)."
+    else
+      warn "Could not delete the rows from ClickHouse (hydra logs clickhouse)."
+    fi
   fi
+  if [[ "$(env_val PG_HOST | grep . || echo postgres)" == "postgres" ]]; then
+    local kout krc
+    kout="$(dc exec -T postgres psql -q -U postgres -d keep < "${HYDRA_DIR}/loadtest/keep_purge.sql" 2>&1)"; krc=$?
+    sed -n 's/^.*NOTICE:  *//p' <<< "${kout}" | sed 's/^/  /'
+    if [[ "${krc}" -eq 0 ]]; then
+      ok "Keep: the load test alerts, their history and their workflow runs deleted."
+    else
+      warn "Could not clean Keep's database — nothing was changed there: $(grep -m1 -i error <<< "${kout}")"
+    fi
+  else
+    say "Keep's database is on another PostgreSQL server: its administrator runs loadtest/keep_purge.sql there (database keep)."
+  fi
+  local n=0 f
+  for f in "${HYDRA_DIR}"/runtime/loadtest/*.jsonl "${HYDRA_DIR}"/runtime/loadtest/last-run "${HYDRA_DIR}"/logs/ai-report-loadtest-*.txt; do
+    [[ -e "${f}" ]] || continue
+    rm -f -- "${f}" && n=$((n + 1))
+  done
+  ok "Files: ${n} load test journal(s) and AI report(s) deleted (runtime/loadtest, logs/ai-report-loadtest-*)."
+  # The portal remembers recent analyses and the load test counters in memory: a restart forgets them
+  dc restart portal >/dev/null 2>&1 && ok "Portal restarted: its memory of the test analyses is empty."
+  say ""
+  lt_leftovers
+}
+
+# hydra loadtest leftovers — read-only: what of the load test is still anywhere in Hydra
+lt_leftovers() {
+  local t sql="" out total=0 line
+  say "${B}Load test leftovers${N} (read-only)"
+  if [[ "$(env_val CLICKHOUSE_MODE)" == "local" ]]; then
+    for t in "${LT_CH_TABLES[@]}"; do
+      sql+="SELECT '${t}', count() FROM hydra.${t} WHERE host LIKE 'lt-%' FORMAT TSV; "
+    done
+    if out="$(printf '%s' "${sql}" | lt_ch 2>/dev/null)"; then
+      while IFS=$'\t' read -r t line; do
+        [[ -n "${t}" ]] || continue
+        total=$((total + line))
+        printf '  ClickHouse %-22s %s\n' "${t}" "${line}"
+      done <<< "${out}"
+    else
+      warn "ClickHouse not readable"; total=-1
+    fi
+  else
+    say "  ClickHouse: on the Storage server — not checked here"
+  fi
+  if [[ "$(env_val PG_HOST | grep . || echo postgres)" == "postgres" ]]; then
+    line="$(dc exec -T postgres psql -tA -U postgres -d keep -c "SELECT count(*) FROM alert WHERE ${LT_KEEP_WHERE}" 2>/dev/null | tr -d '[:space:]')"
+    printf '  Keep       %-22s %s\n' "alerts" "${line:-?}"
+    [[ "${line}" =~ ^[0-9]+$ ]] && total=$((total + line))
+  fi
+  line="$(find "${HYDRA_DIR}/runtime/loadtest" "${HYDRA_DIR}/logs" -maxdepth 1 \( -name '*.jsonl' -o -name 'ai-report-loadtest-*' \) 2>/dev/null | wc -l)"
+  printf '  Files      %-22s %s\n' "journals / AI reports" "${line}"
+  total=$((total + line))
+  line="$(lt_run check 2>/dev/null | grep -oE '\(([0-9]+) test hosts' | grep -oE '[0-9]+' | head -n 1)"
+  [[ -n "${line}" ]] && { printf '  Zabbix     %-22s %s\n' "test hosts" "${line}"; total=$((total + line)); }
+  if [[ "${total}" -eq 0 ]]; then
+    ok "Nothing of the load test is left in Hydra."
+  else
+    say "  Still there: run hydra loadtest clean (when no test runs)."
+  fi
+  say "  Not counted: emails already sent, the containers' own logs (they rotate), and in the test Zabbix the"
+  say "  group, user group and user \"Hydra loadtest\" (delete them by hand when you no longer test)."
 }
 
 main() {

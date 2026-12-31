@@ -11,6 +11,7 @@ import urllib.parse
 import urllib.request
 from typing import Any
 
+from ai_queue import ai_paused
 from light_mode import light_on, light_steps
 from core import (
     AI_ENGINE,
@@ -359,6 +360,8 @@ def collect() -> dict[str, Any]:
         snap["resolved_minutes"] = _resolved_minutes()
     except Exception as exc:  # noqa: BLE001 — never break the status round
         print(f"[hydra-portal] recently resolved: {type(exc).__name__}: {exc}", flush=True)
+    if ai_paused():  # hydra ai pause: the page says why new alerts are not analysed
+        snap["ai_paused"] = True
     if light_on():   # tests: short analyses (light_mode.py) — the page shows it, so nobody takes them as full ones
         snap["ai_light"] = {"on": True, "steps": light_steps()}
     if cloud_on():   # test phase: the model is in the cloud (llm_relay.py) — the page shows a warning
