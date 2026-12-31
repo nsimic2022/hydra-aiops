@@ -34,7 +34,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any
 
 sys.path.insert(0, os.environ.get("HYDRA_PORTAL_CODE", "/portal"))
-from alert_notify import message, recipients, send_email  # noqa: E402  (the portal's code)
+from alert_notify import message, recipients, send_retrying  # noqa: E402  (the portal's code)
 from core import ENV, read_secret  # noqa: E402
 from zabbix_events import _LEVELS, alert_row, write_alert_rows  # noqa: E402
 
@@ -186,11 +186,11 @@ def post_ask(body: dict[str, str]) -> int:
 def failed_email(info: dict[str, str], why: str) -> None:
     loadtest = is_loadtest(info["host"], info["environment"])
     subject, text = message(info, None, loadtest)
-    try:
-        send_email(recipients(loadtest), subject, text)
-        log(f"event {info['event']} ({info['host']}): the portal did not take it ({why}) — FAILED email sent")
-    except (OSError, ValueError) as exc:
-        log(f"event {info['event']} ({info['host']}): the portal did not take it ({why}) and the email failed: {exc}")
+
+    def logged(ok: bool, detail: str) -> None:
+        log(f"event {info['event']} ({info['host']}): the portal did not take it ({why}) — "
+            + ("FAILED email sent" if ok else f"the FAILED email was not sent: {detail}"))
+    send_retrying(recipients(loadtest), subject, text, logged)
 
 
 def run_job(kind: str, body: dict[str, Any], age: float) -> bool:

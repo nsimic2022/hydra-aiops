@@ -253,6 +253,21 @@ class ClickHouseGrants(unittest.TestCase):
         self.assertRegex(self.sql, r"mv_log_patterns_hourly TO hydra\.log_patterns_hourly\s+DEFINER = CURRENT_USER SQL SECURITY DEFINER")
 
 
+class HolmesToolsets(unittest.TestCase):
+    """Read-only AI: every built-in HolmesGPT toolset that runs commands or reaches the network is OFF in
+    full mode (config.yaml), not only in light mode. Audit P3-02: connectivity_check is on upstream by default."""
+
+    MUST_BE_OFF = ("bash", "internet", "connectivity_check", "robusta")
+
+    def test_network_and_shell_toolsets_are_off(self):
+        import yaml
+        cfg = yaml.safe_load((ROOT / "config/holmes/config.yaml").read_text(encoding="utf-8"))
+        ts = cfg.get("toolsets") or {}
+        for name in self.MUST_BE_OFF:
+            self.assertIn(name, ts, f"{name} must be listed (an unlisted toolset keeps its upstream default)")
+            self.assertIs(ts[name].get("enabled"), False, f"{name} must be enabled: false")
+
+
 class Licences(unittest.TestCase):
     def test_bundled_code_is_credited(self):
         notice = read("NOTICE")

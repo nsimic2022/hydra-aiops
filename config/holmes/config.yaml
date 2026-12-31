@@ -27,6 +27,9 @@ toolsets:
   # Downloading web pages — OFF (air-gapped)
   internet:
     enabled: false
+  # TCP/DNS probe to any host and port the model names — OFF: a way out for prompt injection (audit P3-02)
+  connectivity_check:
+    enabled: false
   # Commercial Robusta platform — not used
   robusta:
     enabled: false

@@ -12,6 +12,7 @@ import time
 import socket
 import sys
 from pathlib import Path
+import smtplib
 import tempfile
 import threading
 import unittest
@@ -510,6 +511,86 @@ class NotifyRules(unittest.TestCase):
     def test_csv_cells_are_not_formulas(self):
         self.assertEqual(self.notify._cell("=cmd|' /C calc'!A0"), "'=cmd|' /C calc'!A0")
         self.assertEqual(self.notify._cell("High CPU"), "High CPU")
+
+
+class MailHeadersSurviveControlCharacters(unittest.TestCase):
+    """Audit P3-16: a control or line-separator character in an alert name or host stopped the whole email."""
+
+    def test_every_bad_character_still_sends(self):
+        import alert_notify
+        from unittest import mock
+        sent = []
+
+        class FakeSMTP:
+            def __init__(self, *a, **k):
+                pass
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *a):
+                return False
+
+            def starttls(self, **k):
+                pass
+
+            def send_message(self, msg):
+                sent.append(msg.as_bytes())
+        with mock.patch.dict(os.environ, {"SMTP_HOST": "smtp.example.lan", "SMTP_ENCRYPTION": "None", "MAIL_FROM": "hydra@example.lan"}), \
+             mock.patch.object(alert_notify.smtplib, "SMTP", FakeSMTP):
+            for ch in ["\r", "\n", "\x0b", "\x0c", "\x1c", "\x85", "\u2028", "\u2029", "\x00", "\t"]:
+                alert_notify.send_email(["noc@example.lan"], f"[Hydra AI] High | web{ch}01 | Disk{ch}full", f"body{ch}text")
+        self.assertEqual(len(sent), 10, "every email was built and sent")
+        self.assertIn(b"Subject: [Hydra AI] High | web 01 | Disk full", sent[0])
+        self.assertEqual(alert_notify.header_text("a\r\n\u2029  b"), "a b")
+
+
+class EmailRetries(unittest.TestCase):
+    """Audit P5-07: an SMTP failure lost the notification; now it is tried again after EMAIL_RETRY_MINUTES."""
+
+    def test_smtp_down_twice_then_up(self):
+        import alert_notify
+        from unittest import mock
+        calls, results = [], []
+
+        def flaky(to, subject, text):
+            calls.append(subject)
+            if len(calls) < 3:
+                raise smtplib.SMTPServerDisconnected("down")
+        done = threading.Event()
+
+        def on_result(ok, detail):
+            results.append((ok, detail))
+            if ok:
+                done.set()
+        with mock.patch.dict(os.environ, {"SMTP_HOST": "smtp.example.lan", "EMAIL_RETRY_MINUTES": "0.001,0.001,0.001"}), \
+             mock.patch.object(alert_notify, "send_email", flaky):
+            self.assertFalse(alert_notify.send_retrying(["noc@example.lan"], "subj", "text", on_result))
+            self.assertTrue(done.wait(5), "sent on the third try")
+        self.assertEqual(len(calls), 3)
+        self.assertEqual([ok for ok, _ in results], [False, False, True])
+        self.assertIn("next try in", results[0][1])
+        self.assertIn("(try 3)", results[2][1])
+
+    def test_a_refused_message_and_no_smtp_are_not_retried(self):
+        import alert_notify
+        from unittest import mock
+        calls = []
+
+        def bad(to, subject, text):
+            calls.append(1)
+            raise ValueError("header")
+        with mock.patch.dict(os.environ, {"SMTP_HOST": "smtp.example.lan", "EMAIL_RETRY_MINUTES": "0.001"}), \
+             mock.patch.object(alert_notify, "send_email", bad):
+            alert_notify.send_retrying(["a@example.lan"], "s", "t", lambda ok, d: None)
+            time.sleep(0.3)
+        self.assertEqual(len(calls), 1)
+        out = []
+        with mock.patch.dict(os.environ, {"SMTP_HOST": "", "EMAIL_RETRY_MINUTES": "0.001"}), \
+             mock.patch.object(alert_notify, "send_email", lambda *a: None):
+            alert_notify.send_retrying(["a@example.lan"], "s", "t", lambda ok, d: out.append((ok, d)))
+        self.assertEqual(out, [(False, "SMTP is not set up (SMTP_HOST)")])
+        self.assertEqual(alert_notify.retry_minutes(), [1.0, 5.0, 15.0])
 
 
 if __name__ == "__main__":
@@ -1292,15 +1373,15 @@ class AiQueueOrderAndStorms(unittest.TestCase):
         holmes._GROUPS.clear()
         with mock.patch.dict(os.environ, {"AI_GROUP_SECONDS": "180"}):
             self.assertEqual(holmes.group_key("Interface Gi1/0/24 down"), holmes.group_key("Interface Gi1/0/7 down"))
-            self.assertIsNone(holmes.group_join("ICMP ping lost", "sw-01", "100"), "the first host leads")
-            g = holmes.group_join("ICMP ping lost", "sw-02", "101")
-            self.assertIsNotNone(g)
-            self.assertIsNone(holmes.group_join("ICMP ping lost", "sw-01", "102"), "the leader's own next alert is its own")
-            holmes._GROUPS.clear()
-            self.assertIsNone(holmes.group_join("ICMP ping lost", "sw-01", "100"))
-            g = holmes.group_join("ICMP ping lost", "sw-02", "101")
+            joined, led = holmes.group_join("ICMP ping lost", "sw-01", "100")
+            self.assertIsNone(joined, "the first host leads")
+            self.assertIsNotNone(led)
+            g, _ = holmes.group_join("ICMP ping lost", "sw-02", "101")
+            self.assertIs(g, led)
+            self.assertEqual(holmes.group_join("ICMP ping lost", "sw-01", "102"), (None, None),
+                             "the leader's own next alert is analysed on its own")
             holmes.group_join("ICMP ping lost", "sw-03", "103")
-            holmes.group_done("ICMP ping lost", "sw-01", 200, {"analysis": "Uplink of rack A3 is down."})
+            holmes.group_done(led, 200, {"analysis": "Uplink of rack A3 is down."})
             code, res = holmes.group_answer(g, "sw-02", {})
         self.assertEqual(code, 200)
         self.assertIn("Alert storm: the same alert came from 3 hosts", res["analysis"])
@@ -1308,9 +1389,39 @@ class AiQueueOrderAndStorms(unittest.TestCase):
         self.assertIn("Uplink of rack A3 is down.", res["analysis"])
         self.assertEqual(res["hydra_group"], "sw-01")
 
+    def test_storm_waiters_get_the_answer_when_the_leader_outlives_the_window(self):
+        """Audit P5-06 case A: the leading analysis runs longer than AI_GROUP_SECONDS and a new storm of the
+        same alert starts meanwhile; the hosts that waited on the first leader still get its answer."""
+        import holmes
+        holmes._GROUPS.clear()
+        with mock.patch.dict(os.environ, {"AI_GROUP_SECONDS": "180"}), mock.patch.object(holmes, "ALERT_QUEUE_MAX_S", 5):
+            _, led = holmes.group_join("ICMP ping lost", "sw-01", "100")
+            g, _ = holmes.group_join("ICMP ping lost", "sw-02", "101")
+            led["since"] -= 200                                          # 200 s pass, the leader still runs
+            joined, led2 = holmes.group_join("ICMP ping lost", "sw-03", "102")
+            self.assertIsNone(joined, "the window is over: sw-03 leads a new group")
+            self.assertIsNot(led2, led)
+            holmes.group_done(led, 200, {"analysis": "uplink down"})     # the first leader finishes
+            code, res = holmes.group_answer(g, "sw-02", {})
+        self.assertEqual(code, 200)
+        self.assertIn("uplink down", res["analysis"])
+
+    def test_storm_waiters_survive_a_repeat_of_the_leader(self):
+        """Audit P5-06 case B: the leading host sends the same alert again while its analysis runs."""
+        import holmes
+        holmes._GROUPS.clear()
+        with mock.patch.dict(os.environ, {"AI_GROUP_SECONDS": "180"}), mock.patch.object(holmes, "ALERT_QUEUE_MAX_S", 5):
+            _, led = holmes.group_join("ICMP ping lost", "sw-01", "200")
+            g, _ = holmes.group_join("ICMP ping lost", "sw-02", "201")
+            self.assertEqual(holmes.group_join("ICMP ping lost", "sw-01", "202"), (None, None))
+            holmes.group_done(led, 200, {"analysis": "uplink down"})
+            code, res = holmes.group_answer(g, "sw-02", {})
+        self.assertEqual(code, 200)
+        self.assertIn("uplink down", res["analysis"])
+
     def test_storm_grouping_can_be_turned_off(self):
         import holmes
         holmes._GROUPS.clear()
         with mock.patch.dict(os.environ, {"AI_GROUP_SECONDS": "0"}):
-            holmes.group_join("ICMP ping lost", "sw-01", "100")
-            self.assertIsNone(holmes.group_join("ICMP ping lost", "sw-02", "101"))
+            self.assertEqual(holmes.group_join("ICMP ping lost", "sw-01", "100"), (None, None))
+            self.assertEqual(holmes.group_join("ICMP ping lost", "sw-02", "101"), (None, None))

@@ -142,7 +142,8 @@ class AgreedRules(unittest.TestCase):
         """Agreed: code, UI and docs in English (people's names in demo data may keep their letters)."""
         rx = re.compile("[\u010d\u0107\u0161\u017e\u0111\u010c\u0106\u0160\u017d\u0110]")  # Serbian Latin letters
         hits = [f"{f}:{i}" for f, t in text_files().items() for i, line in enumerate(t.splitlines(), 1)
-                if rx.search(line) and "Petrović" not in line]
+                if rx.search(line.replace("GREŠKA", "")) and "Petrović" not in line]
+        # (GREŠKA is one of the three audit statuses [OK] / [RIZIK] / [GREŠKA] the owner asked for in AUDIT/)
         self.assertEqual(hits, [])
         # Serbian words without the letters above (inventory.py accepts Serbian column names on purpose)
         words = re.compile(r"\b(korelacija|podesavanj\w*|greska|uputstvo|masin[ae]|nije|treba|mrez[ae]|korisni[ck]\w*|lozink[ae]|"
@@ -577,6 +578,14 @@ AI_MIN_SEVERITY=warning
 
 class BackupVerify(unittest.TestCase):
     """hydra backup verify: a good backup passes; a damaged or incomplete one is reported (read-only)."""
+
+    def test_rotation_only_after_a_good_backup(self):
+        """Audit P4-11: old backups were rotated out before the new one was checked, so failing nightly
+        backups could push out every good one."""
+        body = (ROOT / "backup.sh").read_text(encoding="utf-8")
+        do_backup = body[body.index("do_backup() {"):body.index("\n}\n", body.index("do_backup() {"))]
+        self.assertLess(do_backup.index('do_verify "${out}"'), do_backup.index("xargs -r rm -f"),
+                        "verify the new backup first, rotate afterwards")
 
     def make(self, t, pg=True, damage=False):
         import tarfile, gzip

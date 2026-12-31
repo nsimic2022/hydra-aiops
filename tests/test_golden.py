@@ -1,8 +1,8 @@
-"""Golden test: what every portal route answers today, and what the portal sends to Zabbix, HolmesGPT,
-Keep and Vector. Recorded once (HYDRA_GOLDEN_UPDATE=1); every later run must give the same answers,
+"""Golden test: what every portal route answers today, and what the portal sends to Zabbix, HolmesGPT
+and Vector. Recorded once (HYDRA_GOLDEN_UPDATE=1); every later run must give the same answers,
 so a cleanup or a split of the code cannot silently change or switch off a function.
 
-A real ClickHouse (see _clickhouse.py) with fixed demo rows, a fake Zabbix, HolmesGPT, Keep, Vector and
+A real ClickHouse (see _clickhouse.py) with fixed demo rows, a fake Zabbix, HolmesGPT, Vector and
 embedding server on one local port, and a real portal process. Times, ids of the moment and durations are
 replaced by placeholders before comparing; everything else must match exactly.
 
@@ -85,7 +85,7 @@ def norm(v, key: str = ""):
 
 # ------------------------------------------------------------------ fake upstream services
 class Upstream:
-    """Zabbix JSON-RPC, HolmesGPT /api/chat (SSE), Keep, Vector reports and an embedding API on one port."""
+    """Zabbix JSON-RPC, HolmesGPT /api/chat (SSE), Vector reports and an embedding API on one port."""
 
     def __init__(self):
         self.calls: list[dict] = []
@@ -113,7 +113,7 @@ class Upstream:
                     inputs = data.get("input") or []
                     inputs = [inputs] if isinstance(inputs, str) else inputs
                     return self._json(200, {"embeddings": [fake_embedding(t) for t in inputs]})
-                return self._json(202, {"ok": True})   # Keep alert event, Vector reports
+                return self._json(202, {"ok": True})   # Vector reports and alert events
 
             def _json(self, code, obj):
                 raw = json.dumps(obj).encode()
@@ -224,7 +224,7 @@ class Golden(ClickHouseFixture, unittest.TestCase):
                    HYDRA_BACKUP_STATUS=f"{cls.tmp}/backup-status.json",
                    HYDRA_NOTIFY_CONF=str(ROOT / "config/notify/notify.conf.example"),
                    ZABBIX_API_URL=f"{u}/zabbix/api_jsonrpc.php", ZABBIX_WEB_URL="https://zabbix.example.lan/zabbix",
-                   HOLMES_URL=f"{u}/holmes", KEEP_API_URL=f"{u}/keep", VECTOR_REPORTS_URL=f"{u}/vector/", VECTOR_EVENTS_URL=f"{u}/vector-events/",
+                   HOLMES_URL=f"{u}/holmes", VECTOR_REPORTS_URL=f"{u}/vector/", VECTOR_EVENTS_URL=f"{u}/vector-events/",
                    EMBED_URL=f"{u}/embed", AI_MEMORY_SEMANTIC="on", AI_LLM_MODEL="test-model", HYDRA_DOMAIN="example.lan",
                    ZABBIX_SYNC_MINUTES="0", LOG_ANOMALY="on", TZ="UTC")
         cls.proc = subprocess.Popen([sys.executable, str(PORTAL / "server.py")], cwd=str(PORTAL), env=env,

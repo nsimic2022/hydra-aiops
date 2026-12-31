@@ -82,6 +82,14 @@ runs on your own servers, and nothing on the infrastructure is changed by Hydra.
 <b>Unusual logs</b>: tune Drain3 and try it on any device before you save.
 </td>
 </tr>
+<tr>
+<td valign="top">
+<a href="docs/img/integrations.png"><img src="docs/img/integrations.png" alt="INTEGRATIONS: email rules, webhooks, delivery log, export"></a>
+<b>INTEGRATIONS</b>: who gets the email of an alert (by level, host group, days and hours), webhooks to other tools, what was sent, CSV export.
+</td>
+<td valign="top">
+</td>
+</tr>
 </table>
 
 <a href="docs/img/themes.png"><img src="docs/img/themes.png" width="100%" alt="Six more themes: Graphite, Steel, Ink, Deep ocean, Wallboard and Day"></a>
@@ -142,6 +150,10 @@ makes every decision.
   engineers rated them.
 - **Every AI analysis is traceable**: Hydra stores which read-only tools were called, with which
   queries, and by which model.
+- **Notifications**: email rules by level, Zabbix host group, host, days and hours (`hydra notify`), webhooks
+  to chat or ticket tools, and a log of every delivery.
+- **A second server (optional)**: a standby Hydra keeps a checked copy every 15 minutes and is started by hand
+  when the primary is lost (`hydra standby`).
 
 ---
 
@@ -176,9 +188,9 @@ and [docs/reference.md](docs/reference.md).
 
 | Area | Measure |
 |---|---|
-| AI access | Read-only accounts everywhere: a Zabbix API role limited to `*.get`, a NetBox view-only token, a ClickHouse `SELECT`-only account, a Kubernetes `view` role. HTTP tools are limited to listed hosts, paths and methods; shell and internet tools are off. |
+| AI access | Read-only accounts everywhere: a Zabbix API role limited to `*.get`, a NetBox view-only token, a ClickHouse `SELECT`-only account, a Kubernetes `view` role. HTTP tools are limited to listed hosts, paths and methods; shell, internet and connectivity-probe tools are off. |
 | Secrets | No password in the code or in `.env`. Secrets are generated at install time (32 random bytes each) and passed as Docker Secrets. |
-| Network | Databases sit on `internal: true` Docker networks with no way out. Only Traefik (443) and Vector (514, 8687) publish ports. Traefik does not use the Docker socket. |
+| Network | Databases sit on `internal: true` Docker networks with no way out. Only Traefik (443; 80 only redirects) and Vector (514, 8687) publish ports, plus 2222 when the optional AI tunnel is on. Traefik does not use the Docker socket. |
 | Identity | Every route goes through Authelia; identity headers from clients are removed. Admin pages require the admin group, checked by Authelia and again by the portal. |
 | Logs | Vector writes with an `INSERT`-only account, so stored logs cannot be changed or deleted through it. |
 | Web | Strict CSP (no inline code, nothing loaded from outside), a read-only container file system for the portal, no privileged containers. |

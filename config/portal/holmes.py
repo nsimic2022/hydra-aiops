@@ -206,34 +206,41 @@ def group_key(alert_name: str) -> str:
     return re.sub(r"\s+", " ", re.sub(r"\d+", "#", alert_name or "")).strip().lower()[:200]
 
 
-def group_join(alert_name: str, host: str, event: str) -> dict[str, Any] | None:
-    """The leading analysis this alert joins (another host, same alert, within AI_GROUP_SECONDS),
-    or None: this alert leads its own group (and is analysed)."""
+def group_join(alert_name: str, host: str, event: str) -> tuple[dict[str, Any] | None, dict[str, Any] | None]:
+    """(joined, led): the leading analysis this alert waits for (another host, same alert, within
+    AI_GROUP_SECONDS), or the new group this alert leads (it is analysed; finish it with group_done(led, …)).
+    (None, None) = no grouping. The leader keeps its own group object, so a group replaced in _GROUPS
+    (window over, a new storm of the same alert) is still finished for the alerts that wait on it."""
     window = _group_s()
     key = group_key(alert_name)
     if not window or not key or not host:
-        return None
+        return None, None
     now = time.time()
+    me = host.lower()
     with _GROUP_LOCK:
-        for k in [k for k, g in _GROUPS.items() if now - g["since"] > max(window, 3600)]:
+        # forget finished groups after an hour, unfinished ones only long after any wait would have ended
+        for k in [k for k, g in _GROUPS.items()
+                  if now - g["since"] > (max(window, 3600) if g["done"].is_set() else ALERT_QUEUE_MAX_S + 3600)]:
             _GROUPS.pop(k, None)
         g = _GROUPS.get(key)
-        if g and now - g["since"] <= window and g["host"] != host.lower():
-            if host.lower() not in g["members"]:
-                g["members"].append(host.lower())
-            return g
-        _GROUPS[key] = {"since": now, "host": host.lower(), "event": event, "members": [],
-                        "done": threading.Event(), "result": None}
-        return None
+        if g and not g["done"].is_set() and now - g["since"] <= window and g["host"] != me:
+            if me not in g["members"]:
+                g["members"].append(me)
+            return g, None
+        if g and not g["done"].is_set() and g["host"] == me:
+            return None, None          # the leading host itself again: analysed on its own, the group stays
+        led = {"since": now, "host": me, "event": event, "members": [], "done": threading.Event(), "result": None}
+        _GROUPS[key] = led
+        return None, led
 
 
-def group_done(alert_name: str, host: str, code: int, result: dict[str, Any]) -> None:
-    """The leading analysis ended: the alerts waiting on it get its answer."""
+def group_done(led: dict[str, Any] | None, code: int, result: dict[str, Any]) -> None:
+    """The leading analysis ended: the alerts waiting on THIS group get its answer."""
+    if led is None:
+        return
     with _GROUP_LOCK:
-        g = _GROUPS.get(group_key(alert_name))
-        if g and g["host"] == (host or "").lower():
-            g["result"] = (code, dict(result))
-            g["done"].set()
+        led["result"] = (code, dict(result))
+        led["done"].set()
 
 
 def group_answer(g: dict[str, Any], host: str, ctl: dict[str, Any]) -> tuple[int, dict[str, Any]]:

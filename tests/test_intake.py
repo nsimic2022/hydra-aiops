@@ -190,7 +190,7 @@ class Intake(unittest.TestCase):
         self.post(problem(eid="2001"))
         with self.m._DB_LOCK:
             self.m.db().execute("UPDATE jobs SET created=created-3600")
-        with mock.patch.object(self.m, "send_email") as send:
+        with mock.patch.object(sys.modules["alert_notify"], "send_email") as send:   # intake uses the portal's sender
             self.drain()
         to, subject, text = send.call_args[0]
         self.assertEqual(to, ["noc@example.lan"])

@@ -2,6 +2,19 @@
 
 ## Unreleased
 
+**Audit fixes (AUDIT/03_SECURITY.md)**
+- P3-16: a control or line-separator character in an alert name or host no longer stops the email (headers are
+  cleaned).
+- P5-06: alert-storm grouping no longer orphans the waiting alerts when the leading analysis outlives
+  `AI_GROUP_SECONDS` or the leading host repeats; each group is finished by its own leader.
+- P5-07: after an SMTP failure the email is tried again (`EMAIL_RETRY_MINUTES`, default 1, 5, 15 min), every try
+  in the delivery log; hydra-intake's FAILED email too.
+- P3-02: HolmesGPT `connectivity_check` (TCP/DNS probe to any host) is off in full mode as well; a security test
+  checks every network and shell toolset.
+- P4-11: a new backup is verified before old ones are rotated out, so failing backups never push out good ones.
+- Docs: the intake restart gap (P5-05) stated, README security table and pictures, CLI reference (notify, standby,
+  backup verify); stale Keep references removed from the golden test.
+
 **INCIDENTS and LOGS: tiles filter, the tab shows everything**
 - INCIDENTS lists every open incident of every level, newest first (the order they came in).
 - A tile in the top row shows only that level (LOGS: that log state); clicking it again keeps the filter. A click

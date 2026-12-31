@@ -644,7 +644,7 @@ class Handler(BaseHTTPRequestHandler):
         def run() -> tuple[int, dict[str, Any]]:
             # Alert storm: the same alert on another host a moment ago → that analysis, not a new one
             storm = kind == "alert" and not loadtest and bool(lt_name)
-            g = group_join(lt_name, inv_host or dedup, event) if storm else None
+            g, led = group_join(lt_name, inv_host or dedup, event) if storm else (None, None)
             if g is not None:
                 print(f"[hydra-portal] {inv_host or event}: same alert as on {g['host']} a moment ago "
                       f"(alert storm) — waiting for that analysis", flush=True)
@@ -654,11 +654,9 @@ class Handler(BaseHTTPRequestHandler):
             try:
                 code, result = run_one()
             except Exception:
-                if storm:
-                    group_done(lt_name, inv_host or dedup, 500, {"error": "the leading analysis failed"})
+                group_done(led, 500, {"error": "the leading analysis failed"})
                 raise
-            if storm:
-                group_done(lt_name, inv_host or dedup, code, result)
+            group_done(led, code, result)
             return code, result
 
         def run_one() -> tuple[int, dict[str, Any]]:

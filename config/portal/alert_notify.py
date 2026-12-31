@@ -13,6 +13,7 @@ import json
 import re
 import smtplib
 import ssl
+import threading
 import time
 import urllib.request
 from email.message import EmailMessage
@@ -152,6 +153,16 @@ def standby_watch() -> None:
         print(f"[hydra-portal] standby email not sent: {type(exc).__name__}: {exc}", flush=True)
 
 
+# Characters a mail header must not hold: Python's email module refuses them (ValueError), so one of them in an
+# alert name or host (CR, VT, FF, NEL, U+2028/2029, any C0/C1 control) would stop the whole email.
+_HEADER_BAD = re.compile(r"[\x00-\x1f\x7f-\x9f\u2028\u2029]+")
+
+
+def header_text(value: str) -> str:
+    """A text safe for a mail header: every control and line-separator character becomes one space."""
+    return " ".join(_HEADER_BAD.sub(" ", str(value or "")).split())
+
+
 def send_email(to: list[str], subject: str, text: str) -> None:
     """One email with Hydra's SMTP settings; nothing when SMTP is not set up."""
     host = ENV("SMTP_HOST", "")
@@ -161,10 +172,10 @@ def send_email(to: list[str], subject: str, text: str) -> None:
     enc = (ENV("SMTP_ENCRYPTION", "TLS") or "TLS").upper()
     user = ENV("SMTP_USER", "")
     msg = EmailMessage()
-    msg["Subject"] = subject.replace("\n", " ")[:900]
+    msg["Subject"] = header_text(subject)[:900]
     msg["From"] = f"Hydra AIOps <{ENV('MAIL_FROM', '') or user}>"
     msg["To"] = ", ".join(to)
-    msg.set_content(text)
+    msg.set_content(str(text or "").replace("\x00", ""))
     ctx = ssl.create_default_context()
     smtp = smtplib.SMTP_SSL(host, port, timeout=30, context=ctx) if enc == "SSL" else smtplib.SMTP(host, port, timeout=30)
     with smtp:
@@ -173,6 +184,52 @@ def send_email(to: list[str], subject: str, text: str) -> None:
         if user:
             smtp.login(user, read_secret("smtp_password"))
         smtp.send_message(msg)
+
+
+def retry_minutes() -> list[float]:
+    """EMAIL_RETRY_MINUTES (default "1,5,15"): the waits before each new try after an SMTP failure; "" = no retry."""
+    out: list[float] = []
+    for part in (ENV("EMAIL_RETRY_MINUTES", "1,5,15") or "").split(","):
+        try:
+            v = float(part)
+        except ValueError:
+            continue
+        if 0 < v <= 240:
+            out.append(v)
+    return out[:6]
+
+
+def send_retrying(to: list[str], subject: str, text: str, on_result: Any) -> bool:
+    """Sends now; when the SMTP server fails, tries again after EMAIL_RETRY_MINUTES in the background (an SMTP
+    outage no longer loses the email; audit P5-07). on_result(ok, detail) is called after every try.
+    A message the mail library refuses (ValueError) is not tried again. True = sent on the first try."""
+    waits = retry_minutes()
+
+    def attempt(n: int) -> bool | None:
+        try:
+            send_email(to, subject, text)                  # does nothing when SMTP is not set up
+            if not ENV("SMTP_HOST", ""):
+                on_result(False, "SMTP is not set up (SMTP_HOST)")
+                return None
+            on_result(True, "accepted by the SMTP server" + (f" (try {n})" if n > 1 else ""))
+            return True
+        except ValueError as exc:
+            on_result(False, f"ValueError: {exc}")
+            return None
+        except (OSError, smtplib.SMTPException) as exc:
+            nxt = waits[n - 1] if n - 1 < len(waits) else None
+            on_result(False, f"{type(exc).__name__}: {exc}" + (f" — next try in {nxt:g} min" if nxt else " — no more tries"))
+            return False
+
+    first = attempt(1)
+    if first is False and waits:
+        def later() -> None:
+            for n, wait in enumerate(waits, 2):
+                time.sleep(wait * 60)
+                if attempt(n) is not False:
+                    return
+        threading.Thread(target=later, name="email-retry", daemon=True).start()
+    return bool(first)
 
 
 def finish(info: dict[str, str], code: int, result: dict[str, Any], loadtest: bool) -> None:
@@ -193,14 +250,11 @@ def finish(info: dict[str, str], code: int, result: dict[str, Any], loadtest: bo
     else:
         who = notify.plan(info.get("severity", ""), info.get("host", ""), host_groups(info))
     if who["to"]:
-        try:
-            send_email(who["to"], subject, text)            # nothing is sent when SMTP is not set up
-            smtp = bool(ENV("SMTP_HOST", ""))
-            notify.log("email", ", ".join(who["to"]), info, subject, smtp,
-                       "accepted by the SMTP server" if smtp else "SMTP is not set up (SMTP_HOST)")
-        except (OSError, smtplib.SMTPException, ValueError) as exc:
-            notify.log("email", ", ".join(who["to"]), info, subject, False, f"{type(exc).__name__}: {exc}")
-            print(f"[hydra-portal] email for event {info['event']} not sent: {type(exc).__name__}: {exc}", flush=True)
+        def logged(ok: bool, detail: str) -> None:
+            notify.log("email", ", ".join(who["to"]), info, subject, ok, detail)
+            if not ok:
+                print(f"[hydra-portal] email for event {info['event']} not sent: {detail}", flush=True)
+        send_retrying(who["to"], subject, text, logged)
     elif not loadtest:
         notify.log("email", "", info, subject, False, "no address: no rule matched and MAIL_TO is empty")
     for name in who["webhooks"]:

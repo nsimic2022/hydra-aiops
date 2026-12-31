@@ -151,16 +151,16 @@ do_backup() {
   chmod 600 "${out}"
   size="$(stat -c %s "${out}")"
 
-  # 7) Keep only the newest BACKUP_KEEP backups
+  local s; for s in "${skipped[@]}"; do warn "skipped: ${s}"; done
+  # 7) read it back once: a backup nobody can restore is no backup
+  if ! ( do_verify "${out}" ) >/dev/null 2>&1; then
+    [[ "${STANDBY_COPY}" -eq 1 ]] || write_status failed "${name}" "${size}" "the backup failed its check — run: hydra backup verify"
+    die "The new backup failed its check: hydra backup verify ${name}  (older backups were kept)"
+  fi
+  # 8) only after a good new backup: keep the newest BACKUP_KEEP (a failing backup never pushes good ones out)
   if [[ "${BACKUP_KEEP}" -gt 0 && "${STANDBY_COPY}" -eq 0 ]]; then
     find "${BACKUP_DIR}" -maxdepth 1 -name 'hydra-backup-*.tar.gz' -printf '%T@ %p\n' | sort -rn \
       | tail -n +"$((BACKUP_KEEP + 1))" | cut -d' ' -f2- | xargs -r rm -f
-  fi
-  local s; for s in "${skipped[@]}"; do warn "skipped: ${s}"; done
-  # read it back once: a backup nobody can restore is no backup
-  if ! ( do_verify "${out}" ) >/dev/null 2>&1; then
-    [[ "${STANDBY_COPY}" -eq 1 ]] || write_status failed "${name}" "${size}" "the backup failed its check — run: hydra backup verify"
-    die "The new backup failed its check: hydra backup verify ${name}"
   fi
   [[ "${STANDBY_COPY}" -eq 1 ]] && return 0
   write_status ok "${name}" "${size}" "${skipped[*]:-}"
