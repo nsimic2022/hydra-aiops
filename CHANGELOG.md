@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+**LOGS (step 10)**
+- While LOGS is open the top row counts machines by log state: NEW KIND, SURGE, STOPPED, ERRORS · WARN, SILENT,
+  OK (each machine in one tile); a click shows only those. INCIDENTS keeps the Zabbix levels.
+- LOGS has TABLE (default) and CARDS, remembered in the browser, with the same details and chat.
+
 **PIPELINE and INTEGRATIONS (step 9)**
 - WEB is now the top of PIPELINE: the tool cards unchanged, a line, then the map. `/#web` opens PIPELINE.
 - New INTEGRATIONS tab (read-only): email rules from `runtime/notify/notify.conf` (by level, Zabbix host group,

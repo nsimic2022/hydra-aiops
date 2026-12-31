@@ -723,7 +723,7 @@ Svelte 5 source in `ui/src/`, built into `config/portal/static/ui/hydra-ui.{js,c
 | `ui/src/lib/logrows.js` | LOGS tab: one row per machine — what is suspicious, when, how many. Pure functions (tested in ui/tests). |
 | `ui/src/lib/markdown.js` | Small, safe Markdown for AI answers: parsed into plain data and drawn by Markdown.svelte as text |
 | `ui/src/lib/state.svelte.js` | Shared state of the whole portal: last /api/status, chosen tab, severity filter, loaded skills, answer mode. |
-| `ui/src/logs/LogsTab.svelte` | LOGS tab: a table, one row per machine — what is suspicious, when, how many. Only suspicious machines by default. |
+| `ui/src/logs/LogsTab.svelte` | LOGS tab: TABLE (default) or CARDS, one entry per machine — what is suspicious, when, how many. Only suspicious |
 | `ui/src/main.js` | Hydra UI entry: the whole portal page is one Svelte app (ui/src/App.svelte). |
 | `ui/src/pipeline/PipelineTab.svelte` | PIPELINE: interactive map of the Hydra components. States and numbers come from /api/status (every 10 s). |
 | `ui/src/pipeline/nodes.js` | The system map: components (boxes), links and the tool cards on top of PIPELINE. |

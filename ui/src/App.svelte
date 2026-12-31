@@ -6,6 +6,7 @@
   import { DEMO, store } from "./lib/api.js";
   import { SEV, SEV_ORDER } from "./lib/incidents.js";
   import { durShort } from "./lib/format.js";
+  import { LOG_TILES, logCounts } from "./lib/logrows.js";
   import IncidentsTab from "./incidents/IncidentsTab.svelte";
   import InvestigationTab from "./InvestigationTab.svelte";
   import LogsTab from "./logs/LogsTab.svelte";
@@ -50,6 +51,11 @@
     const next = { ArrowRight: shownTabs[(i + 1) % n], ArrowLeft: shownTabs[(i - 1 + n) % n], Home: shownTabs[0], End: shownTabs[n - 1] }[ev.key];
     if (next) { ev.preventDefault(); show(next.id, true); }
   }
+  // While LOGS is open the top row counts machines by log state instead of problems by Zabbix level
+  let logsTop = $derived(app.tab === "logs");
+  let logC = $derived(logCounts(app.logHosts));
+  let haveLogs = $derived(app.logHosts.length > 0);
+  function logTileClick(k) { app.logTile = app.logTile === k ? null : k; }
   function sevClick(k) {
     app.sevFilter = app.sevFilter === k ? null : k;
     show("incidents");
@@ -97,8 +103,20 @@
       <h1 id="hero-title" class="hero-title" data-text="HYDRA">HYDRA</h1>
     </section>
 
-    <!-- Active problems per Zabbix level (click = filter the Incidents list) -->
-    <section class="sev-wrap" aria-label="Active problems by severity">
+    <!-- Active problems per Zabbix level (click = filter the Incidents list); on LOGS: machines per log state -->
+    <section class="sev-wrap" aria-label={logsTop ? "Machines by log state" : "Active problems by severity"}>
+      {#if logsTop}
+      <div class="sevbar" id="logbar" role="group" aria-label="Filter machines by log state">
+        {#each LOG_TILES as t (t.k)}
+          <button type="button" class={["sev-tile", t.cls, { zero: haveLogs && !logC[t.k], active: app.logTile === t.k }]} data-tile={t.k}
+                  aria-pressed={app.logTile === t.k} title={app.logTile === t.k ? "Show the suspicious machines again" : `${t.title} — click: only these`}
+                  onclick={() => logTileClick(t.k)}>
+            <span class="sev-tile-k mono">{t.label}</span>
+            <span class="sev-tile-v">{haveLogs ? logC[t.k] : "—"}</span>
+          </button>
+        {/each}
+      </div>
+      {:else}
       <div class="sevbar" id="sevbar" role="group" aria-label="Filter incidents by level" title={app.liveText}>
         {#each SEV_ORDER as k}
           <button type="button" class={["sev-tile", SEV[k].cls, { zero: haveCounts && !counts[k], active: app.sevFilter === k }]}
@@ -109,6 +127,7 @@
           </button>
         {/each}
       </div>
+      {/if}
     </section>
 
     <!-- Tabs: one sixth each, like the tiles above; the chosen page opens below -->

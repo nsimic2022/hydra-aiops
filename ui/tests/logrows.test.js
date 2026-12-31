@@ -1,7 +1,7 @@
 // LOGS table: what is suspicious on a machine, when, how many; filter and order.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { suspect, logRows, isSuspicious, clock } from "../src/lib/logrows.js";
+import { suspect, logRows, isSuspicious, clock, logCounts, tileOf } from "../src/lib/logrows.js";
 
 const now = Date.UTC(2026, 11, 25, 12, 0, 0);
 const s = now / 1000;
@@ -46,4 +46,20 @@ test("logrows: suspicious only by default, most serious first, search by host or
   assert.deepEqual(logRows(hosts, { only: "all", sort: "host", now }).map((r) => r.x.host), ["err-01", "new-01", "q-01", "warn-01"]);
   assert.deepEqual(logRows(hosts, { q: "10.20.0.3", now }).map((r) => r.x.host), ["err-01"]);
   assert.equal(clock(0), "—");
+});
+
+test("logrows: the LOGS tiles count every machine once and filter the list", () => {
+  const hosts = [
+    quiet,
+    { ...quiet, host: "warn-01", warn: 1, top: { record: "w", n: 1, severity: 4, first_ts: s, last_ts: s } },
+    { ...quiet, host: "err-01", err: 1, top: { record: "e", n: 1, severity: 3, first_ts: s, last_ts: s } },
+    { ...quiet, host: "new-01", err: 5, finding: { kind: "new", template: "t", severity: 2, recent: 1, first_ts: s, days: 7 } },
+    { ...quiet, host: "sil-01", silent: true },
+  ];
+  assert.deepEqual(logCounts(hosts, now), { new: 1, surge: 0, stop: 0, errors: 2, silent: 1, ok: 1 });
+  assert.equal(tileOf(hosts[3], now), "new", "a finding wins over its errors: one tile per machine");
+  assert.deepEqual(logRows(hosts, { only: "errors", now }).map((r) => r.x.host), ["err-01", "warn-01"]);
+  assert.deepEqual(logRows(hosts, { only: "ok", now }).map((r) => r.x.host), ["q-01"]);
+  assert.deepEqual(logRows(hosts, { only: "silent", now }).map((r) => r.x.host), ["sil-01"]);
+  assert.equal(Object.values(logCounts(hosts, now)).reduce((a, b) => a + b), hosts.length);
 });

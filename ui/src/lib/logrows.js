@@ -43,6 +43,27 @@ export function suspect(x, now = Date.now()) {
   return { label: "", tone: "ok", rank: 9, text: "", count: "", note: "", when: "", whenNote: "" };
 }
 
+/** The six tiles on top while LOGS is open: machines per state (each machine in one tile, by what suspect() shows). */
+export const LOG_TILES = [
+  { k: "new", label: "NEW KIND", cls: "sev-high", title: "A kind of record the machine did not send in its last days" },
+  { k: "surge", label: "SURGE", cls: "sev-average", title: "A record comes much more often than usual" },
+  { k: "stop", label: "STOPPED", cls: "sev-warning", title: "A regular record stopped" },
+  { k: "errors", label: "ERRORS · WARN", cls: "sev-disaster", title: "Errors or warnings in the last hour" },
+  { k: "silent", label: "SILENT", cls: "sev-info", title: "The machine sent logs before and is silent now" },
+  { k: "ok", label: "OK", cls: "sev-low", title: "Sends logs, nothing unusual" },
+];
+const TILE_OF = { "NEW KIND": "new", SURGE: "surge", STOPPED: "stop", ERRORS: "errors", WARNINGS: "errors", SILENT: "silent", "": "ok" };
+
+/** Which tile a machine counts in. */
+export const tileOf = (x, now = Date.now()) => TILE_OF[suspect(x, now).label] || "ok";
+
+/** Machines per tile: { new, surge, stop, errors, silent, ok }. */
+export function logCounts(hosts, now = Date.now()) {
+  const c = Object.fromEntries(LOG_TILES.map((t) => [t.k, 0]));
+  for (const x of hosts || []) c[tileOf(x, now)]++;
+  return c;
+}
+
 /** Is the machine worth a row in the default (SUSPICIOUS) view? */
 export const isSuspicious = (x) => suspect(x).rank < 9;
 
@@ -53,12 +74,12 @@ const BY = {
   last: (a, b) => b.x.last_ts - a.x.last_ts,
 };
 
-/** filter + sort for the table: words match host and IP; only = "suspicious" | "all" */
+/** filter + sort for the table: words match host and IP; only = "suspicious" | "all" | a tile (new, surge, stop, errors, silent, ok) */
 export function logRows(hosts, { q = "", only = "suspicious", sort = "prio", now = Date.now() } = {}) {
   const words = q.toLowerCase().split(/\s+/).filter(Boolean);
   return hosts
     .map((x) => ({ x, s: suspect(x, now) }))
-    .filter((r) => (only === "all" || r.s.rank < 9) &&
+    .filter((r) => (only === "all" || (TILE_OF[r.s.label] === only) || (only === "suspicious" && r.s.rank < 9)) &&
       (!words.length || words.every((w) => `${r.x.host} ${r.x.ip || ""}`.toLowerCase().includes(w))))
     .sort(BY[sort] || BY.prio);
 }

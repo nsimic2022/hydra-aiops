@@ -775,7 +775,10 @@ GROUP BY week ORDER BY week;
 below them the tabs **INCIDENTS · INVESTIGATION · LOGS · PIPELINE · INTEGRATIONS · SETTINGS** (one sixth each,
 like the tiles). One page is open at a time, below the tabs; the browser remembers the last one,
 and a link can open one directly (`/#pipeline`). Keyboard: ← → between tabs. A blinking dot on
-INVESTIGATION = the AI is working (details in the tooltip). **LOGS** is a **table, one row per machine**
+INVESTIGATION = the AI is working (details in the tooltip). While LOGS is open, the six tiles on top count the
+machines by log state instead — **NEW KIND · SURGE · STOPPED · ERRORS · WARN · SILENT · OK**, each machine in one
+tile (its most serious state); a click shows only those machines, a second click (or ✕) shows the suspicious ones
+again. **LOGS** is a **table (or CARDS — the switch is remembered in the browser), one entry per machine**
 that sent logs in the last 24 h. By default only **suspicious** machines are listed (*ALL* shows every one),
 the most serious first: a new kind of record or a surge (from the unusual-log check), a regular record
 that stopped, errors, a machine that went silent longer than `SILENT_LOG_MINUTES`, warnings. Each row

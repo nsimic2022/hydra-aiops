@@ -1,19 +1,25 @@
 <script>
-  // LOGS tab: a table, one row per machine — what is suspicious, when, how many. Only suspicious machines by default.
-  // A click opens the details under that row: Hydra's own count first, then a chat to investigate that machine's logs.
+  // LOGS tab: TABLE (default) or CARDS, one entry per machine — what is suspicious, when, how many. Only suspicious
+  // machines by default; a tile in the top row (NEW KIND … OK) shows only that state. A click opens the details under the
+  // entry: Hydra's own count first, then a chat to investigate that machine's logs.
   import { onMount, tick } from "svelte";
   import Pager from "../Pager.svelte";
   import Chat from "../chat/Chat.svelte";
   import { ChatModel } from "../lib/chat.svelte.js";
-  import { DEMO, getJSON } from "../lib/api.js";
+  import { DEMO, getJSON, store } from "../lib/api.js";
+  import { app } from "../lib/state.svelte.js";
   import { nfmt, LOG_SEV } from "../lib/format.js";
-  import { logRows, isSuspicious, clock } from "../lib/logrows.js";
+  import { logRows, isSuspicious, clock, LOG_TILES } from "../lib/logrows.js";
   import { demoHosts, demoHost } from "../lib/demo.js";
 
   let { visible = false } = $props();
   const chats = new Map();
 
-  let hosts = $state([]);
+  let hosts = $derived(app.logHosts);
+  // TABLE (default) or CARDS, remembered in this browser only
+  const VIEW_KEY = "hydra.logs.view";
+  let view = $state(store.get(VIEW_KEY, "table") === "cards" ? "cards" : "table");
+  function setView(v) { view = v; store.set(VIEW_KEY, v); }
   let q = $state("");
   let sort = $state("prio");
   let only = $state("suspicious");
@@ -25,16 +31,21 @@
   let chat = $state(null);
   let chatMsg = $state("");
 
-  let view = $derived(logRows(hosts, { q, only, sort }));
+  let tile = $derived(LOG_TILES.find((t) => t.k === app.logTile) || null);
+  let rows = $derived(logRows(hosts, { q, only: tile ? tile.k : only, sort }));
   let nSusp = $derived(hosts.filter(isSuspicious).length);
-  let pages = $derived(Math.max(1, Math.ceil(view.length / pageSize)));
-  let shown = $derived(view.slice(Math.min(page, pages - 1) * pageSize, (Math.min(page, pages - 1) + 1) * pageSize));
+  let pages = $derived(Math.max(1, Math.ceil(rows.length / pageSize)));
+  let shown = $derived(rows.slice(Math.min(page, pages - 1) * pageSize, (Math.min(page, pages - 1) + 1) * pageSize));
+  function setOnly(v) { only = v; app.logTile = null; }
+  let emptyText = $derived(hosts.length === 0
+    ? "No machine has sent logs in the last 24 h. Devices send syslog to Hydra on port 514 (docs: Sending logs from devices)."
+    : q ? `No machine matches “${q}”.` : tile ? `No machine is ${tile.label} now.` : "Nothing suspicious in the last hour. ALL shows every machine.");
 
   async function load() {
     const d = DEMO ? demoHosts() : await getJSON("/api/logs/hosts");
     if (d.error) { error = d.error; return; }
     error = "";
-    hosts = d.hosts || [];
+    app.logHosts = d.hosts || [];
     loaded = true;
   }
 
@@ -87,7 +98,7 @@
     return () => clearInterval(timer);
   });
   $effect(() => { if (visible && !loaded) load(); });
-  $effect(() => { q; sort; only; page = 0; });
+  $effect(() => { q; sort; only; app.logTile; page = 0; });
   const COLS = [["host", "Machine"], ["", "What is suspicious"], ["", "When"], ["", "How many"], ["err", "Err · warn (1 h)"], ["last", "Last log"]];
   const sortBy = (k) => { if (k) sort = sort === k ? "prio" : k; };
   const onKey = (ev) => { if (ev.key === "Escape") q = ""; };
@@ -97,15 +108,60 @@
   <input type="search" class="search-box" placeholder="Find a machine or IP…" aria-label="Find a machine" autocomplete="off"
          bind:value={q} onkeydown={onKey}>
   <div class="seg mono" role="group" aria-label="Which machines">
-    <button type="button" class={["seg-btn", { on: only === "suspicious" }]} aria-pressed={only === "suspicious"}
-            title="Unusual records, errors, warnings and machines that went silent" onclick={() => (only = "suspicious")}>SUSPICIOUS · {nSusp}</button>
-    <button type="button" class={["seg-btn", { on: only === "all" }]} aria-pressed={only === "all"} onclick={() => (only = "all")}>ALL · {hosts.length}</button>
+    <button type="button" class={["seg-btn", { on: !tile && only === "suspicious" }]} aria-pressed={!tile && only === "suspicious"}
+            title="Unusual records, errors, warnings and machines that went silent" onclick={() => setOnly("suspicious")}>SUSPICIOUS · {nSusp}</button>
+    <button type="button" class={["seg-btn", { on: !tile && only === "all" }]} aria-pressed={!tile && only === "all"} onclick={() => setOnly("all")}>ALL · {hosts.length}</button>
+  </div>
+  {#if tile}
+    <button type="button" class="seg-btn on tile-chip" id="logs-tile-chip" title="Show the suspicious machines again"
+            onclick={() => (app.logTile = null)}>{tile.label} · {rows.length} ✕</button>
+  {/if}
+  <div class="seg mono" role="group" aria-label="View">
+    <button type="button" class={["seg-btn", { on: view === "table" }]} id="logs-view-table" aria-pressed={view === "table"}
+            title="One row per machine" onclick={() => setView("table")}>TABLE</button>
+    <button type="button" class={["seg-btn", { on: view === "cards" }]} id="logs-view-cards" aria-pressed={view === "cards"}
+            title="One card per machine (click a card for the details)" onclick={() => setView("cards")}>CARDS</button>
   </div>
   <span class={["info", { bad: !!error }]} aria-live="polite">
     {#if error}{error}{:else if loaded}last hour · unusual = compared with each machine's own last days · click a row to investigate{/if}
   </span>
 </div>
 
+{#snippet detail(x)}
+  <section class="chatbox" aria-label="Logs of {x.host}: details and investigation">
+    <header>
+      <span class="title mono">{x.host} · logs</span>
+      <button type="button" class="mini-btn" onclick={() => { sel = ""; chat = null; }}>✕ Close</button>
+    </header>
+    {#if chat}<div class="chat-host"><Chat {chat} /></div>{:else}<p class="empty">{chatMsg}</p>{/if}
+  </section>
+{/snippet}
+
+{#if view === "cards"}
+<div class="log-cards" id="log-cards">
+  {#each shown as { x, s } (x.host)}
+    <article class={["lcard", `t-${s.tone}`, { on: sel === x.host }]}>
+      <button type="button" class="lcard-btn" aria-expanded={sel === x.host} onclick={() => pick(x)}>
+        <span class="lcard-top">
+          <span class="host mono"><span class="dot" aria-hidden="true"></span>{x.host}</span>
+          {#if s.label}<span class="badge mono">{s.label}</span>{/if}
+        </span>
+        {#if x.ip}<span class="sub mono">{x.ip}</span>{/if}
+        {#if s.text}<code class="rec" title={s.text}>{s.text}</code>{:else}<span class="sub">nothing unusual</span>{/if}
+        <span class="lcard-facts mono">
+          <span><b>{s.count || "—"}</b>{#if s.note} · {s.note}{/if}</span>
+          <span>{s.when || "—"}{#if s.whenNote} · {s.whenNote}{/if}</span>
+          <span>err <b class={{ bad: x.err }}>{nfmt(x.err)}</b> · warn <b class={{ warn: x.warn }}>{nfmt(x.warn)}</b> · {nfmt(x.lines)} lines</span>
+          <span class={{ silent: x.silent }}>last log {x.last_ts ? clock(x.last_ts / 1000) : "—"}{x.silent ? " · silent" : ""}</span>
+        </span>
+      </button>
+    </article>
+    {#if sel === x.host}<div class="lcard-detail" id="log-detail-{x.host}">{@render detail(x)}</div>{/if}
+  {:else}
+    {#if loaded}<p class="empty">{emptyText}</p>{/if}
+  {/each}
+</div>
+{:else}
 <div class="tbl-wrap">
   <table class="log-tbl">
     <thead>
@@ -140,28 +196,22 @@
         {#if sel === x.host}
           <tr class="detail" id="log-detail-{x.host}">
             <td colspan="6">
-              <section class="chatbox" aria-label="Logs of {x.host}: details and investigation">
-                <header>
-                  <span class="title mono">{x.host} · logs</span>
-                  <button type="button" class="mini-btn" onclick={() => { sel = ""; chat = null; }}>✕ Close</button>
-                </header>
-                {#if chat}<div class="chat-host"><Chat {chat} /></div>{:else}<p class="empty">{chatMsg}</p>{/if}
-              </section>
+              {@render detail(x)}
             </td>
           </tr>
         {/if}
       {:else}
         {#if loaded}
-          <tr><td colspan="6" class="empty">{hosts.length === 0
-            ? "No machine has sent logs in the last 24 h. Devices send syslog to Hydra on port 514 (docs: Sending logs from devices)."
-            : q ? `No machine matches “${q}”.` : "Nothing suspicious in the last hour. ALL shows every machine."}</td></tr>
+          <tr><td colspan="6" class="empty">{emptyText}</td></tr>
         {/if}
       {/each}
     </tbody>
   </table>
 </div>
 
-<Pager bind:page bind:size={pageSize} total={view.length} id="logs-pager" what="machines" />
+{/if}
+
+<Pager bind:page bind:size={pageSize} total={rows.length} id="logs-pager" what="machines" />
 
 <style>
   .tools { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin: 0 0 12px; }
@@ -198,4 +248,17 @@
   .title { font-size: 12px; letter-spacing: .14em; color: var(--accent-2); font-weight: 700; }
   .chat-host :global(.chat) { grid-template-columns: minmax(0, 1fr) var(--side-w); }
   @media (max-width: 900px) { .log-tbl { min-width: 860px; } }
+  .tile-chip { border-radius: 8px; }
+  .log-cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 10px; margin: 0 0 12px; }
+  .lcard { --tone: #4b5563; border: 1px solid var(--line-d); border-left: 3px solid var(--tone); border-radius: 10px; background: var(--card); min-width: 0; }
+  .lcard.t-bad { --tone: #f87171; } .lcard.t-warn { --tone: #fbbf24; }
+  .lcard.on, .lcard:hover { background: var(--card-2); }
+  .lcard-btn { all: unset; box-sizing: border-box; display: flex; flex-direction: column; gap: 4px; width: 100%; padding: 10px 12px; cursor: pointer; }
+  .lcard-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; border-radius: 10px; }
+  .lcard-top { display: flex; justify-content: space-between; align-items: center; gap: 8px; min-width: 0; }
+  .lcard .host { cursor: inherit; }
+  .lcard-facts { display: flex; flex-direction: column; gap: 2px; font-size: 11.5px; color: var(--text-3); margin-top: 4px; }
+  .lcard-facts b { color: var(--text-2); }
+  .lcard-facts b.bad { color: #f87171; } .lcard-facts b.warn { color: #fbbf24; } .lcard-facts .silent { color: #fbbf24; }
+  .lcard-detail { grid-column: 1 / -1; }
 </style>
