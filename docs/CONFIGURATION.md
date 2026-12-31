@@ -252,6 +252,7 @@ copies are dropped — the main flow (ClickHouse) never waits for the SIEM.
 | `BACKUP_DAILY` | `true` | nightly backup at 02:17 (`/etc/cron.d/hydra-backup`) |
 | `BACKUP_ON_UPDATE` | `true` | backup before every `hydra update` |
 | `BACKUP_CLICKHOUSE_LOGS` | `false` | also the `hydra.logs` table (can be several GB) |
+| `INTAKE_ASK_GIVE_UP_MINUTES` | `15` | hydra-intake: after this long without the portal taking an alert's AI question, the "AI analysis FAILED" email goes out |
 | `MEM_<SERVICE>` | see `docker-compose.yml` | memory limit per service, e.g. `MEM_CLICKHOUSE=8g`, `MEM_HOLMES=3g` (name: service in capitals, `-` → `_`) |
 
 ### Docker networks

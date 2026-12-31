@@ -36,7 +36,7 @@ Keep ──/internal/ask (API key)──► portal ──► HolmesGPT ──►
 | `server.py` | 74 | Hydra AIOps portal: starts the background loops and the HTTP server (the code is in the files next to this one). | checks, core, http_app, inventory_api, memory, skills_api, unusual, zabbix_sync | — |
 | `http_app.py` | 925 | The HTTP handler: the route tables (GET_ROUTES / POST_ROUTES), role checks (super admin, admin), the Origin check on every POST from the page, the API key for /internal/*, static files and the security headers. | ai_queue, alert_notify, core, holmes, host_history, incident_actions, incidents, inventory, inventory_api, light_mode, llm_relay, loadtest_gate, logs_api, memory, semantic, settings_api, skills_api, skills_store, unusual, users, zabbix_events, zabbix_sync | server |
 | `core.py` | 209 | Shared base of the portal: settings from the environment, Docker secrets, TLS with the internal CAs, HTTP/TCP probes, ClickHouse queries (always with {name:Type} parameters), user roles from Authelia's headers, and the status round (read it through snapshot(), never keep a copy). | — | ai_queue, ai_report, alert_notify, checks, holmes, host_history, http_app, incident_actions, incidents, inventory_api, llm_relay, loadtest_gate, logs_api, memory, server, settings_api, unusual, users, zabbix_events, zabbix_sync |
-| `checks.py` | 379 | Component checks and the status round every REFRESH_SECONDS: what /api/status answers (map, tiles, WEB cards, incidents). Checks change nothing; checks of other servers run at most once a minute. | ai_queue, core, incidents, inventory_api, light_mode, llm_relay, unusual, zabbix_sync | server, settings_api |
+| `checks.py` | 396 | Component checks and the status round every REFRESH_SECONDS: what /api/status answers (map, tiles, WEB cards, incidents). Checks change nothing; checks of other servers run at most once a minute. | ai_queue, core, incidents, inventory_api, light_mode, llm_relay, unusual, zabbix_sync | server, settings_api |
 | `incidents.py` | 355 | Open incidents: the last state of each Zabbix event in hydra.alert_events (however old), with the saved AI analysis, counts per Zabbix level, silent log sources (Log Source Alert), the 90-day search and saved reports. | core, log_anomaly, unusual | checks, http_app, incident_actions, settings_api, zabbix_sync |
 | `incident_actions.py` | 324 | Manual actions on an incident: Re-analyze (the same question as Keep's), Stop, Dismiss (Hydra only; Zabbix is not changed), and the details the chat commands inc / an show. | ai_queue, core, holmes, host_history, incidents, inventory_api, light_mode, memory, skills_api | http_app, settings_api |
 | `ai_queue.py` | 243 | The AI queue: every HolmesGPT question (chat, Keep alert, test, Re-analyze) waits here for one of HOLMES_MAX_PARALLEL slots; it can always be stopped; the outcome per Zabbix event is remembered. | core | ai_report, checks, holmes, http_app, incident_actions, zabbix_sync |
@@ -52,7 +52,7 @@ Keep ──/internal/ask (API key)──► portal ──► HolmesGPT ──►
 | `unusual.py` | 97 | Unusual logs in the portal: runs the check of log_anomaly.py (Drain3) every LOG_ANOMALY_EVERY_MIN minutes on hydra.log_patterns_hourly, keeps the findings for INCIDENTS / LOGS / the map, and serves the Settings card. | core, log_anomaly | checks, http_app, incidents, logs_api, server |
 | `log_anomaly.py` | 380 | Hydra AIOps — unusual logs (a Hydra check, no AI): per device, compared with its own last days. | — | incidents, logs_api, settings_api, unusual |
 | `logs_api.py` | 131 | LOGS tab: one row per machine (what is suspicious, when, how many) and the details of one machine. Read-only (hydra_ro); typed text only as query parameters. | core, log_anomaly, unusual | http_app |
-| `zabbix_sync.py` | 282 | Zabbix stays the source of truth: a read-only sync (*.get with the hydra-read token) sends Keep what the webhook missed (new, resolved, ACK / suppress changes), at start, on a timer, by a button or hydra zabbix sync. | ai_queue, core, incidents, zabbix_events | checks, http_app, server, skills_api |
+| `zabbix_sync.py` | 283 | Zabbix stays the source of truth: a read-only sync (*.get with the hydra-read token) sends what the webhook missed (new, resolved, ACK / suppress changes), at start, on a timer, by a button or hydra zabbix sync. A new problem goes to hydra-intake (archive + AI rule); every other change straight into hydra.alert_events. | ai_queue, core, incidents, zabbix_events | checks, http_app, server, skills_api |
 | `zabbix_events.py` | 110 | Zabbix problems straight into INCIDENTS, without waiting for Keep. | core | http_app, zabbix_sync |
 | `alert_notify.py` | 145 | the report and the email of a Keep alert, once its AI analysis is done. | core | http_app |
 | `users.py` | 288 | Local accounts (Settings → Users) in Authelia's users.yml: list, add with a one-time password, reset, disable, delete, roles, your own password. Only the part below the marker is written; every value is quoted. | core | http_app |
@@ -209,6 +209,7 @@ Component checks and the status round every REFRESH_SECONDS: what /api/status an
 |---|---|---|
 | `probe_zabbix` | Zabbix API reachable? (apiinfo.version, no token needed). | — |
 | `probe_http_service` | A service answers on its HTTP address with one of the expected codes. | — |
+| `probe_intake` | hydra-intake answers and its queue: alerts waiting for Vector or for the AI (the portal). | — |
 | `probe_vllm` | The AI server answers /v1/models and has the configured model loaded. | — |
 | `probe_cloud_ai` | Cloud AI (AI_CLOUD=on, test phase only): the cloud answers /models with the key. Always a warning: alerts, Zabbix data and logs that the AI reads leave the data center. | — |
 | `probe_netbox` | NetBox answers: the external one by its API, the local container by its login page. | — |
@@ -523,7 +524,7 @@ LOGS tab: one row per machine (what is suspicious, when, how many) and the detai
 
 ### `zabbix_sync.py`
 
-Zabbix stays the source of truth: a read-only sync (*.get with the hydra-read token) sends Keep what the webhook missed (new, resolved, ACK / suppress changes), at start, on a timer, by a button or hydra zabbix sync.
+Zabbix stays the source of truth: a read-only sync (*.get with the hydra-read token) sends what the webhook missed (new, resolved, ACK / suppress changes), at start, on a timer, by a button or hydra zabbix sync. A new problem goes to hydra-intake (archive + AI rule); every other change straight into hydra.alert_events.
 
 | Name | What it does | Used in |
 |---|---|---|
@@ -531,12 +532,12 @@ Zabbix stays the source of truth: a read-only sync (*.get with the hydra-read to
 | `_sync_min_severity` | Lowest Zabbix level that is synced — keep it the same as the Zabbix action (default Warning). | — |
 | `zbx_api` | One read-only Zabbix API call (*.get) with the hydra-read token. | skills_api |
 | `hydra_alert_states` | Last known state per Zabbix event in Hydra (8 days): status and ack. | — |
-| `_keep_send` | Sends one alert event to Keep, as the Zabbix webhook would have. | — |
-| `_deliver` | A state found by the sync goes straight into INCIDENTS (Vector), and a NEW problem also to Keep. | — |
+| `_intake_send` | Sends one alert event to hydra-intake, as the Zabbix webhook would have. | — |
+| `_deliver` | A NEW problem goes to hydra-intake (it archives it and applies the AI rule); every other state straight into INCIDENTS (Vector). When hydra-intake does not answer, the new problem is still written into INCIDENTS here (only its AI analysis waits for the next message). | — |
 | `_event_details` | Name, trigger, host, IP and tags of Zabbix events (read-only). | — |
 | `_sync_payload` | The webhook message for a problem found by the sync (new, resolved, ACK or suppress changed). | — |
 | `zabbix_sync` | One sync with Zabbix (start, timer, button, hydra zabbix sync); never two at once, the button at most every 30 s. | http_app |
-| `_zabbix_sync` | Compares Zabbix's open problems with Hydra's and sends Keep what the webhook missed. | — |
+| `_zabbix_sync` | Compares Zabbix's open problems with Hydra's and sends what the webhook missed. | — |
 | `_not_visible` | Events whose host the read-only token cannot see (no permission on its host group). | — |
 | `sync_loop` | Background loop: a sync at start, then every ZABBIX_SYNC_MINUTES. | server |
 | `stop_closed_alerts` | AI analysis of a problem that was resolved, closed or suppressed in Zabbix meanwhile → stop it. | checks |
@@ -565,7 +566,7 @@ the report and the email of a Keep alert, once its AI analysis is done.
 | `archive` | The report into hydra.ai_reports, with the same fields Keep's archive action used. | — |
 | `_model` | The model that answered (the cloud model while the test-phase cloud AI is on). | — |
 | `plain` | The analysis (Markdown) as plain email text: headings in capitals, no _ * ` marks, bullets kept. | — |
-| `message` | Subject and text of the email (result None = the analysis failed), as Keep's templates. | — |
+| `message` | Subject and text of the email (result None = the analysis failed). | — |
 | `send_email` | One email with Hydra's SMTP settings (the same ones Keep uses); nothing when SMTP is not set up. | — |
 | `finish` | After the analysis: archive + email (or the FAILED email). Never raises: problems go to the portal log. | http_app |
 
@@ -716,6 +717,7 @@ Svelte 5 source in `ui/src/`, built into `config/portal/static/ui/hydra-ui.{js,c
 | `config/authelia/` | Sign-in (Active Directory or local accounts, optional 2FA) and the access rules per address |
 | `config/clickhouse/` | Schema: logs, alerts, AI reports, ratings, inventory, vectors, the pattern view; accounts and grants |
 | `config/holmes/` | HolmesGPT: model settings, the read-only tools (Zabbix, NetBox, ClickHouse, K8s) and the skills |
+| `config/intake/` | hydra-intake: receives the Zabbix alerts, keeps them on disk, archives them and asks the portal for the AI analysis |
 | `config/keep/` | Keep: the workflows (AI triage through the portal, archive of alert states) and its start script |
 | `config/llm/` | The optional local AI server (vLLM or Ollama) settings |
 | `config/netbox/` | The optional local NetBox settings |
@@ -739,6 +741,7 @@ See [TESTING.md](TESTING.md).
 | `tests/screenshots.py` | README pictures: every page of the portal in demo mode, the tour GIF and the themes sheet. |
 | `tests/test_browser.py` | The page in a real browser (Chromium via Playwright), demo mode, every tab: what is shown, what the buttons do, and that the browser reports no error (a CSP violation is reported as an error). Skipped when Playwright is not installed (pip install playwright && playwright install chromium). |
 | `tests/test_golden.py` | Golden test: what every portal route answers today, and what the portal sends to Zabbix, HolmesGPT, Keep and Vector. Recorded once (HYDRA_GOLDEN_UPDATE=1); every later run must give the same answers, so a cleanup or a split of the code cannot silently change or switch off a function. |
+| `tests/test_intake.py` | hydra-intake (config/intake/intake.py): the Keep replacement, against a fake portal and a fake Vector. |
 | `tests/test_integration.py` | Against a REAL ClickHouse (started here in a temp folder) and a real portal process: schema (twice), account rights, the pattern view filled by Vector's insert-only account, unusual-log detection, memory of earlier cases, semantic vectors (with a small fake embedding server), and the portal APIs on top of it. |
 | `tests/test_keep_purge.py` | hydra loadtest clean: Keep's database and every ClickHouse table lose the test data, and nothing else. |
 | `tests/test_llm_tunnel.py` | Hydra AIOps — the tunnel to an AI server at another site (service llm-tunnel, lib/tunnel_client.py). |

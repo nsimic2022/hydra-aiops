@@ -1607,6 +1607,8 @@ ALERT_DEDUP_MINUTES=${keep_alert_dedup_minutes}
 ZABBIX_SYNC_MINUTES=${keep_zbx_sync_min}
 # Lowest Zabbix level that is synced — the same as the condition of the Zabbix action
 ZABBIX_SYNC_SEVERITY=${keep_zbx_sync_sev}
+# hydra-intake: minutes without the portal taking an alert, then the "AI analysis FAILED" email
+INTAKE_ASK_GIVE_UP_MINUTES=$(env_get INTAKE_ASK_GIVE_UP_MINUTES 15)
 
 
 # Backups (hydra backup / hydra restore): folder, how many are kept, nightly, before every update
@@ -2141,6 +2143,25 @@ retire_zammad_leftovers() {
   return 0
 }
 
+# hydra-intake (receives the Zabbix alerts): its webhook key and its folder.
+# The key is the one Zabbix already has (the old Keep key, copied once), so the media type keeps working.
+ensure_intake() {
+  local key="${SECRETS_DIR}/zabbix_webhook_key" old="${SECRETS_DIR}/keep_zabbix_api_key"
+  if [[ ! -s "${key}" ]]; then
+    if [[ -s "${old}" ]]; then
+      ( umask 077; cp -- "${old}" "${key}" ) || die "could not create ${key}"
+      ok "zabbix_webhook_key: the same key Zabbix already sends (from keep_zabbix_api_key)"
+    else
+      write_secret zabbix_webhook_key "$(openssl rand -hex 32)"
+      ok "Generated: zabbix_webhook_key"
+    fi
+    chmod 644 "${key}"
+  fi
+  mkdir -p "${RUNTIME_DIR}/intake"
+  chown 65534:65534 "${RUNTIME_DIR}/intake" 2>/dev/null || true
+  chmod 700 "${RUNTIME_DIR}/intake"
+}
+
 # The tunnel's chisel key (EC P-256, PEM) and its one account (users.json: may open only
 # 0.0.0.0:18000 in llm-tunnel). Created always (Compose needs the files), used only with LLM_TUNNEL=on.
 ensure_llm_tunnel_secrets() {
@@ -2252,6 +2273,7 @@ option_install() {
   check_prerequisites
   generate_secrets
   ensure_llm_tunnel_secrets
+  ensure_intake
   HYDRA_EDIT_PASS=0
   while true; do
     collect_configuration
@@ -2330,7 +2352,8 @@ _git() { git -C "${SCRIPT_DIR}" -c safe.directory="${SCRIPT_DIR}" "$@"; }
 
 # Files a service reads at start → services to restart after a change
 UPDATE_MAP=(
-  "config/portal/|portal"
+  "config/portal/|portal intake"
+  "config/intake/|intake"
   "config/holmes/|holmes portal"
   "config/keep/|keep-api"
   "runtime/keep/|keep-api"
@@ -2522,6 +2545,7 @@ option_update() {
   _env_add_missing LOG_ANOMALY_IGNORE "" "Records containing any of these words are never reported as unusual (comma separated)"
   _env_add_missing ALERT_DEDUP_MINUTES "15" "Alert storms: the same host is investigated at most once in this many minutes"
   _env_add_missing HYDRA_SUPERADMINS_GROUP "Hydra-SuperAdmins" "Super admins: Settings and the Users page (the installation admin is always one)"
+  _env_add_missing INTAKE_ASK_GIVE_UP_MINUTES "15" "hydra-intake: minutes without the portal taking an alert before the AI analysis FAILED email"
   _env_add_missing HYDRA_2FA "off" "Two-factor sign-in (TOTP): off | admin (Settings) | all (everything)"
   _env_add_missing HYDRA_DOCKER_NET "192.168.252" "Docker networks: first three octets of a FREE /24 in your company (otherwise Docker takes 172.17–172.31)"
   if ! _zbx_web_fix; then
@@ -2537,6 +2561,7 @@ option_update() {
   before_rt="$(find "${RUNTIME_DIR}" -type f -exec sha256sum {} + 2>/dev/null | sort || true)"
   generate_secrets
   ensure_llm_tunnel_secrets
+  ensure_intake
   render_templates
   after_rt="$(find "${RUNTIME_DIR}" -type f -exec sha256sum {} + 2>/dev/null | sort || true)"
   if [[ "${before_rt}" != "${after_rt}" ]]; then

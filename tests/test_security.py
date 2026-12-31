@@ -127,7 +127,7 @@ class EdgeAndSso(unittest.TestCase):
         for name, mws in routers:
             with self.subTest(router=name):
                 self.assertIn("strip-identity-headers", mws)
-                if name not in ("keep-zabbix-webhook", "hydra-zabbix-webhook", "authelia"):
+                if name not in ("keep-zabbix-webhook", "zabbix-webhook", "authelia"):
                     self.assertIn("authelia", mws)
         self.assertRegex(dyn, r'Remote-User: ""')
         self.assertRegex(dyn, r'Remote-Groups: ""')
@@ -140,12 +140,31 @@ class EdgeAndSso(unittest.TestCase):
     def test_webhook_only_from_zabbix_and_only_its_path(self):
         dyn = read("config/traefik/dynamic.yml")
         self.assertRegex(dyn, r"keep-zabbix-webhook:\n\s+rule: .*PathPrefix\(`/alerts/event/zabbix`\) && Method\(`POST`\)")
-        self.assertRegex(dyn, r"hydra-zabbix-webhook:\n\s+rule: .*Path\(`/webhook/zabbix`\) && Method\(`POST`\)")
-        for router in ("keep-zabbix-webhook", "hydra-zabbix-webhook"):
+        self.assertRegex(dyn, r"\n    zabbix-webhook:\n\s+rule: .*\(Path\(`/alerts/zabbix`\) \|\| Path\(`/webhook/zabbix`\)\) && Method\(`POST`\)")
+        for router in ("keep-zabbix-webhook", "\n    zabbix-webhook"):
             block = dyn.split(router + ":", 1)[1].split("tls:", 1)[0]
             with self.subTest(router=router):
                 self.assertIn("zabbix-only", block)
                 self.assertNotIn("authelia", block)
+                self.assertIn("service: intake", block, "every Zabbix webhook address goes to hydra-intake")
+
+    def test_intake_is_locked_down(self):
+        """hydra-intake: no root, no capabilities, read-only file system, no published port, no database
+        network, only the secrets it needs (receives Zabbix, writes to Vector and the portal)."""
+        import yaml
+        svc = yaml.safe_load(read("docker-compose.yml"))["services"]["intake"]
+        self.assertTrue(svc["read_only"])
+        self.assertEqual(svc["user"], "65534:65534")
+        self.assertEqual(svc["cap_drop"], ["ALL"])
+        self.assertIn("no-new-privileges:true", svc["security_opt"])
+        self.assertNotIn("ports", svc)
+        self.assertEqual(svc["networks"], ["hydra_edge"])
+        self.assertEqual(sorted(svc["secrets"]), ["holmes_api_key", "smtp_password", "vector_ingest_password",
+                                                  "zabbix_webhook_key"])
+        self.assertIn("./config/portal:/portal:ro", svc["volumes"])
+        self.assertIn("./config/intake:/app:ro", svc["volumes"])
+        self.assertIn("healthcheck", svc)
+        self.assertIn("mem_limit", svc)
 
     def test_authelia_denies_by_default_and_protects_admin_paths(self):
         a = read("config/authelia/configuration.yml")

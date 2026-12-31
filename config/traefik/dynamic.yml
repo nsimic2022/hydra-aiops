@@ -10,8 +10,8 @@
 #    https://keep.hydra.example.lan      → Keep UI
 #    https://netbox.hydra.example.lan    → NetBox (only if NETBOX_MODE=local)
 #    https://superset.hydra.example.lan  → Superset
-#    https://keep-api.hydra.example.lan/alerts/event/zabbix → receiving the Zabbix webhook (Keep)
-#    https://portal.hydra.example.lan/webhook/zabbix       → the same webhook, straight into INCIDENTS
+#    https://portal.hydra.example.lan/alerts/zabbix        → receiving the Zabbix webhook (hydra-intake)
+#    (also …/webhook/zabbix and https://keep-api.hydra.example.lan/alerts/event/zabbix, for older media types)
 #
 #  HolmesGPT and the internal Vector ports have NO route on purpose.
 # =============================================================================
@@ -43,29 +43,29 @@ http:
       service: keep-ui
       tls: {}
 
-    # --- Keep API: ONLY receiving the Zabbix webhook -------------------------
+    # --- hydra-intake: ONLY receiving the Zabbix webhook ----------------------
     # No SSO (Zabbix is not a user), but:
     #   1) only the IPs of the Zabbix server/proxies are allowed (ipAllowList)
-    #   2) only the path /alerts/event/zabbix is allowed
-    #   3) Keep checks X-API-KEY (secrets/keep_zabbix_api_key)
+    #   2) only these paths, POST only
+    #   3) hydra-intake checks X-API-KEY (secrets/zabbix_webhook_key)
     #   4) Remote-* headers are removed so nobody can fake an identity
+    # Three addresses lead to it, so every Zabbix media type keeps working unchanged:
+    #   https://portal.<domain>/alerts/zabbix         (the media type's address from now on)
+    #   https://keep-api.<domain>/alerts/event/zabbix (media types made for Keep)
+    #   https://portal.<domain>/webhook/zabbix        (their second, "direct" address)
+    # A message that comes in twice (both addresses of an old media type) is kept once.
+    zabbix-webhook:
+      rule: "Host(`portal.{{ $domain }}`) && (Path(`/alerts/zabbix`) || Path(`/webhook/zabbix`)) && Method(`POST`)"
+      priority: 1000
+      entryPoints: [websecure]
+      middlewares: [strip-identity-headers, zabbix-only, webhook-ratelimit, security-headers]
+      service: intake
+      tls: {}
     keep-zabbix-webhook:
       rule: "Host(`keep-api.{{ $domain }}`) && PathPrefix(`/alerts/event/zabbix`) && Method(`POST`)"
       entryPoints: [websecure]
       middlewares: [strip-identity-headers, zabbix-only, webhook-ratelimit, security-headers]
-      service: keep-api
-      tls: {}
-
-    # --- Portal: the DIRECT Zabbix webhook (problems into INCIDENTS in 1-2 s) -------
-    # The same protections as Keep's webhook: Zabbix IPs only, this one path, POST only,
-    # the Keep webhook key (checked by the portal), no SSO, forged Remote-* headers removed.
-    # Keep still gets every message (deduplication, AI, Keep UI).
-    hydra-zabbix-webhook:
-      rule: "Host(`portal.{{ $domain }}`) && Path(`/webhook/zabbix`) && Method(`POST`)"
-      priority: 1000
-      entryPoints: [websecure]
-      middlewares: [strip-identity-headers, zabbix-only, webhook-ratelimit, security-headers]
-      service: portal
+      service: intake
       tls: {}
 
 {{- if eq (env "NETBOX_MODE") "local" }}
@@ -165,6 +165,10 @@ http:
       loadBalancer:
         servers:
           - url: "http://keep-api:8080"
+    intake:
+      loadBalancer:
+        servers:
+          - url: "http://intake:8090"
 {{- if eq (env "NETBOX_MODE") "local" }}
     netbox:
       loadBalancer:

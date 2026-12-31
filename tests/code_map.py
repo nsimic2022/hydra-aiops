@@ -25,6 +25,7 @@ ORDER = ["server", "http_app", "core", "checks", "incidents", "incident_actions"
 CONFIG = {
     "authelia": "Sign-in (Active Directory or local accounts, optional 2FA) and the access rules per address",
     "clickhouse": "Schema: logs, alerts, AI reports, ratings, inventory, vectors, the pattern view; accounts and grants",
+    "intake": "hydra-intake: receives the Zabbix alerts, keeps them on disk, archives them and asks the portal for the AI analysis",
     "holmes": "HolmesGPT: model settings, the read-only tools (Zabbix, NetBox, ClickHouse, K8s) and the skills",
     "keep": "Keep: the workflows (AI triage through the portal, archive of alert states) and its start script",
     "llm": "The optional local AI server (vLLM or Ollama) settings",

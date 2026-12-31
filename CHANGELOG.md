@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+**hydra-intake receives the Zabbix alerts (step 1 of replacing Keep)**
+- New container `intake` (Hydra's own Python, standard library only, locked down like the portal): every Zabbix
+  webhook address now goes to it, so no change in Zabbix is needed. It answers at once, keeps each message on
+  disk, drops repeats, archives every state change and asks the portal for the AI analysis of new High/Disaster
+  problems; when the portal cannot take one for 15 minutes it emails "AI analysis FAILED".
+- The Zabbix sync hands new problems to intake; emails link to the portal instead of Keep.
+- Keep still runs but no longer receives anything; it is removed in the next step.
+
 **Zammad removed**
 - Hydra no longer has a helpdesk: it collects alerts, analyses them and emails the people on duty; tickets
   live in your own tools. No Zammad containers, tickets, `hydra zammad`, `zammad.` route or install question.

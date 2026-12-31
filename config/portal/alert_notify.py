@@ -80,15 +80,15 @@ def plain(text: str) -> str:
 
 
 def message(info: dict[str, str], result: dict[str, Any] | None, loadtest: bool) -> tuple[str, str]:
-    """Subject and text of the email (result None = the analysis failed), as Keep's templates."""
+    """Subject and text of the email (result None = the analysis failed)."""
     tag = " LOAD TEST" if loadtest else ""
     head = f"{info['severity']} | {info['host']} | {info['name']}"
     domain = ENV("HYDRA_DOMAIN", "")
-    links = f"Keep:   https://keep.{domain}\nZabbix: {ENV('ZABBIX_WEB_URL', '')}\n"
+    links = f"Hydra:  https://portal.{domain}\nZabbix: {ENV('ZABBIX_WEB_URL', '')}\n"
     if result is None:
         return (f"[Hydra{tag}] {head} (AI analysis FAILED)",
                 "The AI analysis for this alert failed (the AI server or a data source is unavailable).\n"
-                "The alert was still received and processed in Keep — please triage it manually.\n\n"
+                "The alert was still received and is in Hydra (INCIDENTS) — please triage it manually.\n\n"
                 f"Alert:        {info['name']}\nHost:         {info['host']} ({info['ip']})\n"
                 f"Severity:     {info['severity']}\nTime:         {info['time']}\nZabbix event: {info['event']}\n"
                 f"Description:  {info['description']}\n\n{links}\n-- Hydra AIOps (automatic message)\n")

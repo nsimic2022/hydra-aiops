@@ -1,5 +1,6 @@
-"""Hydra portal — zabbix_sync: Zabbix stays the source of truth: a read-only sync (*.get with the hydra-read token) sends Keep what the
-webhook missed (new, resolved, ACK / suppress changes), at start, on a timer, by a button or hydra zabbix sync."""
+"""Hydra portal — zabbix_sync: Zabbix stays the source of truth: a read-only sync (*.get with the hydra-read token) sends what the
+webhook missed (new, resolved, ACK / suppress changes), at start, on a timer, by a button or hydra zabbix sync.
+A new problem goes to hydra-intake (archive + AI rule); every other change straight into hydra.alert_events."""
 from __future__ import annotations
 
 import json
@@ -37,12 +38,12 @@ from incidents import (
 # Zabbix pushes problems to Hydra (webhook). If Hydra was down, or a message was lost,
 # this catches up: at start, every ZABBIX_SYNC_MINUTES (default 5) and on demand
 # (SYNC button, "hydra zabbix sync"). With the read-only Zabbix token it reads the open
-# problems and sends Keep exactly what the webhook would have sent:
+# problems and sends hydra-intake exactly what the webhook would have sent:
 #   open in Zabbix, unknown to Hydra        → PROBLEM (High+ gets the AI analysis)
 #   open in Hydra, resolved/closed in Zabbix → RESOLVED
 #   ack / suppress differs                   → update (suppressed problems are hidden)
 SEV_NAMES = ["Not classified", "Information", "Warning", "Average", "High", "Disaster"]
-KEEP_ZABBIX_URL = ENV("KEEP_API_URL", "http://keep-api:8080").rstrip("/") + "/alerts/event/zabbix"
+INTAKE_URL = ENV("INTAKE_URL", "http://intake:8090").rstrip("/") + "/alerts/zabbix"
 SYNC_MAX_SEND = 200
 _SYNC_LOCK = threading.Lock()
 _SYNC_STATE: dict[str, Any] = {"at": 0, "ok": None, "msg": "not run yet", "added": 0, "resolved": 0, "updated": 0}
@@ -100,26 +101,26 @@ def hydra_alert_states(ids: list[str] | None = None) -> dict[str, dict[str, Any]
             for r in rows}
 
 
-def _keep_send(payload: dict[str, Any]) -> None:
-    """Sends one alert event to Keep, as the Zabbix webhook would have."""
-    req = urllib.request.Request(KEEP_ZABBIX_URL, data=json.dumps(payload).encode(),
-                                 headers={"Content-Type": "application/json", "X-API-KEY": read_secret("keep_zabbix_api_key")})
+def _intake_send(payload: dict[str, Any]) -> None:
+    """Sends one alert event to hydra-intake, as the Zabbix webhook would have."""
+    key = read_secret("zabbix_webhook_key") or read_secret("keep_zabbix_api_key")
+    req = urllib.request.Request(INTAKE_URL, data=json.dumps(payload).encode(),
+                                 headers={"Content-Type": "application/json", "X-API-KEY": key})
     with urllib.request.urlopen(req, timeout=10) as resp:
         resp.read(1024)
 
 
-def _deliver(payload: dict[str, Any], keep: bool) -> None:
-    """A state found by the sync goes straight into INCIDENTS (Vector), and a NEW problem also to Keep.
-
-    Resolutions and ACK / suppress changes do not need Keep: INCIDENTS and the AI stop read
-    hydra.alert_events. Keep being slow or down never holds the sync up (short timeout, no retry)."""
-    row = alert_row(payload)
-    write_alert_rows([row])
-    if keep:
+def _deliver(payload: dict[str, Any], ai: bool) -> None:
+    """A NEW problem goes to hydra-intake (it archives it and applies the AI rule); every other state
+    straight into INCIDENTS (Vector). When hydra-intake does not answer, the new problem is still
+    written into INCIDENTS here (only its AI analysis waits for the next message)."""
+    if ai:
         try:
-            _keep_send(payload)
+            _intake_send(payload)
+            return
         except OSError as exc:
-            print(f"[hydra-portal] Zabbix sync: Keep did not take event {payload.get('id')}: {exc}", flush=True)
+            print(f"[hydra-portal] Zabbix sync: hydra-intake did not take event {payload.get('id')}: {exc}", flush=True)
+    write_alert_rows([alert_row(payload)])
 
 
 def _event_details(ids: list[str]) -> dict[str, dict[str, Any]]:
@@ -154,7 +155,7 @@ def _sync_payload(eid: str, d: dict[str, Any], status: str, action: str, ack: bo
     return {"id": eid, "triggerId": d["objectid"], "name": d["name"], "service": d["host"], "hostName": d["hostname"],
             "hostIp": d["ip"], "severity": sev, "zabbixSeverity": sev, "status": status,
             "lastReceived": _utc(when), "tags": json.dumps(d["tags"]), "url": ENV("ZABBIX_WEB_URL", ""),
-            # Keep only knows "acknowledged" and "...suppressed" (it reads "unsuppressed" as suppressed)
+            # The media type sends only "acknowledged" and "...suppressed" (it reads "unsuppressed" as suppressed)
             "update_action": status if status in ("acknowledged", "suppressed") else "",
             "hydraAction": f"hydra sync: {action}" if action else "hydra sync", "event_ack": "Yes" if ack else "No",
             "ackUser": "", "description": "", "message": "", "time": "", "value": "0" if status == "RESOLVED" else "1"}
@@ -181,7 +182,7 @@ def zabbix_sync(trigger: str) -> dict[str, Any]:
 
 
 def _zabbix_sync() -> dict[str, Any]:
-    """Compares Zabbix's open problems with Hydra's and sends Keep what the webhook missed."""
+    """Compares Zabbix's open problems with Hydra's and sends what the webhook missed."""
     if not ENV("ZABBIX_API_URL", "") or not read_secret("zabbix_api_token"):
         return {"ok": False, "msg": "Zabbix API URL or read-only token is not set"}
     known = hydra_alert_states()
@@ -217,15 +218,15 @@ def _zabbix_sync() -> dict[str, Any]:
                 continue                   # ... but never when the token simply cannot see that host
             d = {"objectid": "", "name": "", "severity": 0, "clock": now, "host": "", "hostname": "", "ip": "", "tags": [], "rclock": 0}
         if eid in resolved:
-            _deliver(_sync_payload(eid, d, "RESOLVED", "", False, d["rclock"] or now), keep=False)
+            _deliver(_sync_payload(eid, d, "RESOLVED", "", False, d["rclock"] or now), ai=False)
             n_res += 1
             continue
         p = zopen[eid]
         supp, ack = p.get("suppressed") == "1", p.get("acknowledged") == "1"
         if eid in added:
             status, action = ("suppressed", "suppressed") if supp else ("PROBLEM", "")
-            # a new problem also goes to Keep: Keep starts the AI analysis and the email
-            _deliver(_sync_payload(eid, d, status, action, ack, d["clock"]), keep=True)
+            # a new problem goes to hydra-intake: it starts the AI analysis (and so the email)
+            _deliver(_sync_payload(eid, d, status, action, ack, d["clock"]), ai=True)
             n_add += 1
         else:
             k = known[eid]
@@ -235,7 +236,7 @@ def _zabbix_sync() -> dict[str, Any]:
                 action = "unsuppressed"
             else:
                 action = "acknowledged" if ack else "unacknowledged"
-            _deliver(_sync_payload(eid, d, "suppressed" if supp else "acknowledged", action, ack, now), keep=False)
+            _deliver(_sync_payload(eid, d, "suppressed" if supp else "acknowledged", action, ack, now), ai=False)
             n_upd += 1
     msg = (f"{len(zopen)} open in Zabbix; added {n_add}, resolved {n_res}, updated {n_upd}"
            + (f" (first {SYNC_MAX_SEND}, the rest next time)" if len(resolved + added + changed) > SYNC_MAX_SEND else ""))
@@ -261,7 +262,7 @@ def _not_visible(eids: list[str], known: dict[str, dict[str, Any]]) -> set[str]:
 
 def sync_loop() -> None:
     """Background loop: a sync at start, then every ZABBIX_SYNC_MINUTES."""
-    time.sleep(60)                     # first sync one minute after start (Keep/ClickHouse are up)
+    time.sleep(60)                     # first sync one minute after start (hydra-intake and ClickHouse are up)
     while True:
         if _sync_minutes() > 0:
             zabbix_sync("auto")

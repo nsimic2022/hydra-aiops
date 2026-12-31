@@ -317,6 +317,8 @@ services:
       - llm_api_key
       - holmes_api_key
       - keep_zabbix_api_key
+      # hydra-intake's webhook key: the sync hands new problems to it
+      - zabbix_webhook_key
       - ch_rating_password
       # Read-only Zabbix token: sync with Zabbix (catches up on missed / resolved problems)
       - zabbix_api_token
@@ -365,6 +367,57 @@ services:
   # One-time: Docker creates the /state volume as root, but Keep runs as the user
   # "keep" (UID 1000). Without this Keep cannot write its keys
   # ("Permission denied: '/state/keep-webhook'"). The owner is read from the image (/venv).
+  # ===========================================================================
+  #  hydra-intake — receives the Zabbix alerts (in place of Keep)
+  # ===========================================================================
+  #  The Zabbix media type posts here (https://intake.<domain>/alerts/zabbix, Zabbix IPs only, the
+  #  webhook key). It answers at once, keeps every message on disk (runtime/intake, SQLite), archives
+  #  every state change through Vector and asks the portal for the AI analysis of new High/Disaster
+  #  problems; when the portal never takes one it emails "AI analysis FAILED". Python standard
+  #  library only, the portal's own code read-only, no shell, read-only file system, no capabilities.
+  intake:
+    mem_limit: ${MEM_INTAKE:-192m}
+    <<: *hardening
+    image: ${PORTAL_IMAGE}
+    read_only: true
+    user: "65534:65534"
+    cap_drop:
+      - ALL
+    working_dir: /app
+    command: ["python", "-u", "/app/intake.py", "serve"]
+    environment:
+      TZ: ${TZ:-UTC}
+      PYTHONDONTWRITEBYTECODE: "1"
+      HYDRA_DOMAIN: ${HYDRA_DOMAIN}
+      ZABBIX_WEB_URL: ${ZABBIX_WEB_URL}
+      INTAKE_ASK_GIVE_UP_MINUTES: ${INTAKE_ASK_GIVE_UP_MINUTES:-15}
+      # the FAILED email (the same settings the portal uses for every email)
+      SMTP_HOST: ${SMTP_HOST:-}
+      SMTP_PORT: ${SMTP_PORT:-587}
+      SMTP_ENCRYPTION: ${SMTP_ENCRYPTION:-TLS}
+      SMTP_USER: ${SMTP_USER:-}
+      MAIL_FROM: ${MAIL_FROM:-}
+      MAIL_TO: ${MAIL_TO:-}
+      LOADTEST_EMAIL: ${LOADTEST_EMAIL:-}
+    secrets:
+      - zabbix_webhook_key
+      - holmes_api_key
+      - vector_ingest_password
+      - smtp_password
+    volumes:
+      - ./config/intake:/app:ro
+      # the portal's code builds the rows and the emails (read-only, so the two never disagree)
+      - ./config/portal:/portal:ro
+      - ./runtime/intake:/data
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8090/health', timeout=5)"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 20s
+    networks:
+      - hydra_edge
+
   keep-state-init:
     image: ${KEEP_API_IMAGE}
     user: "0:0"
@@ -994,6 +1047,9 @@ secrets:
     file: ./secrets/superset_secret_key
   keep_nextauth_secret:
     file: ./secrets/keep_nextauth_secret
+  # The key the Zabbix media type sends to hydra-intake (X-API-KEY)
+  zabbix_webhook_key:
+    file: ./secrets/zabbix_webhook_key
   keep_zabbix_api_key:
     file: ./secrets/keep_zabbix_api_key
   authelia_jwt_secret:

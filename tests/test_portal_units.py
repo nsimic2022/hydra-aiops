@@ -632,29 +632,29 @@ class ZabbixEvents(unittest.TestCase):
         with mock.patch.object(self.z, "write_alert_rows", down):
             self.assertEqual(self.z.webhook_event(self.msg())[0], 502)
 
-    def test_sync_writes_directly_and_sends_only_new_problems_to_keep(self):
+    def test_sync_sends_new_problems_to_intake_and_writes_the_rest(self):
         import zabbix_sync
-        rows, keep = [], []
+        rows, sent = [], []
         with mock.patch.object(zabbix_sync, "write_alert_rows", rows.extend), \
-                mock.patch.object(zabbix_sync, "_keep_send", keep.append):
-            zabbix_sync._deliver(self.msg(), keep=True)
-            zabbix_sync._deliver(self.msg(status="RESOLVED"), keep=False)
-        self.assertEqual([r["status"] for r in rows], ["firing", "resolved"])
-        self.assertEqual(len(keep), 1)
+                mock.patch.object(zabbix_sync, "_intake_send", sent.append):
+            zabbix_sync._deliver(self.msg(), ai=True)
+            zabbix_sync._deliver(self.msg(status="RESOLVED"), ai=False)
+        self.assertEqual(len(sent), 1, "a new problem goes to hydra-intake (it archives it and asks the AI)")
+        self.assertEqual([r["status"] for r in rows], ["resolved"])
 
-    def test_keep_down_does_not_stop_the_sync(self):
+    def test_intake_down_still_shows_the_problem(self):
         import zabbix_sync
 
         def down(_p):
-            raise OSError("Keep busy")
+            raise OSError("intake restarting")
         rows = []
-        with mock.patch.object(zabbix_sync, "write_alert_rows", rows.extend), mock.patch.object(zabbix_sync, "_keep_send", down):
-            zabbix_sync._deliver(self.msg(), keep=True)
-        self.assertEqual(len(rows), 1)
+        with mock.patch.object(zabbix_sync, "write_alert_rows", rows.extend), mock.patch.object(zabbix_sync, "_intake_send", down):
+            zabbix_sync._deliver(self.msg(), ai=True)
+        self.assertEqual([r["status"] for r in rows], ["firing"])
 
 
 class AlertNotify(unittest.TestCase):
-    """alert_notify: after an asynchronous analysis the portal archives the report and sends Keep's email."""
+    """alert_notify: after an asynchronous analysis the portal archives the report and sends the email."""
 
     def setUp(self):
         import alert_notify

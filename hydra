@@ -1128,6 +1128,12 @@ lt_purge() {
   else
     say "Keep's database is on another PostgreSQL server: its administrator runs loadtest/keep_purge.sql there (database keep)."
   fi
+  local iout
+  if iout="$(dc exec -T intake python /app/intake.py purge-loadtest 2>&1)"; then
+    ok "hydra-intake: ${iout}"
+  else
+    warn "Could not clean hydra-intake's store (hydra logs intake): $(tail -n 1 <<< "${iout}")"
+  fi
   local n=0 f
   for f in "${HYDRA_DIR}"/runtime/loadtest/*.jsonl "${HYDRA_DIR}"/runtime/loadtest/last-run; do
     [[ -e "${f}" ]] || continue
@@ -1176,6 +1182,9 @@ lt_leftovers() {
     printf '  Keep       %-22s %s\n' "alerts" "${line:-?}"
     [[ "${line}" =~ ^[0-9]+$ ]] && total=$((total + line))
   fi
+  line="$(dc exec -T intake python /app/intake.py count-loadtest 2>/dev/null | grep -oE '^[0-9]+' | head -n 1)"
+  printf '  Intake     %-22s %s\n' "alerts" "${line:-?}"
+  [[ "${line}" =~ ^[0-9]+$ ]] && total=$((total + line))
   line="$(find "${HYDRA_DIR}/runtime/loadtest" -maxdepth 1 \( -name '*.jsonl' -o -name last-run \) 2>/dev/null | wc -l)"
   printf '  Files      %-22s %s\n' "run journals" "${line}"
   total=$((total + line))

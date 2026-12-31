@@ -81,6 +81,22 @@ def probe_http_service(url: str, ok_codes: tuple[int, ...] = (200,), label: str 
     return result("down", f"not responding (HTTP {code or '—'})", ms)
 
 
+def probe_intake() -> dict[str, Any]:
+    """hydra-intake answers and its queue: alerts waiting for Vector or for the AI (the portal)."""
+    ok, code, ms, body = http_probe("http://intake:8090/health")
+    if not ok:
+        return result("down", f"not responding (HTTP {code or '—'})", ms)
+    try:
+        st = json.loads(body)
+    except ValueError:
+        st = {}
+    wait = int(st.get("pending_archive") or 0) + int(st.get("pending_ai") or 0)
+    old = int(st.get("oldest_pending_s") or 0)
+    if wait and old > 300:
+        return result("warn", f"{wait} alert(s) waiting for {old // 60} min", ms)
+    return result("ok", f"receiving · {wait} waiting" if wait else "receiving", ms)
+
+
 def probe_vllm() -> dict[str, Any]:
     """The AI server answers /v1/models and has the configured model loaded."""
     base = ENV("AI_LLM_BASE_URL", "").rstrip("/")
@@ -263,6 +279,7 @@ def collect() -> dict[str, Any]:
     probes: dict[str, Any] = {
         "zabbix": probe_zabbix,
         "keep": lambda: probe_http_service("http://keep-api:8080/", label="API running"),
+        "intake": probe_intake,
         "holmes": lambda: probe_http_service("http://holmes:5050/healthz", label="ready"),
         "vllm": probe_cloud_ai if cloud_on() else probe_vllm,
         "netbox": probe_netbox,
