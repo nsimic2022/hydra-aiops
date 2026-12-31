@@ -1056,17 +1056,17 @@ lt_purge() {
   local t sql=""
   if [[ "$(env_val CLICKHOUSE_MODE)" != "local" ]]; then
     say "ClickHouse is on the Storage server: ask its administrator to run (as an admin user):"
-    for t in logs alert_events ai_reports log_sources log_patterns_hourly incident_dismissals; do
+    for t in logs alert_events ai_reports ai_ratings case_vectors log_sources log_patterns_hourly incident_dismissals; do
       say "  DELETE FROM hydra.${t} WHERE host LIKE 'lt-%';"
     done
     return 0
   fi
-  for t in logs alert_events ai_reports log_sources log_patterns_hourly incident_dismissals; do
+  for t in logs alert_events ai_reports ai_ratings case_vectors log_sources log_patterns_hourly incident_dismissals; do
     sql+="DELETE FROM hydra.${t} WHERE host LIKE 'lt-%'; "
   done
   # shellcheck disable=SC2016  # $(cat ...) runs inside the container on purpose
   if printf '%s' "${sql}" | dc exec -T clickhouse sh -c 'umask 077; f=$(mktemp); printf "<clickhouse><password>%s</password></clickhouse>" "$(cat /run/secrets/ch_admin_password)" > "$f"; clickhouse-client --config-file "$f" --multiquery; rc=$?; rm -f "$f"; exit $rc'; then
-    ok "Load test rows deleted from Hydra (logs, alerts, AI reports, log statistics)."
+    ok "Load test rows deleted from Hydra (logs, alerts, AI reports, ratings, memory vectors, log statistics)."
   else
     warn "Could not delete the rows from ClickHouse (hydra logs clickhouse)."
   fi

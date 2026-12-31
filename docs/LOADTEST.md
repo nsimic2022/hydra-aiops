@@ -163,12 +163,21 @@ prints:
 
 ## 7. Cleaning up
 
+**At the end of every run** (time is up, `hydra loadtest stop` or Ctrl+C) the generator closes every test
+problem it opened, so nothing stays open in Zabbix or in INCIDENTS. The test hosts and everything Hydra
+stored stay on purpose: the next `hydra loadtest run` reuses the hosts, and `hydra loadtest report` and
+`hydra ai report loadtest` still have the data. Load test alerts never open Zammad tickets, and their
+emails go only to `LOADTEST_EMAIL`.
+
+**When you are done with testing:**
+
 ```bash
 hydra loadtest clean
 ```
 
 This closes every test problem and waits a minute, so that Hydra sees them close. Then it deletes every
 test host from the test Zabbix, with its items, triggers and history. Last, it deletes the test rows
-(`host LIKE 'lt-%'`) from Hydra's ClickHouse: logs, alerts, AI reports and log statistics. With ClickHouse
+(`host LIKE 'lt-%'`) from Hydra's ClickHouse: logs, alerts, AI reports, ratings, the memory vectors (so
+test cases never become hints for real alerts) and log statistics. The text files in `logs/` stay. With ClickHouse
 on a separate Storage server, it prints the SQL for that server's administrator instead. Finally, delete
 the `Hydra loadtest` host group, user group and user in the test Zabbix.

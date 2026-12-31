@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+**Load test clean**
+- `hydra loadtest clean` also deletes the test ratings and memory vectors, so test analyses never become
+  hints for real alerts (every analysis is a vector now).
+
 **What the AI did, the same in every chat**
 - One view for the automatic analysis, re-analysis, chat and archive: a live pill while it works ("Reading
   Zabbix… · step 2 of at most 3"), a summary ("WORKED 2 min 11 s · 3 tools"), source badges (Zabbix, logs,
