@@ -36,7 +36,7 @@ to set a floor, so tiny values do not alarm (1 % → 3 % CPU is "3×" but not a 
 |---|---|---|
 | Name | starts with **`Unusual:`** | Hydra and the AI recognise it (skill rule) |
 | Tag | **`hydra` = `anomaly`** | the skill `metric_anomaly` is chosen by this tag |
-| Severity | **Warning** (Average for important services) | Hydra shows Warning and up; the AI analyses High/Disaster by itself — for these, open the card and use **Re-analyze**, or give the most important ones **High** |
+| Severity | **Warning** (Average for important services) | Hydra shows Warning and up, and the AI analyses Warning and up by itself (`AI_MIN_SEVERITY`) |
 | Manual close | allowed | an engineer can close a known/expected one |
 
 ---

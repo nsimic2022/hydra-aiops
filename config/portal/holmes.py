@@ -120,9 +120,9 @@ def with_ai_state(incidents: list[dict[str, Any]]) -> list[dict[str, Any]]:
 
 
 # -----------------------------------------------------------------------------
-# Keep -> HolmesGPT through the portal (B1: alert storms)
+# hydra-intake -> HolmesGPT through the portal (B1: alert storms)
 # -----------------------------------------------------------------------------
-# Keep sends every High/Disaster alert here instead of straight to HolmesGPT. The
+# hydra-intake sends every alert at AI_MIN_SEVERITY or above here, not straight to HolmesGPT. The
 # portal puts it in the SAME queue as questions from the chat (the local model can
 # only do one thing at a time), and the same host is not investigated twice:
 #  - an investigation for that host is already running -> wait and reuse its answer

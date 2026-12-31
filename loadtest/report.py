@@ -124,9 +124,12 @@ def main() -> int:
         print(f"  reports: {len(ai)}  (real analyses {len(done)}, skipped by the load test limit {len(ai) - len(done)})")
         kind_of = {(e["host"], e["name"]): e for e in opens}
         analysed = {kind_of[(r["host"], r["name"])]["kind"] for r in done if (r["host"], r["name"]) in kind_of}
-        high = sorted({e["kind"] for e in opens if int(e["sev"]) >= 4})
+        ai_name = (os.environ.get("AI_MIN_SEVERITY", "warning") or "warning").strip().lower()
+        ai_floor = {"not classified": 0, "information": 1, "warning": 2, "average": 3, "high": 4,
+                    "disaster": 5}.get(ai_name, 2)
+        high = sorted({e["kind"] for e in opens if int(e["sev"]) >= ai_floor})
         left = [k for k in high if k not in analysed]
-        print(f"  High/Disaster kinds analysed: {len(high) - len(left)} of {len(high)}")
+        print(f"  kinds at {ai_name} or above analysed: {len(high) - len(left)} of {len(high)}")
         if left:
             print(f"  not analysed yet: {', '.join(left[:20])}{' …' if len(left) > 20 else ''}")
         hostile = sorted(k for k in analysed if k.startswith("hostile_"))

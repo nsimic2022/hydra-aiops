@@ -252,6 +252,7 @@ copies are dropped — the main flow (ClickHouse) never waits for the SIEM.
 | `BACKUP_DAILY` | `true` | nightly backup at 02:17 (`/etc/cron.d/hydra-backup`) |
 | `BACKUP_ON_UPDATE` | `true` | backup before every `hydra update` |
 | `BACKUP_CLICKHOUSE_LOGS` | `false` | also the `hydra.logs` table (can be several GB) |
+| `AI_MIN_SEVERITY` | `warning` | lowest Zabbix level the AI analyses: `warning` = Warning, Average, High and Disaster (`information` … `disaster`); the Zabbix action must send at least this level |
 | `INTAKE_ASK_GIVE_UP_MINUTES` | `15` | hydra-intake: after this long without the portal taking an alert's AI question, the "AI analysis FAILED" email goes out |
 | `MEM_<SERVICE>` | see `docker-compose.yml` | memory limit per service, e.g. `MEM_CLICKHOUSE=8g`, `MEM_HOLMES=3g` (name: service in capitals, `-` → `_`) |
 
@@ -1046,7 +1047,7 @@ After `git pull` the simplest is always `hydra update`: it restarts only the ser
 | Zabbix test → 403 | the Zabbix server IP is not in `ZABBIX_SOURCE_CIDRS` |
 | Zabbix test → 401 | wrong `keepApiKey` (download the media type again from Settings) |
 | Zabbix test → SSL error | Zabbix does not trust Hydra's certificate (INSTALL §13B) |
-| No email although the alert is in Keep | CEL filter (Zabbix High/Disaster only), `hydra errors keep-api` |
+| No email although the alert is in INCIDENTS | below `AI_MIN_SEVERITY`, or SMTP: `hydra logs intake`, `hydra logs portal` |
 | Email "AI analysis FAILED" | `hydra errors holmes`; option 3 (LLM, tool calling); during alert storms the queue may wait too long |
 | Portal: ClickHouse red | Storage server: `hydra_ro` does not exist or the Hydra server IP ≠ `HYDRA_SERVER_IP`; local: `hydra logs clickhouse`, run option 1 again |
 | Local vLLM does not start ("could not select device driver nvidia") | no nvidia-container-toolkit: install it, `sudo nvidia-ctk runtime configure --runtime=docker`, restart Docker |

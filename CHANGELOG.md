@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+**The AI analyses Warning, Average, High and Disaster**
+- hydra-intake hands every new problem at `AI_MIN_SEVERITY` or above to the AI (default `warning`: Warning,
+  Average, High, Disaster; was High and Disaster only). Lower levels are archived and shown, not analysed.
+- `hydra update` lowers `ZABBIX_SYNC_SEVERITY` to that level when it is higher, so the sync catches what the
+  Zabbix action misses, and says so. The Zabbix action itself must send Warning and up (Hydra never writes to Zabbix).
+- The load test plan and report count the kinds at that level.
+
 **hydra-intake receives the Zabbix alerts (step 1 of replacing Keep)**
 - New container `intake` (Hydra's own Python, standard library only, locked down like the portal): every Zabbix
   webhook address now goes to it, so no change in Zabbix is needed. It answers at once, keeps each message on

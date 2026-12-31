@@ -5,7 +5,8 @@ What it does with every message of the "Hydra" Zabbix media type (problem, updat
      (SQLite in /data), so Zabbix never waits and nothing is lost when the portal restarts;
   2. drops exact repeats (the same event in the same state);
   3. archives every state change in hydra.alert_events through Vector 8689 (MTTR, INCIDENTS);
-  4. for a NEW problem at High or Disaster, asks the portal for the AI analysis (POST /internal/ask,
+  4. for a NEW problem at AI_MIN_SEVERITY or above (default Warning: Warning, Average, High, Disaster),
+     asks the portal for the AI analysis (POST /internal/ask,
      asynchronous: the portal does the analysis, the report and the email); load test hosts
      (Zabbix tag environment=loadtest) go the same way, the portal limits them;
   5. when the portal does not take the question for INTAKE_ASK_GIVE_UP_MINUTES, emails
@@ -35,7 +36,7 @@ from typing import Any
 sys.path.insert(0, os.environ.get("HYDRA_PORTAL_CODE", "/portal"))
 from alert_notify import message, recipients, send_email  # noqa: E402  (the portal's code)
 from core import ENV, read_secret  # noqa: E402
-from zabbix_events import alert_row, write_alert_rows  # noqa: E402
+from zabbix_events import _LEVELS, alert_row, write_alert_rows  # noqa: E402
 
 PORT = int(ENV("INTAKE_PORT", "8090") or 8090)
 DATA = ENV("INTAKE_DATA_DIR", "/data")
@@ -87,9 +88,25 @@ def webhook_key() -> str:
 # -----------------------------------------------------------------------------
 # The rule (what Keep's workflow "AI triage of Zabbix incidents" did)
 # -----------------------------------------------------------------------------
+def ai_floor() -> int:
+    """Lowest Zabbix level the AI analyses (AI_MIN_SEVERITY: information … disaster; default warning)."""
+    name = (ENV("AI_MIN_SEVERITY", "warning") or "warning").strip().lower().replace("_", " ")
+    return _LEVELS.get({"info": "information", "notclassified": "not classified"}.get(name, name), 2)
+
+
+def level(row: dict[str, str]) -> int:
+    """The Zabbix level (0-5) of a row: the original name the media type sends, else Keep's severity."""
+    name = row["zabbix_severity"].strip().lower()
+    if name.isdigit():
+        return min(5, int(name))
+    if name in _LEVELS:
+        return _LEVELS[name]
+    return {"low": 0, "info": 1, "warning": 2, "high": 4, "critical": 5}.get(row["severity"], 1)
+
+
 def wants_ai(row: dict[str, str]) -> bool:
-    """A Zabbix problem that is open (firing) at High or Disaster."""
-    return row["status"] == "firing" and row["severity"] in ("high", "critical")
+    """A Zabbix problem that is open (firing) at AI_MIN_SEVERITY or above."""
+    return row["status"] == "firing" and level(row) >= ai_floor()
 
 
 def info_of(p: dict[str, Any], row: dict[str, str]) -> dict[str, str]:

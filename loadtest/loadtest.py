@@ -357,8 +357,10 @@ def cmd_plan() -> int:
     counts = catalog.role_counts(len(hosts))
     for r in ROLES:
         say(f"  {r.prefix:9} {counts[r.id]:5} hosts  {len(r.kinds):2} kinds")
-    ai = sum(1 for k in ALL_KINDS if k.sev >= 4)
-    say(f"High/Disaster kinds (go to the AI, once each): {ai}")
+    lv = {"not classified": 0, "information": 1, "warning": 2, "average": 3, "high": 4, "disaster": 5}
+    floor_name = (os.environ.get("AI_MIN_SEVERITY", "warning") or "warning").strip().lower()
+    ai = sum(1 for k in ALL_KINDS if k.sev >= lv.get(floor_name, 2))
+    say(f"Kinds at {floor_name} or above (go to the AI, a few of each): {ai}")
     return 0
 
 

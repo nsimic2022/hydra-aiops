@@ -153,7 +153,7 @@ prints:
 * **Zabbix → Hydra:** problems sent vs. problems seen, and the delay (median, p95, max).
 * **AI:**
   * real analyses and skipped alerts;
-  * which High/Disaster kinds were analysed and which were not yet;
+  * which kinds at `AI_MIN_SEVERITY` or above were analysed and which were not yet;
   * the hostile alarms whose reports you should read;
   * the AI queue at the moment.
 * **Logs:** lines sent vs. stored (losses through the rate limit or queue), test hosts with unusual logs

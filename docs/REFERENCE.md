@@ -64,9 +64,10 @@ Docker Engine 24+ and Docker Compose v2.24+.
 **Flow 1: alert → AI report**
 
 1. **Zabbix** detects a problem (e.g. a port down).
-2. **Zabbix → Traefik → Keep:** webhook with an API key. Allowed only from the Zabbix server IP.
-3. **Keep:** deduplicates, groups related alerts and checks that the severity is High or Disaster.
-4. **Keep → portal → HolmesGPT:** the alert context goes through the portal queue (the same
+2. **Zabbix → Traefik → hydra-intake:** webhook with an API key. Allowed only from the Zabbix server IP.
+3. **hydra-intake:** keeps the alert on disk, drops repeats, archives it and checks that the level is
+   `AI_MIN_SEVERITY` or above (default Warning: Warning, Average, High, Disaster).
+4. **hydra-intake → portal → HolmesGPT:** the alert context goes through the portal queue (the same
    queue as the chat; one investigation per host during alert storms).
 5. **HolmesGPT ↔ LLM:** 5–30 rounds in which the AI chooses what to check.
 6. **HolmesGPT only reads:** Zabbix (history, metrics), NetBox (cables, VLANs), ClickHouse (syslog) and K8s.

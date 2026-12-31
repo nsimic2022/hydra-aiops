@@ -11,7 +11,7 @@ small Python service:
 Zabbix media type ──HTTPS──► Traefik (Zabbix IPs only) ──► intake :8090
                                                             │ 202 at once, message kept on disk (SQLite)
                                                             ├─► Vector :8689 → hydra.alert_events  (every state change)
-                                                            └─► portal /internal/ask               (new High / Disaster problem)
+                                                            └─► portal /internal/ask               (new problem, Warning and up)
                                                                   └─ portal: AI analysis → report + email
 ```
 
@@ -21,7 +21,8 @@ Zabbix media type ──HTTPS──► Traefik (Zabbix IPs only) ──► intak
    type sends every message to two addresses; it is kept once.
 3. **Every state change is archived** in `hydra.alert_events` through Vector (problem, update, recovery). That
    is what INCIDENTS, MTTR and the AI stop read.
-4. **The AI rule:** a new problem (status firing) at **High or Disaster** is handed to the portal's AI queue,
+4. **The AI rule:** a new problem (status firing) at **`AI_MIN_SEVERITY` or above** (default Warning:
+   Warning, Average, High, Disaster) is handed to the portal's AI queue,
    once per Zabbix event. Updates, recoveries and lower levels are only archived. Load test hosts (tag
    `environment=loadtest`) go the same way; the portal limits them (`LOADTEST_AI_*`).
 5. **Retries:** while the portal is away, the question is sent again (every 5–60 s). When the portal has not taken
@@ -62,7 +63,8 @@ read-only), so the two never disagree.
 
 ## Settings
 
-`INTAKE_ASK_GIVE_UP_MINUTES` (15), `MEM_INTAKE` (192m). Mail: `SMTP_*`, `MAIL_FROM`, `MAIL_TO`, `LOADTEST_EMAIL`.
+`AI_MIN_SEVERITY` (warning), `INTAKE_ASK_GIVE_UP_MINUTES` (15), `MEM_INTAKE` (192m). The Zabbix action and
+`ZABBIX_SYNC_SEVERITY` must reach down to `AI_MIN_SEVERITY` (`hydra update` lowers the sync level when it is higher). Mail: `SMTP_*`, `MAIL_FROM`, `MAIL_TO`, `LOADTEST_EMAIL`.
 
 ## Tests
 

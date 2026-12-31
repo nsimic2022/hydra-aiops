@@ -31,7 +31,7 @@ portal, see [CODE_MAP.md](CODE_MAP.md), which is generated from the code.
 | Sign-in | [authelia.md](modules/authelia.md) | `authelia` (+ `redis`) | SSO with Active Directory and local accounts, optional 2FA, groups → roles |
 | Portal | [portal.md](modules/portal.md) | `portal` | The Hydra page and its API: map, INCIDENTS, LOGS, chat, Settings; the AI queue; read-only checks |
 | Portal page (UI) | [ui.md](modules/ui.md) | static files in `portal` | Svelte 5 page built to `config/portal/static/ui/`, strict CSP, 7 themes |
-| Alert intake | [intake.md](modules/intake.md) | `intake` | Receives the Zabbix alerts (all webhook addresses), keeps them on disk, archives every state change, asks the portal for the AI analysis of new High/Disaster problems, emails FAILED when it cannot |
+| Alert intake | [intake.md](modules/intake.md) | `intake` | Receives the Zabbix alerts (all webhook addresses), keeps them on disk, archives every state change, asks the portal for the AI analysis of new problems (Warning and up, `AI_MIN_SEVERITY`), emails FAILED when it cannot |
 | Alerts | [keep.md](modules/keep.md) | `keep-api`, `keep-ui`, `keep-state-init` | Receives Zabbix alerts, deduplicates, runs the workflows (AI, email, archive) |
 | AI investigation | [holmesgpt.md](modules/holmesgpt.md) | `holmes` | Read-only agent: asks Zabbix, NetBox, ClickHouse, Kubernetes; writes a root-cause report |
 | Skills | [skills.md](modules/skills.md) | files + portal | Investigation procedures per kind of alert, chosen by rules, edited in Settings |

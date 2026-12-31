@@ -370,10 +370,10 @@ services:
   # ===========================================================================
   #  hydra-intake — receives the Zabbix alerts (in place of Keep)
   # ===========================================================================
-  #  The Zabbix media type posts here (https://intake.<domain>/alerts/zabbix, Zabbix IPs only, the
+  #  The Zabbix media type posts here (https://portal.<domain>/alerts/zabbix, Zabbix IPs only, the
   #  webhook key). It answers at once, keeps every message on disk (runtime/intake, SQLite), archives
-  #  every state change through Vector and asks the portal for the AI analysis of new High/Disaster
-  #  problems; when the portal never takes one it emails "AI analysis FAILED". Python standard
+  #  every state change through Vector and asks the portal for the AI analysis of new
+  #  problems at AI_MIN_SEVERITY or above; when the portal never takes one it emails "AI analysis FAILED". Python standard
   #  library only, the portal's own code read-only, no shell, read-only file system, no capabilities.
   intake:
     mem_limit: ${MEM_INTAKE:-192m}
@@ -391,6 +391,8 @@ services:
       HYDRA_DOMAIN: ${HYDRA_DOMAIN}
       ZABBIX_WEB_URL: ${ZABBIX_WEB_URL}
       INTAKE_ASK_GIVE_UP_MINUTES: ${INTAKE_ASK_GIVE_UP_MINUTES:-15}
+      # lowest Zabbix level the AI analyses (Warning = Warning, Average, High, Disaster)
+      AI_MIN_SEVERITY: ${AI_MIN_SEVERITY:-warning}
       # the FAILED email (the same settings the portal uses for every email)
       SMTP_HOST: ${SMTP_HOST:-}
       SMTP_PORT: ${SMTP_PORT:-587}
@@ -747,6 +749,8 @@ services:
       TZ: ${TZ:-UTC}
       LOADTEST_ZABBIX_URL: ${LOADTEST_ZABBIX_URL:-${ZABBIX_API_URL}}
       ZABBIX_VERIFY_SSL: ${ZABBIX_VERIFY_SSL:-true}
+      # which alarm kinds the plan counts as "go to the AI"
+      AI_MIN_SEVERITY: ${AI_MIN_SEVERITY:-warning}
       LOADTEST_GROUP: ${LOADTEST_GROUP:-Hydra loadtest}
       LOADTEST_HOSTS: ${LOADTEST_HOSTS:-1200}
       LOADTEST_MINUTES: ${LOADTEST_MINUTES:-120}

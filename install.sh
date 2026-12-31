@@ -1607,6 +1607,9 @@ ALERT_DEDUP_MINUTES=${keep_alert_dedup_minutes}
 ZABBIX_SYNC_MINUTES=${keep_zbx_sync_min}
 # Lowest Zabbix level that is synced — the same as the condition of the Zabbix action
 ZABBIX_SYNC_SEVERITY=${keep_zbx_sync_sev}
+# Lowest Zabbix level the AI analyses (information | warning | average | high | disaster);
+# warning = Warning, Average, High and Disaster. Zabbix's action must send at least this level.
+AI_MIN_SEVERITY=$(env_get AI_MIN_SEVERITY warning)
 # hydra-intake: minutes without the portal taking an alert, then the "AI analysis FAILED" email
 INTAKE_ASK_GIVE_UP_MINUTES=$(env_get INTAKE_ASK_GIVE_UP_MINUTES 15)
 
@@ -2143,6 +2146,22 @@ retire_zammad_leftovers() {
   return 0
 }
 
+# Nothing the AI should analyse may be missed: the Zabbix sync must reach down to AI_MIN_SEVERITY.
+# A higher ZABBIX_SYNC_SEVERITY (e.g. high) is lowered to it, and the Zabbix action must match.
+_align_sync_level() {
+  local -A lv=([information]=1 [warning]=2 [average]=3 [high]=4 [disaster]=5)
+  local ai sync
+  ai="$(env_get AI_MIN_SEVERITY warning)"; ai="${ai,,}"
+  sync="$(env_get ZABBIX_SYNC_SEVERITY warning)"; sync="${sync,,}"
+  [[ -n "${lv[${ai}]:-}" && -n "${lv[${sync}]:-}" ]] || return 0
+  if (( lv[${sync}] > lv[${ai}] )); then
+    sed -i "s|^ZABBIX_SYNC_SEVERITY=.*|ZABBIX_SYNC_SEVERITY=${ai}|" "${ENV_FILE}"
+    ok ".env: ZABBIX_SYNC_SEVERITY ${sync} → ${ai} (the AI analyses ${ai} and above, so Hydra must see them)"
+    warn "Zabbix: the Hydra action must send ${ai} and above too (Alerts → Actions → Trigger actions → its condition 'Trigger severity')."
+    UPD_ENV_ADDED=1
+  fi
+}
+
 # hydra-intake (receives the Zabbix alerts): its webhook key and its folder.
 # The key is the one Zabbix already has (the old Keep key, copied once), so the media type keeps working.
 ensure_intake() {
@@ -2545,9 +2564,11 @@ option_update() {
   _env_add_missing LOG_ANOMALY_IGNORE "" "Records containing any of these words are never reported as unusual (comma separated)"
   _env_add_missing ALERT_DEDUP_MINUTES "15" "Alert storms: the same host is investigated at most once in this many minutes"
   _env_add_missing HYDRA_SUPERADMINS_GROUP "Hydra-SuperAdmins" "Super admins: Settings and the Users page (the installation admin is always one)"
+  _env_add_missing AI_MIN_SEVERITY "warning" "Lowest Zabbix level the AI analyses (warning = Warning, Average, High, Disaster)"
   _env_add_missing INTAKE_ASK_GIVE_UP_MINUTES "15" "hydra-intake: minutes without the portal taking an alert before the AI analysis FAILED email"
   _env_add_missing HYDRA_2FA "off" "Two-factor sign-in (TOTP): off | admin (Settings) | all (everything)"
   _env_add_missing HYDRA_DOCKER_NET "192.168.252" "Docker networks: first three octets of a FREE /24 in your company (otherwise Docker takes 172.17–172.31)"
+  _align_sync_level
   if ! _zbx_web_fix; then
     sed -i "s|^ZABBIX_WEB_URL=.*|ZABBIX_WEB_URL=$(sed_escape "${ZABBIX_WEB_URL}")|" "${ENV_FILE}"
     ok ".env: ZABBIX_WEB_URL=${ZABBIX_WEB_URL}"

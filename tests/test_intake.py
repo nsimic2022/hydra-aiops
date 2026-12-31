@@ -1,6 +1,6 @@
 """hydra-intake (config/intake/intake.py): the Keep replacement, against a fake portal and a fake Vector.
 
-Checks the key, test messages, the AI rule (new High/Disaster problems only, once per event), repeats,
+Checks the key, test messages, the AI rule (new problems at AI_MIN_SEVERITY or above, once per event), repeats,
 updates and recoveries (archived, never asked), retries while the portal is away, the FAILED email
 when it never comes back, survival of a restart (jobs on disk) and the load test purge.
 """
@@ -148,7 +148,7 @@ class Intake(unittest.TestCase):
         self.post(problem())
         self.post(problem(action="acknowledged", status="acknowledged"))
         self.post(problem(status="RESOLVED"))
-        self.post(problem(eid="1002", severity="Warning"))
+        self.post(problem(eid="1002", severity="Information"))
         self.post(problem(eid="1003", severity="Disaster"))
         self.drain()
         self.assertEqual([r["status"] for r in self.rows()], ["firing", "acknowledged", "resolved", "firing", "firing"])
@@ -156,6 +156,23 @@ class Intake(unittest.TestCase):
         self.post(problem())          # the same problem firing again after the recovery: no second analysis
         self.drain()
         self.assertEqual(len(self.asks()), 2)
+
+    def test_warning_and_average_go_to_the_ai_by_default(self):
+        """AI_MIN_SEVERITY=warning (default): Warning, Average, High, Disaster; below that only archived."""
+        for eid, sev in (("5001", "Not classified"), ("5002", "Information"), ("5003", "Warning"),
+                         ("5004", "Average"), ("5005", "High"), ("5006", "Disaster")):
+            self.post(problem(eid=eid, severity=sev))
+        self.drain()
+        self.assertEqual(len(self.rows()), 6, "every level is archived")
+        self.assertEqual(sorted(a["hydra_event"] for a in self.asks()), ["5003", "5004", "5005", "5006"])
+        self.assertEqual({a["hydra_event"]: a["hydra_r_severity"] for a in self.asks()}["5004"], "Average")
+
+    def test_the_level_can_be_raised(self):
+        with mock.patch.dict(os.environ, {"AI_MIN_SEVERITY": "high"}):
+            self.post(problem(eid="6001", severity="Average"))
+            self.post(problem(eid="6002", severity="High"))
+        self.drain()
+        self.assertEqual([a["hydra_event"] for a in self.asks()], ["6002"])
 
     def test_portal_away_then_back_and_never_back(self):
         Fake.ask_code = 503

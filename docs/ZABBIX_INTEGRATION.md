@@ -18,11 +18,10 @@ Related: [CONFIGURATION.md](CONFIGURATION.md), [TROUBLESHOOTING.md](TROUBLESHOOT
    → Action "Hydra AI triage"
    → user media "Hydra Keep"
    → webhook (HTTPS POST) ──────────► Traefik (IP filter: ZABBIX_SOURCE_CIDRS)
-                                        → Keep  /alerts/event/zabbix   (API key)
-                                            ├─ workflow "Hydra: Zabbix alert archive (MTTR)"
-                                            │     every state change → Vector → ClickHouse hydra.alert_events
-                                            └─ workflow "Hydra: AI triage of Zabbix incidents"
-                                                  High/Disaster, firing → portal /internal/ask
+                                        → hydra-intake  /alerts/zabbix   (API key)
+                                            ├─ every state change → Vector → ClickHouse hydra.alert_events
+                                            └─ new problem at AI_MIN_SEVERITY or above (default Warning:
+                                               Warning, Average, High, Disaster) → portal /internal/ask
                                                     → Inventory + skill rules added to the question
                                                     → HolmesGPT → LLM
                                                     → report: portal card, email (if SMTP), ClickHouse
@@ -127,8 +126,9 @@ Hydra uses it for the "Open in Zabbix" links.
 *Alerts → Actions → Trigger actions* → **Create action** (button top right), name **Hydra AI triage**.
 
 **Action tab — Conditions** (type of calculation *And/Or*):
-- *Trigger severity* **is greater than or equals** **Warning** (Hydra shows Warning and up;
-  the AI analyses only High and Disaster by itself).
+- *Trigger severity* **is greater than or equals** **Warning** (Hydra shows Warning and up,
+  and the AI analyses every new one: Warning, Average, High, Disaster — `AI_MIN_SEVERITY`).
+  **Required:** with *High* here Hydra never sees Warning and Average problems.
 - Optional, to limit the scope: *Host group* **equals** `<groups>`. A first test may use
   *Host* equals `<one test host>` — **remove it afterwards**, otherwise only that host is sent.
 
@@ -184,8 +184,8 @@ The same host is analysed at most once per `ALERT_DEDUP_MINUTES` (15).
 
 ## 5. Hydra: what happens to an alert
 
-1. **New problem (High/Disaster)** → incident card in **INCIDENTS** within 1–2 seconds (direct webhook) →
-   Keep hands it to the portal's AI queue → AI status **QUEUED** or **ANALYZING** with progress (step n of max,
+1. **New problem (Warning, Average, High or Disaster; `AI_MIN_SEVERITY`)** → incident card in **INCIDENTS**
+   within 1–2 seconds → hydra-intake hands it to the portal's AI queue → AI status **QUEUED** or **ANALYZING** with progress (step n of max,
    current tool, context use). When the analysis ends, the portal emails the report to L2/L3.
 2. Before the AI question the portal adds:
    - **Inventory** — where the host lives (RVTools / device lists, Settings → Inventory);
