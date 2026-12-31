@@ -340,6 +340,53 @@ class Inventory(unittest.TestCase):
             inventory.parse(b"\x00\x01\x02 not a table", "x.xlsx")
 
 
+class StandbyCopyWatch(unittest.TestCase):
+    """SETTINGS → Backups on a primary: the standby's last copy; one email when it goes stale, one when current again."""
+
+    def run_watch(self, status, role="primary"):
+        import alert_notify
+        from unittest import mock
+        sent = []
+        with tempfile.TemporaryDirectory() as t:
+            f = os.path.join(t, "standby.json")
+            if status is not None:
+                with open(f, "w", encoding="utf-8") as fh:
+                    json.dump(status, fh)
+            env = {"HYDRA_ROLE": role, "HYDRA_STANDBY_STATUS": f, "STANDBY_SYNC_MINUTES": "15",
+                   "STANDBY_PEER": "10.20.0.12", "MAIL_TO": "noc@example.lan"}
+            with mock.patch.dict(os.environ, env), \
+                 mock.patch.object(alert_notify, "send_email", lambda to, subj, text: sent.append((to, subj))):
+                info = alert_notify.standby_copy()
+                alert_notify.standby_watch()
+                alert_notify.standby_watch()
+        return info, sent
+
+    def setUp(self):
+        import alert_notify
+        alert_notify._STANDBY_TOLD["stale"] = False
+
+    def test_current_copy(self):
+        info, sent = self.run_watch({"state": "ok", "time": int(time.time()) - 60, "peer": "10.20.0.12"})
+        self.assertFalse(info["stale"])
+        self.assertEqual(sent, [])
+
+    def test_old_copy_one_email_then_recovery_one_email(self):
+        info, sent = self.run_watch({"state": "ok", "time": int(time.time()) - 31 * 60})
+        self.assertTrue(info["stale"])
+        self.assertEqual(len(sent), 1, "told once, not every round")
+        self.assertIn("no current copy", sent[0][1])
+        _, sent = self.run_watch({"state": "ok", "time": int(time.time())})
+        self.assertEqual(len(sent), 1)
+        self.assertIn("current again", sent[0][1])
+
+    def test_never_copied_and_not_a_primary(self):
+        info, sent = self.run_watch(None)
+        self.assertTrue(info["stale"])
+        self.assertEqual(len(sent), 1)
+        info, sent = self.run_watch(None, role="single")
+        self.assertEqual((info, sent), ({}, []))
+
+
 if __name__ == "__main__":
     unittest.main()
 

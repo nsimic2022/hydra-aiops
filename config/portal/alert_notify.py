@@ -12,6 +12,7 @@ import json
 import re
 import smtplib
 import ssl
+import time
 import urllib.request
 from email.message import EmailMessage
 from typing import Any
@@ -98,6 +99,52 @@ def message(info: dict[str, str], result: dict[str, Any] | None, loadtest: bool)
             "Note: this analysis was produced by an AI with read-only access.\n"
             "Verify the findings before making any change to the infrastructure.\n\n"
             "-- Hydra AIOps (automatic message)\n")
+
+
+def standby_copy() -> dict[str, Any]:
+    """The last copy the standby server fetched (standby.sh serve writes runtime/backup/standby.json); {} = no standby.
+    "stale": no good copy for twice STANDBY_SYNC_MINUTES (the standby would start with old data)."""
+    if ENV("HYDRA_ROLE", "single") != "primary":
+        return {}
+    try:
+        with open(ENV("HYDRA_STANDBY_STATUS", "/hydra/backup/standby.json"), encoding="utf-8") as handle:
+            data = json.load(handle)
+        data = data if isinstance(data, dict) else {}
+    except (OSError, ValueError):
+        data = {}
+    try:
+        minutes = min(60, max(5, int(ENV("STANDBY_SYNC_MINUTES", "15") or 15)))
+    except ValueError:
+        minutes = 15
+    age = int(time.time()) - int(data.get("time") or 0)
+    data.update({"peer": data.get("peer") or ENV("STANDBY_PEER", ""), "minutes": minutes,
+                 "stale": data.get("state") != "ok" or age > 2 * minutes * 60})
+    return data
+
+
+_STANDBY_TOLD = {"stale": False}
+
+
+def standby_watch() -> None:
+    """One email to MAIL_TO when the standby copy goes stale, one when it is current again (called every round)."""
+    info = standby_copy()
+    if not info or info["stale"] == _STANDBY_TOLD["stale"]:
+        return
+    _STANDBY_TOLD["stale"] = info["stale"]
+    if info["stale"]:
+        subject = f"[Hydra] Standby server {info['peer']}: no current copy"
+        text = (f"The standby Hydra server {info['peer']} has not fetched a good copy for over {2 * info['minutes']} minutes.\n"
+                f"Last: {info.get('state') or 'never'} — {info.get('message') or ''}\n\n"
+                "If the primary is lost now, the standby would start with older data.\n"
+                "On the standby: hydra standby pull   (and hydra standby status on both servers)\n\n"
+                "-- Hydra AIOps (automatic message)\n")
+    else:
+        subject = f"[Hydra] Standby server {info['peer']}: copies are current again"
+        text = "The standby server fetched a good copy again.\n\n-- Hydra AIOps (automatic message)\n"
+    try:
+        send_email(recipients(False), subject, text)
+    except (OSError, smtplib.SMTPException, ValueError) as exc:
+        print(f"[hydra-portal] standby email not sent: {type(exc).__name__}: {exc}", flush=True)
 
 
 def send_email(to: list[str], subject: str, text: str) -> None:

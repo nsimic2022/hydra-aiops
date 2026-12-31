@@ -6,6 +6,7 @@
 #    backup.sh restore <file>       restore a backup (stops Hydra for a few minutes)
 #    backup.sh verify [file]        check a backup can be restored (read-only; the newest by default)
 #    backup.sh list                 list backups
+#    backup.sh standby-copy         one fresh copy for the standby server (standby.sh serve; not rotated, no status card)
 #
 #  Called by "hydra backup", automatically before every "hydra update", and every
 #  night when BACKUP_DAILY=true. Settings in .env:
@@ -30,6 +31,8 @@ HYDRA_DIR="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")" && pwd)"
 ENV_FILE="${HYDRA_DIR}/.env"
 STATUS_DIR="${HYDRA_DIR}/runtime/backup"
 QUIET=0
+STANDBY_COPY=0   # 1 = the copy for the standby server: BACKUP_DIR/standby, one file, the backup card is not touched
+ASSUME_YES=0     # restore --yes (hydra standby promote): no question
 
 # shellcheck source=lib/common.sh
 . "${HYDRA_DIR}/lib/common.sh"
@@ -79,13 +82,15 @@ write_status() {   # small JSON for the portal Settings page (no secrets, no pat
 # -----------------------------------------------------------------------------
 do_backup() {
   local stamp name out size skipped=()
+  local dir="${BACKUP_DIR}"
   stamp="$(date +%Y%m%d-%H%M%S)"
   name="hydra-backup-${stamp}.tar.gz"
-  install -d -m 700 "${BACKUP_DIR}"
-  work="$(mktemp -d "${BACKUP_DIR}/.work-XXXXXX")"   # global on purpose: used by the EXIT trap
+  if [[ "${STANDBY_COPY}" -eq 1 ]]; then dir="${BACKUP_DIR}/standby"; name="standby-copy.tar.gz"; fi
+  install -d -m 700 "${BACKUP_DIR}" "${dir}"
+  work="$(mktemp -d "${dir}/.work-XXXXXX")"   # global on purpose: used by the EXIT trap
   # do_backup always runs in a subshell, so this EXIT trap only cleans up its own folder
   trap 'rm -rf "${work:-}"' EXIT
-  say "Hydra backup → ${BACKUP_DIR}/${name}"
+  say "Hydra backup → ${dir}/${name}"
 
   # 1) Files: settings, passwords, certificates, generated configuration
   local f files=()
@@ -140,23 +145,24 @@ do_backup() {
       "$(git -C "${HYDRA_DIR}" -c safe.directory="${HYDRA_DIR}" rev-parse --short HEAD 2>/dev/null || echo '-')" "$(hostname)"
     printf 'skipped=%s\n' "${skipped[*]:-}"
   } > "${work}/MANIFEST"
-  out="${BACKUP_DIR}/${name}"
+  out="${dir}/${name}"
   ( umask 077; tar -C "${work}" -czf "${out}.tmp" . ) || die "Could not write ${out}"
   mv -f "${out}.tmp" "${out}"
   chmod 600 "${out}"
   size="$(stat -c %s "${out}")"
 
   # 7) Keep only the newest BACKUP_KEEP backups
-  if [[ "${BACKUP_KEEP}" -gt 0 ]]; then
+  if [[ "${BACKUP_KEEP}" -gt 0 && "${STANDBY_COPY}" -eq 0 ]]; then
     find "${BACKUP_DIR}" -maxdepth 1 -name 'hydra-backup-*.tar.gz' -printf '%T@ %p\n' | sort -rn \
       | tail -n +"$((BACKUP_KEEP + 1))" | cut -d' ' -f2- | xargs -r rm -f
   fi
   local s; for s in "${skipped[@]}"; do warn "skipped: ${s}"; done
   # read it back once: a backup nobody can restore is no backup
   if ! ( do_verify "${out}" ) >/dev/null 2>&1; then
-    write_status failed "${name}" "${size}" "the backup failed its check — run: hydra backup verify"
+    [[ "${STANDBY_COPY}" -eq 1 ]] || write_status failed "${name}" "${size}" "the backup failed its check — run: hydra backup verify"
     die "The new backup failed its check: hydra backup verify ${name}"
   fi
+  [[ "${STANDBY_COPY}" -eq 1 ]] && return 0
   write_status ok "${name}" "${size}" "${skipped[*]:-}"
   ok "Backup ready: ${out} ($(numfmt --to=iec "${size}" 2>/dev/null || echo "${size} B"))"
   say "  Copy it to a second place, e.g.: scp ${out} user@backup-host:"
@@ -227,7 +233,7 @@ do_restore() {
   say ""
   say "Restore replaces the current settings, passwords and databases with the ones from the backup."
   say "A backup of the CURRENT state is made first. Hydra stops for a few minutes."
-  read -r -p "Restore? [y/N] " ans || ans=""
+  if [[ "${ASSUME_YES}" -eq 1 ]]; then ans=y; else read -r -p "Restore? [y/N] " ans || ans=""; fi
   [[ "${ans}" =~ ^[yYdD] ]] || die "Cancelled, nothing was changed."
 
   ( do_backup ) || warn "Backup of the current state failed — continuing"
@@ -287,8 +293,10 @@ do_list() {
 case "${1:-backup}" in
   backup)  [[ "${2:-}" == "--quiet" ]] && QUIET=1
            if ! ( do_backup ); then write_status failed "" 0 "backup failed — run: hydra backup"; exit 1; fi ;;
-  restore) do_restore "${2:-}" ;;
+  restore) [[ "${3:-}" == "--yes" ]] && ASSUME_YES=1
+           do_restore "${2:-}" ;;
+  standby-copy) QUIET=1; STANDBY_COPY=1; ( do_backup ) >&2 ;;
   list)    do_list ;;
   verify)  do_verify "${2:-}" ;;
-  *)       die "Usage: backup.sh backup|restore <file>|list|verify [file]" ;;
+  *)       die "Usage: backup.sh backup|restore <file> [--yes]|list|verify [file]|standby-copy" ;;
 esac

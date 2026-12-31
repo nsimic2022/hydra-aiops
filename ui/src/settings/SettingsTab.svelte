@@ -28,6 +28,6 @@
       {#if g.id === "zabbix"}<WebhookCard w={data.webhook} />{/if}
       {#if g.id === "general"}<ThemeCard />{/if}
     {/each}
-    <BackupCard b={data.backup} />
+    <BackupCard b={data.backup} s={data.standby} />
   {/if}
 </div>

@@ -69,6 +69,11 @@ Only the Python standard library is required. Nothing is installed by the tests.
 ClickHouse down), Drain3 settings, semantic memory client (Ollama and OpenAI-compatible, down / 404), memory of earlier cases,
 skill rules and the skill store, inventory import.
 
+**standby** — the second (standby) server ([install.md §17](install.md#17-moving-reinstalling-upgrading-backup)) with two
+Hydra folders on one machine and a fake `ssh` between them, no Docker. A copy is fetched, checked and the newest two are kept;
+a failed or garbled fetch keeps the last good copy; promote is refused while the primary answers on 443; `allow` takes only
+an IP and an ed25519 key; the key may run only the copy command; a standby refuses to start Hydra. Needs root.
+
 **loadtest** — the load test generator ([loadtest.md](loadtest.md)) against a fake Zabbix API. These checks cover:
 - the safety checks refuse a Super admin, a token that can write to other groups, a missing test group,
   and a foreign host (or an `lt-` host without the tag) in the test group;

@@ -863,6 +863,36 @@ and Vector buffers on disk while ClickHouse is away. When the server itself is l
 Practise it once on a test machine: `hydra backup verify` says the backup is complete, the drill says how long
 the restore takes on your hardware.
 
+### A second Hydra server (standby, optional)
+A standby server is a second machine with Hydra installed but **stopped**. Every 15 minutes it fetches a fresh
+copy of the primary (the same content as a backup), checks it and keeps the newest two. When the primary is lost,
+one command starts Hydra on the standby from the newest copy. It is switched on **by hand**, so two Hydras never
+run at once (they would send every email twice). At most 15 minutes of data can be lost; alerts from that time
+come back through the Zabbix sync.
+
+Set it up (at install: the question *"This is the standby of"*; or later):
+1. On the second server: install Hydra (option 1, the same values as the primary), then
+   `hydra standby setup <primary-ip>`. Hydra stops there and the command prints **one line**.
+2. On the primary: run that line, `sudo hydra standby allow <standby-ip> 'ssh-ed25519 …'` (a public key, not a password).
+   The firewall must let the standby reach SSH (port 22) on the primary.
+3. On the standby: `hydra standby pull` (the first copy now), then `hydra standby status`.
+
+How it is protected: the standby logs in as the user `hydra-standby` with its own key, from its IP only; that key
+can run nothing but the copy command (no shell, no forwarding, no password). The primary's host key is checked on
+every copy. Copies contain passwords: root-only folder `BACKUP_DIR/standby`, chmod 600. **SETTINGS → Backups** on
+the primary shows the last copy, and an email goes to `MAIL_TO` when no good copy came for 30 minutes.
+
+When the primary is lost:
+1. On the standby: `hydra standby promote`. It is refused while the primary still answers on 443; stop Hydra
+   there first (`hydra stop`), or use `--force` if it is broken but up.
+2. Point the Hydra names (DNS) to the standby, and check `ZABBIX_SOURCE_CIDRS` and the firewall if its IP is new
+   to Zabbix.
+3. When the old primary comes back: `hydra stop` on it, then make it the new standby:
+   `hydra standby off && hydra standby setup <new-primary-ip>`.
+
+Back to one server: `hydra standby off` on both. On a standby, `hydra start`, `update`, `ai` and the like are
+refused while it is a standby. Settings: `HYDRA_ROLE`, `STANDBY_PEER`, `STANDBY_SYNC_MINUTES` (5–60).
+
 ---
 
 ## 18. Uninstalling

@@ -8,6 +8,7 @@ from typing import Any
 import skills_store           # skills_store.py: skill editor (Settings → Skills)
 import log_anomaly            # log_anomaly.py: unusual logs per device (new, surge, stopped; Drain3)
 
+from alert_notify import standby_copy
 from checks import (
     SIEM_ENABLED,
 )
@@ -177,7 +178,7 @@ def settings_view(admin: bool = False) -> dict[str, Any]:
     webhook = {"url": webhook_url(), "admin": admin,
                "key_set": bool(read_secret("zabbix_webhook_key")), "script": os.path.exists(ZBX_SCRIPT_PATH)}
     return {"read_only": True, "groups": groups, "skills": list_skills(), "webhook": webhook,
-            "backup": backup_status()}
+            "backup": backup_status(), "standby": standby_copy()}
 
 
 def skills_admin_view() -> dict[str, Any]:

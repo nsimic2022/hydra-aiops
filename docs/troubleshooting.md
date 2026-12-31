@@ -777,6 +777,13 @@ scp /var/backups/hydra/hydra-backup-<date>.tar.gz <user>@<backup-server>:
 ```
 If an update says "Backup failed — the update continues": `hydra backup` shows what is wrong.
 
+`hydra backup verify [file]` checks a backup without changing anything (it runs by itself after every backup).
+
+**Standby server** ([install.md §17](install.md#17-moving-reinstalling-upgrading-backup)): `hydra standby status` on
+either server shows the last copy. "No copy from …": on the standby `hydra standby pull` shows the SSH error —
+usually the firewall (port 22 to the primary), or `allow` not run on the primary. "Host key verification failed":
+the primary was reinstalled; run `hydra standby setup <primary>` again on the standby and `allow` on the primary.
+
 ### 44. Two-factor sign-in: registering a phone, lost phone
 
 Enable it in `.env`: `HYDRA_2FA=admin` (Settings) or `all` (everything), then

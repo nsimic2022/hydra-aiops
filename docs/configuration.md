@@ -41,7 +41,7 @@ secrets, profiles and the settings of each component. For the step-by-step insta
 hydra/                      (default /opt/hydra)
 ├── install.sh              # TUI: options 1–5
 ├── hydra                   # daily command (hydra help)
-├── diag.sh  testlinks.sh  backup.sh  lib/common.sh
+├── diag.sh  testlinks.sh  backup.sh  standby.sh  lib/common.sh
 ├── docker-compose.yml      # all services, networks, secrets, profiles
 ├── versions.env            # fixed image versions (manual, then hydra update and option 2)
 ├── .env                    # settings (written by option 1; no passwords)
@@ -252,6 +252,9 @@ copies are dropped — the main flow (ClickHouse) never waits for the SIEM.
 | `BACKUP_DAILY` | `true` | nightly backup at 02:17 (`/etc/cron.d/hydra-backup`) |
 | `BACKUP_ON_UPDATE` | `true` | backup before every `hydra update` |
 | `BACKUP_CLICKHOUSE_LOGS` | `false` | also the `hydra.logs` table (can be several GB) |
+| `HYDRA_ROLE` | `single` | `single`, `primary` or `standby` — set by `hydra standby setup` / `allow` / `promote` / `off` ([install.md §17](install.md#17-moving-reinstalling-upgrading-backup)) |
+| `STANDBY_PEER` | — | the other Hydra server (on a standby: the primary; on a primary: the standby's IP) |
+| `STANDBY_SYNC_MINUTES` | `15` | minutes between copies to the standby (5–60); an email when none came for twice as long |
 | `AI_MIN_SEVERITY` | `warning` | lowest Zabbix level the AI analyses: `warning` = Warning, Average, High and Disaster (`information` … `disaster`); the Zabbix action must send at least this level |
 | `AI_GROUP_SECONDS` | `180` | alert storm: the same alert (numbers ignored) on other hosts within this many seconds gets the first host's analysis with a note naming the hosts, instead of a new one; Re-analyze on a card still analyses that host alone; `0` = off; not for load test hosts |
 | `INTAKE_ASK_GIVE_UP_MINUTES` | `15` | hydra-intake: after this long without the portal taking an alert's AI question, the "AI analysis FAILED" email goes out |

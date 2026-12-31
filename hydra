@@ -135,6 +135,14 @@ ${B}Backup${N} (automatic before every update and every night; settings: BACKUP_
   hydra backup list         list backups
   hydra backup verify [file]  check that a backup can be restored (read-only; the newest by default)
   hydra restore <file>      restore a backup (asks first; makes a backup of the current state)
+
+${B}Standby server${N} (a second Hydra that takes over by hand; docs/install.md §17)
+  hydra standby             role, the other server, the last copy
+  hydra standby setup <primary>   on the second server: stop Hydra here, copies every 15 min
+  hydra standby allow <ip> '<key>'  on the primary: the line that setup prints
+  hydra standby pull        on the standby: fetch one copy now
+  hydra standby promote     on the standby, when the primary is lost: Hydra starts here
+  hydra standby off         back to one server
 EOF
     ;;
     *) return 1 ;;
@@ -174,7 +182,7 @@ More commands, by topic — type:  ${B}hydra help <topic>${N}
   ai         AI queue, stop, light mode, report, tunnel to the AI server
   zabbix     sync, level, token fix
   loadtest   load test commands
-  backup     backup and restore
+  backup     backup, restore, standby server
 
 Everything at once:  hydra help all | less     (q = quit)
 EOF
@@ -1209,6 +1217,13 @@ main() {
   esac
   need_root "${cmd}" "$@"
   cd "${HYDRA_DIR}"
+  # A standby server keeps Hydra stopped (two Hydras send every email twice); it starts only by promote.
+  if [[ -f "${ENV_FILE}" && "$(env_val HYDRA_ROLE)" == "standby" ]]; then
+    case "${cmd}" in
+      start|up|restart|update|upgrade|ai|zabbix|loadtest|tunnel|setup|post)
+        die "This is the STANDBY server of $(env_val STANDBY_PEER): Hydra stays stopped here. When the primary is lost: hydra standby promote   (back to one server: hydra standby off)" ;;
+    esac
+  fi
   case "${cmd}" in
     update|upgrade) exec "${HYDRA_DIR}/install.sh" update ;;
     install)        exec "${HYDRA_DIR}/install.sh" 1 ;;
@@ -1242,6 +1257,7 @@ main() {
     2fa|totp)       cmd_2fa "$@" ;;
     backup)         need_env; exec "${HYDRA_DIR}/backup.sh" "${1:-backup}" "${@:2}" ;;
     restore)        need_env; exec "${HYDRA_DIR}/backup.sh" restore "$@" ;;
+    standby)        need_env; exec "${HYDRA_DIR}/standby.sh" "${1:-status}" "${@:2}" ;;
     *) warn "Unknown command: ${cmd}"; usage; exit 2 ;;
   esac
 }

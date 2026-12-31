@@ -875,6 +875,7 @@
       "name": "windows_server"
      }
     ],
+    "standby": {},
     "webhook": {
      "admin": true,
      "key_set": true,

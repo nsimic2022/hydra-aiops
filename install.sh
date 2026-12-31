@@ -1087,6 +1087,15 @@ collect_configuration() {
   hint "AI analyses at once: 1 for a CPU model; 2–4 with a GPU, up to 8 on a big one (later: hydra ai parallel <1-8>)."
   ask HOLMES_PORTAL_PARALLEL "AI analyses at once (1-8)" "${par_default}" '^[1-8]$'
 
+  # ---------------------------------------------------------------- Second server
+  section "Second Hydra server (optional)"
+  hint "A STANDBY server keeps Hydra stopped and gets a copy of the primary every 15 min; when the primary is lost: hydra standby promote. Later too: hydra standby setup <primary>."
+  local sb_default=""
+  [[ "$(env_get HYDRA_ROLE single)" == "standby" ]] && sb_default="$(env_get STANDBY_PEER '')"
+  HYDRA_ROLE_NEW="$(env_get HYDRA_ROLE single)"
+  ask STANDBY_OF "This is the standby of (primary IP or name; empty = no, this is the primary or the only one)" "${sb_default}" '?^[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?$'
+  [[ -z "${STANDBY_OF}" && "${HYDRA_ROLE_NEW}" == "standby" ]] && HYDRA_ROLE_NEW=single   # no longer a standby
+
   # ---------------------------------------------------------------- ClickHouse
   section "Archive (ClickHouse)"
   local ch_default="external"
@@ -1601,6 +1610,10 @@ BACKUP_KEEP=${keep_backup_keep}
 BACKUP_DAILY=${keep_backup_daily}
 BACKUP_ON_UPDATE=${keep_backup_on_update}
 BACKUP_CLICKHOUSE_LOGS=${keep_backup_clickhouse_logs}
+# Second Hydra server (hydra standby): single | primary | standby; the other server; minutes between copies (5-60)
+HYDRA_ROLE=${HYDRA_ROLE_NEW:-$(env_get HYDRA_ROLE single)}
+STANDBY_PEER=$(env_get STANDBY_PEER '')
+STANDBY_SYNC_MINUTES=$(env_get STANDBY_SYNC_MINUTES 15)
 
 # NetBox (local = container on the Hydra server; external = existing NetBox)
 NETBOX_MODE=${NETBOX_MODE}
@@ -2380,6 +2393,12 @@ option_install() {
   retire_zammad_leftovers
   retire_keep_leftovers
   install_cli
+  if [[ -n "${STANDBY_OF:-}" ]]; then
+    "${SCRIPT_DIR}/standby.sh" setup "${STANDBY_OF}" --yes \
+      || warn "The standby setup did not finish — run it again: hydra standby setup ${STANDBY_OF}"
+    show_pending_summary
+    return 0
+  fi
 
   box "${GUM_OKC}" \
     "Hydra AIOps is running 🎉" \
@@ -2430,7 +2449,7 @@ _env_add_missing() {
 install_backup_cron() {
   local cron=/etc/cron.d/hydra-backup
   [[ -d /etc/cron.d ]] || return 0
-  if [[ "$(env_get BACKUP_DAILY true)" == "true" && -f "${SCRIPT_DIR}/backup.sh" ]]; then
+  if [[ "$(env_get BACKUP_DAILY true)" == "true" && "$(env_get HYDRA_ROLE single)" != "standby" && -f "${SCRIPT_DIR}/backup.sh" ]]; then
     printf '# Hydra AIOps — nightly backup (BACKUP_DAILY in .env)\nSHELL=/bin/bash\nPATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin\n17 2 * * * root %q backup --quiet >/dev/null 2>&1\n' \
       "${SCRIPT_DIR}/backup.sh" > "${cron}.tmp" && chmod 644 "${cron}.tmp" && mv -f "${cron}.tmp" "${cron}"
   else
@@ -2440,7 +2459,7 @@ install_backup_cron() {
 
 install_cli() {
   [[ -f "${SCRIPT_DIR}/hydra" ]] || return 0
-  chmod 755 "${SCRIPT_DIR}/hydra" "${SCRIPT_DIR}/install.sh" "${SCRIPT_DIR}/diag.sh" "${SCRIPT_DIR}/backup.sh" 2>/dev/null || true
+  chmod 755 "${SCRIPT_DIR}/hydra" "${SCRIPT_DIR}/install.sh" "${SCRIPT_DIR}/diag.sh" "${SCRIPT_DIR}/backup.sh" "${SCRIPT_DIR}/standby.sh" 2>/dev/null || true
   install_backup_cron
   if [[ "$(readlink -f /usr/local/bin/hydra 2>/dev/null)" != "${SCRIPT_DIR}/hydra" ]]; then
     ln -sfn "${SCRIPT_DIR}/hydra" /usr/local/bin/hydra \
@@ -2594,6 +2613,9 @@ option_update() {
   _env_add_missing LOG_ANOMALY_IGNORE "" "Records containing any of these words are never reported as unusual (comma separated)"
   _env_add_missing ALERT_DEDUP_MINUTES "15" "Alert storms: the same host is investigated at most once in this many minutes"
   _env_add_missing HYDRA_SUPERADMINS_GROUP "Hydra-SuperAdmins" "Super admins: Settings and the Users page (the installation admin is always one)"
+  _env_add_missing HYDRA_ROLE "single" "Second Hydra server (hydra standby): single | primary | standby"
+  _env_add_missing STANDBY_PEER "" "The other Hydra server (hydra standby setup / allow)"
+  _env_add_missing STANDBY_SYNC_MINUTES "15" "Minutes between copies to the standby server (5-60)"
   _env_add_missing AI_GROUP_SECONDS "180" "Alert storm: the same alert on other hosts within this many seconds gets the first analysis (0 = off)"
   _env_add_missing AI_MIN_SEVERITY "warning" "Lowest Zabbix level the AI analyses (warning = Warning, Average, High, Disaster)"
   _env_add_missing INTAKE_ASK_GIVE_UP_MINUTES "15" "hydra-intake: minutes without the portal taking an alert before the AI analysis FAILED email"

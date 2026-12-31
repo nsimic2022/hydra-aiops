@@ -12,6 +12,7 @@ import urllib.request
 from typing import Any
 
 from ai_queue import ai_paused
+from alert_notify import standby_watch
 from light_mode import light_on, light_steps
 from core import (
     AI_ENGINE,
@@ -393,4 +394,8 @@ def refresher() -> None:
             stop_closed_alerts()
         except Exception as exc:  # noqa: BLE001
             print(f"[hydra-portal] closed-alert check failed: {type(exc).__name__}", flush=True)
+        try:
+            standby_watch()
+        except Exception as exc:  # noqa: BLE001
+            print(f"[hydra-portal] standby check failed: {type(exc).__name__}", flush=True)
         time.sleep(REFRESH_SECONDS)

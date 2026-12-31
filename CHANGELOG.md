@@ -12,6 +12,10 @@
 - `hydra ai parallel [n]`: how many analyses run at once (1 on CPU, up to 8 on a GPU server); install asks too.
 - Every backup is read back once after it is written; `hydra backup verify [file]` checks any backup.
   docs/install.md describes the recovery onto a new machine.
+- Optional standby server (`hydra standby`): a second Hydra, stopped, fetches a checked copy of the primary every
+  `STANDBY_SYNC_MINUTES` (15) over SSH (its own key, from its IP only, allowed to run only the copy command).
+  `hydra standby promote` starts it from the newest copy when the primary is lost (refused while the primary
+  answers). SETTINGS → Backups shows the last copy; an email when none came for 30 min. Asked at install too.
 
 **Clean-up**
 - The documentation files in `docs/` have lowercase names (`docs/configuration.md`, `docs/zabbix-integration.md` …);
