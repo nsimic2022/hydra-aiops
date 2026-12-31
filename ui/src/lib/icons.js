@@ -16,5 +16,4 @@ export const ICONS = {
   netbox: '<rect x="3" y="4" width="18" height="6" rx="1.5"/><rect x="3" y="14" width="18" height="6" rx="1.5"/><path d="M7 7h.01M7 17h.01M11 7h6M11 17h6"/>',
   superset: '<path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/>',
   zabbix: '<path d="M3 12h4l3-8 4 16 3-8h4"/>',
-  zammad: '<path d="M4 6h16v9H8l-4 4z"/><path d="M8 10h8"/>',
 };

@@ -2,7 +2,7 @@
 
 With a small model on CPU the long question (guidelines, skills, memory, inventory, several tools) takes
 many minutes per step, and load tests run into AI_MAX_RUN_MINUTES. In light mode the whole flow stays the
-same (alert → INCIDENTS → AI → report, email, ticket); only the analysis is short:
+same (alert → INCIDENTS → AI → report, email); only the analysis is short:
 
 * HolmesGPT (holmes-entrypoint.sh) keeps only the Zabbix and ClickHouse tools, cuts every tool answer and
   allows at most AI_LIGHT_STEPS model calls;

@@ -73,9 +73,6 @@ GENERATED_SECRETS=(
   holmes_api_key
   ch_rating_password
   vector_ingest_password
-  pg_zammad_password
-  zammad_admin_password
-  zammad_hydra_password
 )
 
 # Secrets entered by the administrator (empty until entered)
@@ -631,21 +628,6 @@ check_prerequisites() {
   [[ "${missing}" -eq 0 ]] || die "Install missing tools and retry."
 }
 
-# Chosen optional modules: .env (HYDRA_MODULES) → offline-bundle/modules.txt → none
-current_modules() {
-  local m=""
-  if [[ -n "${HYDRA_MODULES+x}" ]]; then
-    m="${HYDRA_MODULES}"
-  elif [[ -f "${ENV_FILE}" ]]; then
-    m="$(grep -E '^HYDRA_MODULES=' "${ENV_FILE}" | tail -n 1 | cut -d= -f2- || true)"
-  elif [[ -f "${BUNDLE_DIR}/modules.txt" ]]; then
-    m="$(head -n 1 "${BUNDLE_DIR}/modules.txt")"
-  fi
-  printf '%s' "${m}"
-}
-
-has_module() { hydra_in_list "$(current_modules)" "$1"; }
-
 # Components that run LOCALLY on the Hydra server instead of on separate servers:
 # clickhouse, vllm, ollama   (.env HYDRA_LOCAL → offline-bundle/local.txt → none)
 current_local() {
@@ -681,37 +663,16 @@ ollama_model_present() {
   [[ -f "${MODELS_DIR}/ollama/models/manifests/registry.ollama.ai/${ns}/${name}/${tag}" ]]
 }
 
-# Image list: base images from versions.env + images of the chosen modules
+# Image list: base images from versions.env + images of the chosen local components
 list_images() {
   # shellcheck disable=SC1090
   source "${VERSIONS_FILE}"
-  grep -E '^[A-Z_]+_IMAGE=' "${VERSIONS_FILE}" | grep -vE '^(ZAMMAD_|LLM_TUNNEL_|CLICKHOUSE_|VLLM_|OLLAMA_)' | cut -d= -f2-
+  grep -E '^[A-Z_]+_IMAGE=' "${VERSIONS_FILE}" | grep -vE '^(LLM_TUNNEL_|CLICKHOUSE_|VLLM_|OLLAMA_)' | cut -d= -f2-
   has_local clickhouse && printf '%s\n' "${CLICKHOUSE_IMAGE}"
   has_local vllm && printf '%s\n' "${VLLM_IMAGE}"
   has_local ollama && printf '%s\n' "${OLLAMA_IMAGE}"
-  if has_module zammad; then
-    printf '%s\n' "${ZAMMAD_IMAGE}" "${ZAMMAD_ES_IMAGE}" "${ZAMMAD_MEMCACHED_IMAGE}"
-  fi
   [[ "$(env_get LLM_TUNNEL "${LLM_TUNNEL:-off}")" == "on" ]] && printf '%s\n' "${LLM_TUNNEL_IMAGE}"
   return 0
-}
-
-# Choice of optional modules (used in option 2 and option 1)
-choose_modules() {
-  local selected=() cur
-  cur="$(current_modules)"
-  section "Helpdesk (optional)"
-  hint "Hydra works without it. It can be added later (Option 2 → Option 1)."
-  local ram_gb
-  ram_gb="$(awk '/^MemTotal:/ {printf "%d", $2/1024/1024 + 0.5}' /proc/meminfo 2>/dev/null || echo 0)"
-  hint "Zammad: tickets for NOC, L1, L2, L3 and customers — SLAs, escalation, emails. Needs ~6 GB RAM more (this server: ${ram_gb} GB; 24 GB or more recommended)."
-  if confirm "Add Zammad (helpdesk: Hydra opens a ticket per incident and adds the AI analysis)?" \
-       "$([[ ",${cur}," == *",zammad,"* ]] && echo yes || echo no)"; then
-    selected+=("zammad")
-    [[ "${ram_gb}" -lt 24 ]] && warn "Only ${ram_gb} GB RAM: Zammad and the local AI may become slow (swap). Add RAM before you rely on it."
-  fi
-  HYDRA_MODULES="$(IFS=,; printf '%s' "${selected[*]}")"
-  export HYDRA_MODULES
 }
 
 # Choice of local components for the offline bundle (during installation collect_configuration chooses them)
@@ -782,8 +743,6 @@ option_online_staging() {
   source "${VERSIONS_FILE}"
   mkdir -p "${BUNDLE_DIR}"
 
-  choose_modules
-  printf '%s\n' "${HYDRA_MODULES}" > "${BUNDLE_DIR}/modules.txt"
   choose_local_services
   printf '%s\n' "${HYDRA_LOCAL}" > "${BUNDLE_DIR}/local.txt"
 
@@ -862,7 +821,6 @@ option_online_staging() {
     "" \
     "  ${BUNDLE_FILE}" \
     "  $(du -h "${BUNDLE_FILE}" | cut -f1), ${#images[@]} images + gum TUI" \
-    "  Modules: ${HYDRA_MODULES:-none}" \
     "  Local: ${HYDRA_LOCAL:-nothing (separate servers)}" \
     "" \
     "To move to another machine copy the WHOLE hydra-aiops/ folder" \
@@ -1347,13 +1305,10 @@ collect_configuration() {
     fi
   fi
 
-  choose_modules
-
   # Container profiles
   local profiles=()
   [[ "${PG_LOCAL}" == "true" ]] && profiles+=("localdb")
   [[ "${NETBOX_MODE}" == "local" ]] && profiles+=("localnetbox")
-  [[ ",${HYDRA_MODULES}," == *",zammad,"* ]] && profiles+=("zammad")
   local locals=()
   if [[ "${CLICKHOUSE_MODE}" == "local" ]]; then profiles+=("localch"); locals+=("clickhouse"); fi
   if [[ "${AI_MODE}" == "local" ]]; then
@@ -1473,7 +1428,6 @@ review_configuration() {
     "Kubernetes|$([[ "${K8S_ENABLED}" == "true" ]] && printf '%s' "yes (read-only)" || printf '%s' "no")"
     "Docker networks|${HYDRA_DOCKER_NET}.0/24"
     "SIEM|$([[ "${SIEM_ENABLED}" == "true" ]] && printf '%s (%s)' "${SIEM_ENDPOINT}" "${SIEM_PROTOCOL}" || printf '%s' "${sk}")"
-    "Automation|${HYDRA_MODULES:-none}"
   )
   if [[ -n "${GUM}" ]]; then
     printf '%s\n' "${rows[@]}" | "${GUM}" table --print --separator "|" --border rounded \
@@ -1627,7 +1581,7 @@ LDAP_ADMINS_GROUP=${LDAP_ADMINS_GROUP}
 # Super admins: Settings and the Users page (the installation admin is always one)
 HYDRA_SUPERADMINS_GROUP=${HYDRA_SUPERADMINS_GROUP}
 HYDRA_ADMIN_USER=${HYDRA_ADMIN_USER}
-# Two-factor sign-in (TOTP): off | admin (Settings) | all (everything, Zammad too)
+# Two-factor sign-in (TOTP): off | admin (Settings) | all (everything)
 HYDRA_2FA=${HYDRA_2FA:-off}
 
 # Log senders allowed to send syslog/JSON logs (comma separated IPs/CIDRs; empty = everyone)
@@ -1654,17 +1608,6 @@ ZABBIX_SYNC_MINUTES=${keep_zbx_sync_min}
 # Lowest Zabbix level that is synced — the same as the condition of the Zabbix action
 ZABBIX_SYNC_SEVERITY=${keep_zbx_sync_sev}
 
-# Zammad helpdesk (optional module "zammad"): tickets for Zabbix problems at or above this level
-# (information | warning | average | high | disaster)
-ZAMMAD_TICKET_SEVERITY=$(env_get ZAMMAD_TICKET_SEVERITY high)
-# Group a ticket goes to, unless the Zabbix tag below names another one (NOC, L1, L2, L3, …)
-ZAMMAD_DEFAULT_GROUP=$(env_get ZAMMAD_DEFAULT_GROUP NOC)
-# Zabbix tag whose value is the Zammad organization (customer) of the host, e.g. customer=Acme
-ZAMMAD_CUSTOMER_TAG=$(env_get ZAMMAD_CUSTOMER_TAG customer)
-# Zabbix tag whose value is the Zammad group of the host, e.g. team=L2
-ZAMMAD_TEAM_TAG=$(env_get ZAMMAD_TEAM_TAG team)
-# Time zone of Zammad's calendars (business hours, SLAs)
-ZAMMAD_TIMEZONE=$(env_get ZAMMAD_TIMEZONE Europe/Belgrade)
 
 # Backups (hydra backup / hydra restore): folder, how many are kept, nightly, before every update
 BACKUP_DIR=${keep_backup_dir}
@@ -1679,11 +1622,7 @@ NETBOX_URL=${NETBOX_URL}
 NETBOX_WEB_URL=${NETBOX_WEB_URL}
 NETBOX_VERIFY_SSL=${NETBOX_VERIFY_SSL}
 
-# Optional modules: zammad (empty = none)
-HYDRA_MODULES=${HYDRA_MODULES}
-
-# Container profiles: localdb, localnetbox, zammad,
-#                    localch, localvllm, localollama, localollamacpu
+# Container profiles: localdb, localnetbox, localch, localvllm, localollama, localollamacpu
 COMPOSE_PROFILES=${COMPOSE_PROFILES}
 
 # PostgreSQL
@@ -1874,7 +1813,7 @@ EOF_USERS
         echo "--   psql -U postgres -f postgres_external_init.sql"
         echo "-- In pg_hba.conf allow ONLY ${HYDRA_SERVER_IP}/32 (scram-sha-256) for these databases."
         local app
-        for app in netbox keep superset authelia zammad; do
+        for app in netbox keep superset authelia; do
           echo "CREATE ROLE ${app} WITH LOGIN PASSWORD '$(cat "${SECRETS_DIR}/pg_${app}_password")' NOSUPERUSER NOCREATEDB NOCREATEROLE;"
           echo "CREATE DATABASE ${app} OWNER ${app} ENCODING 'UTF8' TEMPLATE template0;"
           echo "REVOKE ALL ON DATABASE ${app} FROM PUBLIC;"
@@ -2017,66 +1956,36 @@ ensure_embed_model() {
   fi
 }
 
-# The Zammad database is created automatically only on the FIRST PostgreSQL
-# start. If a module is enabled later, this function creates its database on the existing one.
-ensure_module_databases() {
-  [[ "${PG_LOCAL}" == "true" ]] || return 0   # external DB server: out/postgres_external_init.sql
-  local app wanted=()
-  [[ ",${HYDRA_MODULES}," == *",zammad,"* ]] && wanted+=("zammad")
-  [[ "${#wanted[@]}" -gt 0 ]] || return 0
-  # PostgreSQL may not run yet (before the first "up"): start it alone
-  docker compose --env-file "${ENV_FILE}" up -d --pull never --no-build postgres >/dev/null 2>&1 || true
-  local _try
-  for _try in $(seq 1 30); do
-    docker compose --env-file "${ENV_FILE}" exec -T postgres pg_isready -q -U postgres >/dev/null 2>&1 && break
-    sleep 2   # attempt ${_try}/30
-  done
-  for app in "${wanted[@]}"; do
-    if docker compose --env-file "${ENV_FILE}" exec -T postgres \
-         psql -U postgres -tAc "SELECT 1 FROM pg_roles WHERE rolname='${app}'" 2>/dev/null | grep -q 1; then
-      continue
-    fi
-    # The SQL runs INSIDE the postgres container; psql reads the password from the Docker secret
-    local sqlfile
-    sqlfile="$(mktemp)"
-    sed "s/__APP__/${app}/g" > "${sqlfile}" <<'EOSQL'
-\set pw `cat /run/secrets/pg___APP___password`
-CREATE ROLE __APP__ WITH LOGIN PASSWORD :'pw' NOSUPERUSER NOCREATEDB NOCREATEROLE;
-CREATE DATABASE __APP__ OWNER __APP__ ENCODING 'UTF8' TEMPLATE template0;
-REVOKE ALL ON DATABASE __APP__ FROM PUBLIC;
-\connect __APP__
-ALTER SCHEMA public OWNER TO __APP__;
-EOSQL
-    if run_step "Creating the ${app} database on the existing PostgreSQL" \
-         bash -c 'docker compose --env-file "$1" exec -T postgres psql -v ON_ERROR_STOP=1 -U postgres < "$2"' \
-           _ "${ENV_FILE}" "${sqlfile}"; then
-      case "${app}" in
-        zammad)  docker compose --env-file "${ENV_FILE}" up -d --pull never --no-build zammad-init zammad-hydra-setup >/dev/null 2>&1 ;;
-      esac
-    fi
-    rm -f -- "${sqlfile:?}"
-  done
-}
-
-# Hydra 2.0 dropped Rundeck and StackStorm (Hydra collects, analyses and notifies; people fix).
+# Hydra 2.0 dropped Rundeck, StackStorm and the optional Zammad helpdesk (Hydra collects,
+# analyses and notifies by email; people fix and track the work in their own tools).
 # An older .env may still name them: they are taken out before the containers start, so
-# "up --remove-orphans" stops their containers; retire_automation_leftovers removes the rest.
+# "up --remove-orphans" stops their containers; retire_*_leftovers removes the rest.
+# HYDRA_MODULES (only ever these modules) and the ZAMMAD_* settings go out of .env too.
 retire_automation_modules() {
   [[ -f "${ENV_FILE}" ]] || return 0
-  local key val new changed=0
-  for key in HYDRA_MODULES COMPOSE_PROFILES; do
-    val="$(grep -E "^${key}=" "${ENV_FILE}" | tail -n 1 | cut -d= -f2- || true)"
-    new="$(tr ',' '\n' <<< "${val}" | grep -vxE 'rundeck|stackstorm' | paste -sd, - || true)"
-    if [[ "${new}" != "${val}" ]]; then
-      sed -i "s|^${key}=.*|${key}=${new}|" "${ENV_FILE}"
-      changed=1
-    fi
-  done
-  if [[ "${changed}" -eq 1 ]]; then
-    HYDRA_MODULES="$(grep -E '^HYDRA_MODULES=' "${ENV_FILE}" | tail -n 1 | cut -d= -f2- || true)"
-    export HYDRA_MODULES
-    warn "Rundeck and StackStorm are no longer part of Hydra: removed from .env (their containers stop)."
+  local val new changed=0
+  val="$(grep -E "^COMPOSE_PROFILES=" "${ENV_FILE}" | tail -n 1 | cut -d= -f2- || true)"
+  new="$(tr ',' '\n' <<< "${val}" | grep -vxE 'rundeck|stackstorm|zammad' | paste -sd, - || true)"
+  if [[ "${new}" != "${val}" ]]; then
+    sed -i "s|^COMPOSE_PROFILES=.*|COMPOSE_PROFILES=${new}|" "${ENV_FILE}"
+    changed=1
   fi
+  if grep -qE '^(HYDRA_MODULES|ZAMMAD_[A-Z_]+)=' "${ENV_FILE}"; then
+    # each key line goes with the comment lines right above it (Hydra wrote them)
+    local tmp
+    tmp="$(mktemp "${ENV_FILE}.XXXXXX")"
+    awk '/^#/ { buf = buf $0 "\n"; next }
+         /^(HYDRA_MODULES|ZAMMAD_[A-Z_]+)=/ { buf = ""; next }
+         { printf "%s%s\n", buf, $0; buf = "" }
+         END { printf "%s", buf }' "${ENV_FILE}" | grep -vE '^# zammad +=' > "${tmp}" \
+      && chmod --reference="${ENV_FILE}" "${tmp}" && mv -f -- "${tmp}" "${ENV_FILE}" \
+      || { rm -f -- "${tmp}"; warn "Could not take the Zammad settings out of .env"; }
+    changed=1
+  fi
+  unset HYDRA_MODULES
+  [[ "${changed}" -eq 1 ]] \
+    && warn "Rundeck, StackStorm and Zammad are no longer part of Hydra: removed from .env (their containers stop)."
+  return 0
 }
 
 # Everything Rundeck and StackStorm left behind, removed on the next update or option 1.
@@ -2153,11 +2062,82 @@ retire_automation_leftovers() {
     [[ -e "${SECRETS_DIR}/${f}" ]] || continue
     rm -f -- "${SECRETS_DIR:?}/${f}" && { ok "secrets/${f} deleted"; removed=1; }
   done
-  if [[ -f "${BUNDLE_DIR}/modules.txt" ]] && grep -qE 'rundeck|stackstorm' "${BUNDLE_DIR}/modules.txt"; then
-    sed -i -E 's/(^|,)(rundeck|stackstorm)//g; s/^,//' "${BUNDLE_DIR}/modules.txt"
-    removed=1
+  if [[ -f "${BUNDLE_DIR}/modules.txt" ]]; then
+    rm -f -- "${BUNDLE_DIR:?}/modules.txt" && removed=1   # the bundle's module list (no modules any more)
   fi
   [[ "${removed}" -eq 1 ]] && info "Rundeck and StackStorm are fully removed from this server."
+  return 0
+}
+
+# Everything the optional Zammad helpdesk left behind, removed on the next update or option 1.
+# Same rules: only what is provably Hydra's (the PostgreSQL role and database "zammad" that
+# Hydra created, volumes with this compose project's label, images of the exact versions Hydra
+# used, secrets and the sysctl file Hydra wrote, Redis database 5 that Hydra gave Zammad).
+# The database and the volumes go into one last archive in BACKUP_DIR before anything is deleted.
+retire_zammad_leftovers() {
+  local project vol img f removed=0
+  project="$(env_get COMPOSE_PROJECT_NAME hydra-aiops)"
+  local have=()
+  for vol in zammad_storage zammad_es; do
+    [[ "$(docker volume inspect -f '{{ index .Labels "com.docker.compose.project" }}/{{ index .Labels "com.docker.compose.volume" }}' \
+           "${project}_${vol}" 2>/dev/null)" == "${project}/${vol}" ]] && have+=("${vol}")
+  done
+  local pg_has=0
+  if [[ "${PG_LOCAL:-true}" == "true" ]] && docker compose --env-file "${ENV_FILE}" exec -T postgres \
+       psql -U postgres -tAc "SELECT 1 FROM pg_database d JOIN pg_roles r ON r.oid = d.datdba WHERE d.datname='zammad' AND r.rolname='zammad'" \
+       2>/dev/null | grep -q 1; then
+    pg_has=1
+  fi
+  # --- one last archive (database + volumes) ---
+  if [[ "${#have[@]}" -gt 0 || "${pg_has}" -eq 1 ]]; then
+    removed=1
+    local bdir arch work mounts=()
+    bdir="$(env_get BACKUP_DIR /var/backups/hydra)"
+    arch="${bdir}/retired-zammad-$(date +%Y%m%d-%H%M%S).tar.gz"
+    work="$(mktemp -d)"
+    mkdir -p "${bdir}" && chmod 700 "${bdir}"
+    if [[ "${pg_has}" -eq 1 ]]; then
+      docker compose --env-file "${ENV_FILE}" exec -T postgres pg_dump -U postgres --clean --if-exists zammad \
+        | gzip > "${work}/zammad-db.sql.gz" || { rm -rf "${work}"; warn "Could not save the Zammad database — nothing deleted"; return 0; }
+    fi
+    if [[ "${#have[@]}" -gt 0 ]]; then
+      for vol in "${have[@]}"; do mounts+=(-v "${project}_${vol}:/vol/${vol}:ro"); done
+      docker run --rm --network none "${mounts[@]}" -v "${work}:/out" "$(env_get PORTAL_IMAGE docker.io/library/python:3.13-alpine)" \
+        tar -C /vol -czf /out/volumes.tar.gz "${have[@]}" \
+        || { rm -rf "${work}"; warn "Could not save the Zammad volumes — nothing deleted"; return 0; }
+    fi
+    ( umask 077; tar -C "${work}" -czf "${arch}" . ) || { rm -rf "${work}"; warn "Could not write ${arch} — nothing deleted"; return 0; }
+    rm -rf "${work}"
+    ok "Last copy of the Zammad data (tickets, attachments): ${arch} (delete it when you no longer need it)"
+  fi
+  # --- delete ---
+  if [[ "${pg_has}" -eq 1 ]]; then
+    docker compose --env-file "${ENV_FILE}" exec -T postgres psql -q -U postgres \
+      -c "DROP DATABASE IF EXISTS zammad" -c "DROP ROLE IF EXISTS zammad" >/dev/null 2>&1 \
+      && ok "PostgreSQL: database and account zammad deleted"
+    # Redis database 5 was Zammad's alone (sessions, jobs); Authelia and NetBox use other numbers
+    docker compose --env-file "${ENV_FILE}" exec -T redis sh -c \
+      'REDISCLI_AUTH="$(cat /run/secrets/redis_password)" redis-cli -n 5 FLUSHDB' >/dev/null 2>&1 \
+      && ok "Redis: database 5 (Zammad) emptied"
+  fi
+  for vol in "${have[@]}"; do
+    docker volume rm "${project}_${vol}" >/dev/null 2>&1 && ok "Docker volume ${project}_${vol} deleted"
+  done
+  for img in ghcr.io/zammad/zammad:7.3.1-0066 docker.io/library/elasticsearch:9.6.0 elasticsearch:9.6.0 \
+             docker.io/library/memcached:1.6.47-alpine memcached:1.6.47-alpine; do
+    docker image inspect "${img}" >/dev/null 2>&1 || continue
+    docker image rm "${img}" >/dev/null 2>&1 && { ok "Docker image ${img} deleted"; removed=1; }
+  done
+  for f in pg_zammad_password zammad_admin_password zammad_hydra_password; do
+    [[ -e "${SECRETS_DIR}/${f}" ]] || continue
+    rm -f -- "${SECRETS_DIR:?}/${f}" && { ok "secrets/${f} deleted"; removed=1; }
+  done
+  # the search index setting Hydra wrote for Zammad (the running value stays until a reboot)
+  f="${SYSCTL_DIR:-/etc/sysctl.d}/99-hydra-zammad.conf"
+  if [[ -f "${f}" ]] && grep -qx 'vm.max_map_count=262144' "${f}"; then
+    rm -f -- "${f}" && { ok "${f} deleted"; removed=1; }
+  fi
+  [[ "${removed}" -eq 1 ]] && info "Zammad is fully removed from this server."
   return 0
 }
 
@@ -2179,17 +2159,6 @@ ensure_llm_tunnel_secrets() {
   chmod 644 "${key}" "${users}"
 }
 
-# Zammad's search (Elasticsearch) needs more memory maps than the Linux default
-zammad_host_settings() {
-  [[ ",${HYDRA_MODULES}," == *",zammad,"* ]] || return 0
-  local cur
-  cur="$(sysctl -n vm.max_map_count 2>/dev/null || echo 0)"
-  [[ "${cur}" -ge 262144 ]] && return 0
-  printf 'vm.max_map_count=262144\n' > /etc/sysctl.d/99-hydra-zammad.conf 2>/dev/null \
-    && sysctl -q -w vm.max_map_count=262144 >/dev/null 2>&1 \
-    && ok "vm.max_map_count = 262144 (Zammad search; /etc/sysctl.d/99-hydra-zammad.conf)" \
-    || warn "Set vm.max_map_count=262144 by hand (sysctl), Zammad's search needs it"
-}
 
 # =============================================================================
 #  Docker networks in a fixed range (HYDRA_DOCKER_NET = first three octets of a free /24)
@@ -2328,7 +2297,6 @@ option_install() {
 
   title "Starting Hydra AIOps"
   retire_automation_modules
-  zammad_host_settings
   run_step "Validating docker-compose.yml" \
     docker compose --env-file "${ENV_FILE}" config --quiet \
     || die "docker-compose.yml invalid with this .env."
@@ -2337,7 +2305,7 @@ option_install() {
     || { show_failed_containers
          die "Start failed (see logs above). After fixing, run Option 1 again."; }
   retire_automation_leftovers
-  ensure_module_databases
+  retire_zammad_leftovers
   install_cli
 
   box "${GUM_OKC}" \
@@ -2345,7 +2313,7 @@ option_install() {
     "" \
     "1. Wait ~3 minutes (first DB migrations), then Option 3." \
     "$([[ "${AI_MODE}" == "local" ]] && printf '%s' "   The local LLM keeps loading the model for a few more minutes.")" \
-    "2. DNS: portal, auth, keep, keep-api, superset$([[ "${NETBOX_MODE}" == "local" ]] && printf ', netbox')$([[ ",${HYDRA_MODULES}," == *",zammad,"* ]] && printf ', zammad')" \
+    "2. DNS: portal, auth, keep, keep-api, superset$([[ "${NETBOX_MODE}" == "local" ]] && printf ', netbox')" \
     "   .${HYDRA_DOMAIN} → ${HYDRA_SERVER_IP}" \
     "3. Open https://portal.${HYDRA_DOMAIN}" \
     "4. Option 4: NetBox token + Zabbix webhook." \
@@ -2371,7 +2339,6 @@ UPDATE_MAP=(
   "runtime/authelia/|authelia"
   "config/traefik/|traefik"
   "config/superset/|superset"
-  "config/zammad/|@zammad"
   "config/netbox/|netbox netbox-worker"
   "config/clickhouse/local-server.xml|clickhouse"
   "config/llm/|vllm"
@@ -2519,11 +2486,6 @@ option_update() {
   _env_add_missing AI_MAX_STEPS "${steps}" "Max HolmesGPT investigation steps (CPU 15, GPU/AI server 30)"
   _env_add_missing AI_MAX_RUN_MINUTES "30" "One AI investigation is stopped after this many minutes (frees the model)"
   _env_add_missing ZABBIX_SYNC_MINUTES "1" "Sync with Zabbix (read-only): every N minutes, 0 = only the SYNC button / hydra zabbix sync"
-  _env_add_missing ZAMMAD_TICKET_SEVERITY "high" "Zammad (optional): tickets for Zabbix problems at or above this level"
-  _env_add_missing ZAMMAD_DEFAULT_GROUP "NOC" "Zammad: group of a new ticket, unless the Zabbix tag ZAMMAD_TEAM_TAG names another"
-  _env_add_missing ZAMMAD_CUSTOMER_TAG "customer" "Zammad: Zabbix tag whose value is the organization (customer) of the host"
-  _env_add_missing ZAMMAD_TEAM_TAG "team" "Zammad: Zabbix tag whose value is the group of the host"
-  _env_add_missing ZAMMAD_TIMEZONE "Europe/Belgrade" "Zammad: time zone of the calendars (business hours, SLAs)"
   _env_add_missing RESOLVED_SHOW_MINUTES "60" "INCIDENTS: minutes a problem Zabbix resolved stays visible (greyed)"
   _env_add_missing HOST_HISTORY "on" "Host history in every AI question (repeats, flapping, earlier conclusion, other hosts at the same time)"
   _env_add_missing HOST_HISTORY_HOURS "24" "Host history: how many hours back (1-168)"
@@ -2560,7 +2522,7 @@ option_update() {
   _env_add_missing LOG_ANOMALY_IGNORE "" "Records containing any of these words are never reported as unusual (comma separated)"
   _env_add_missing ALERT_DEDUP_MINUTES "15" "Alert storms: the same host is investigated at most once in this many minutes"
   _env_add_missing HYDRA_SUPERADMINS_GROUP "Hydra-SuperAdmins" "Super admins: Settings and the Users page (the installation admin is always one)"
-  _env_add_missing HYDRA_2FA "off" "Two-factor sign-in (TOTP): off | admin (Settings) | all (everything, Zammad too)"
+  _env_add_missing HYDRA_2FA "off" "Two-factor sign-in (TOTP): off | admin (Settings) | all (everything)"
   _env_add_missing HYDRA_DOCKER_NET "192.168.252" "Docker networks: first three octets of a FREE /24 in your company (otherwise Docker takes 172.17–172.31)"
   if ! _zbx_web_fix; then
     sed -i "s|^ZABBIX_WEB_URL=.*|ZABBIX_WEB_URL=$(sed_escape "${ZABBIX_WEB_URL}")|" "${ENV_FILE}"
@@ -2623,7 +2585,6 @@ option_update() {
   # --- 6) Start: compose recreates containers whose definition/image changed ---
   title "Applying changes"
   retire_automation_modules
-  zammad_host_settings
   run_step "Validating docker-compose.yml" \
     docker compose --env-file "${ENV_FILE}" config --quiet \
     || die "docker-compose.yml invalid with this .env."
@@ -2632,7 +2593,7 @@ option_update() {
     || { show_failed_containers
          die "Updating containers failed (see logs above)."; }
   retire_automation_leftovers
-  ensure_module_databases
+  retire_zammad_leftovers
 
   # Services that read changed files (config/, runtime/) only at start → restart
   local running=() restart=() entry prefix svcs s
@@ -2643,13 +2604,7 @@ option_update() {
     for f in "${changed[@]}"; do [[ "${f}" == "${prefix}"* ]] && { hit=1; break; }; done
     [[ "${hit}" -eq 1 ]] || continue
     for s in ${svcs}; do
-      if [[ "${s}" == "@zammad" ]]; then
-        # the starter settings run once per start: run them again, then the parts that read them
-        for r in "${running[@]}"; do [[ "${r}" == zammad-* ]] && restart+=("${r}"); done
-        has_module zammad && docker compose --env-file "${ENV_FILE}" start zammad-hydra-setup >/dev/null 2>&1
-      else
-        for r in "${running[@]}"; do [[ "${r}" == "${s}" ]] && restart+=("${r}"); done
-      fi
+      for r in "${running[@]}"; do [[ "${r}" == "${s}" ]] && restart+=("${r}"); done
     done
   done
   if [[ "${#restart[@]}" -gt 0 ]]; then
@@ -2681,7 +2636,7 @@ option_update() {
     "Check: hydra status   ·   all commands: hydra help"
 }
 
-# After a restart some services (e.g. Zammad while its database migrates) fail a few times and
+# After a restart some services (e.g. NetBox while its database migrates) fail a few times and
 # come up again — that is not an error. We wait for them to settle before reporting a problem.
 _count_failing() {
   docker compose --env-file "${ENV_FILE}" ps -a --format '{{.State}}|{{.Health}}|{{.ExitCode}}' 2>/dev/null \
@@ -2761,7 +2716,7 @@ option_healthcheck() {
   while IFS='|' read -r name state health code; do
     [[ -z "${name}" ]] && continue
     # One-shot init containers: they do their job and exit on purpose (exit 0)
-    if [[ "${name}" == *superset-init* || "${name}" == *keep-state-init* || "${name}" == *zammad-init* || "${name}" == *zammad-hydra-setup* ]]; then
+    if [[ "${name}" == *superset-init* || "${name}" == *keep-state-init* ]]; then
       if [[ "${state}" == "exited" && "${code}" == "0" ]]; then
         hc_ok "${name}: completed"
       elif [[ "${state}" == "exited" ]]; then
@@ -3001,19 +2956,6 @@ option_post_install() {
       "Do not share this key; clear the screen after copying."
   fi
 
-  if [[ ",${HYDRA_MODULES:-}," == *",zammad,"* ]]; then
-    section "C) Zammad (helpdesk)"
-    box "${GUM_ACCENT}" \
-      "https://zammad.${HYDRA_DOMAIN}  (first Hydra sign-in, then Zammad's own)" \
-      "" \
-      "Admin: admin@${HYDRA_DOMAIN}" \
-      "Password: sudo cat ${SECRETS_DIR}/zammad_admin_password; echo" \
-      "" \
-      "Groups NOC, L1, L2, L3, SLAs and the overview 'Hydra incidents' are ready." \
-      "Customers: Organizations → field 'Contract' and 'Customer gets AI summary'." \
-      "Replies by email: Channels → Email → add the NOC mailbox (IMAP)." \
-      "Guide: docs/modules/zammad.md"
-  fi
 }
 
 # =============================================================================

@@ -42,9 +42,6 @@ export const NODES = [
   { id: "superset", code: "H/11", name: "Superset", group: "data", x: C3, y: RC,
     role: "Reports and charts: failure trends, MTTR, noisy devices and the AI analysis archive.",
     where: "Hydra server (container)", ports: "8088 (via Traefik)" },
-  { id: "zammad", code: "H/12", name: "Zammad", group: "alert", x: C4, y: RB, module: "zammad",
-    role: "Helpdesk for NOC, L1, L2, L3 and customers. Hydra opens one ticket per High/Disaster incident and adds the AI analysis as an internal note; Zammad's SLAs, escalations and rules decide who gets which email. Customers with a contract get a short notice (and, if allowed, the AI summary).",
-    where: "Hydra server (optional module)", ports: "8080 nginx (via Traefik)" },
   { id: "siem", code: "H/14", name: "SIEM", group: "data", x: C1, y: RD,
     role: "Optional: Vector sends a copy of all logs (before the noise filter) to the security team's SIEM (one JSON per line, TCP or TLS). Nothing in Hydra depends on it: if it is unreachable, copies wait in a separate buffer, and when that fills up the newest are dropped.",
     where: "Security team SIEM (existing)", ports: "SIEM_ENDPOINT (.env)" },
@@ -82,7 +79,6 @@ export const CARDS = [
   { id: "zabbix", code: "H/01", name: "ZABBIX", desc: "Network & server monitoring", color: COLORS.src },
   { id: "keep", code: "H/02", name: "KEEP", desc: "Alerts, incidents, AI triage", color: COLORS.alert },
   { id: "netbox", code: "H/06", name: "NETBOX", desc: "Ports, cables, VLANs, IPs", color: COLORS.data },
-  { id: "zammad", code: "H/12", name: "ZAMMAD", desc: "Tickets, SLAs, NOC queues", color: COLORS.alert, module: "zammad" },
   { id: "superset", code: "H/11", name: "SUPERSET", desc: "Trends, MTTR, AI archive", color: COLORS.data },
 ];
 
@@ -90,7 +86,6 @@ export const STATE_TEXT = { ok: "running", warn: "warning", down: "down", disabl
 export const GROUP_NAME = { src: "SOURCE", alert: "ALERTS", ai: "AI", data: "DATA", auto: "AUTOMATION" };
 
 export function visibleNode(n, s) {
-  if (n.module) return (s?.modules || []).includes(n.module);
   if (n.id === "k8s") return Boolean(s?.k8s_enabled);
   return true;   // the SIEM box is always visible: grey ("not configured") until SIEM is enabled
 }

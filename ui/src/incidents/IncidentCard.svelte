@@ -182,10 +182,6 @@
             <a class="act-btn" href={zurl} target="_blank" rel="noopener"
                title="Close the problem in Zabbix (Hydra sees it at once and the incident disappears)">Close ↗</a>
           {/if}
-          {#if x.ticket}
-            <a class="act-btn" href={x.ticket.url} target="_blank" rel="noopener"
-               title="The Zammad ticket of this incident (SLA, team, customer communication)">Ticket #{x.ticket.number} ↗</a>
-          {/if}
           <span class={["inc-act-note", { bad: note.bad }]} aria-live="polite">{note.text}</span>
         </div>
       {/if}

@@ -17,7 +17,7 @@ secrets, profiles and the settings of each component. For the step-by-step insta
 2. [`.env` — all variables](#2-env--all-variables)
 3. [`versions.env` — image versions](#3-versionsenv--image-versions)
 4. [`secrets/` — all secrets](#4-secrets--all-secrets)
-5. [Compose profiles and optional modules](#5-compose-profiles-and-optional-modules)
+5. [Compose profiles](#5-compose-profiles)
 6. [Networks and ports](#6-networks-and-ports)
 7. [Traefik (entry, TLS)](#7-traefik-entry-tls)
 8. [Authelia (SSO, AD, 2FA)](#8-authelia-sso-ad-2fa)
@@ -28,11 +28,10 @@ secrets, profiles and the settings of each component. For the step-by-step insta
 13. [NetBox](#13-netbox)
 14. [Superset (reports)](#14-superset-reports)
 15. [Portal](#15-portal)
-16. [Zammad helpdesk](#16-zammad-helpdesk)
-17. [PostgreSQL and Redis](#17-postgresql-and-redis)
-18. [Backups](#18-backups)
-19. [What needs a restart](#19-what-needs-a-restart)
-20. [Troubleshooting](#20-troubleshooting)
+16. [PostgreSQL and Redis](#16-postgresql-and-redis)
+17. [Backups](#17-backups)
+18. [What needs a restart](#18-what-needs-a-restart)
+19. [Troubleshooting](#19-troubleshooting)
 
 ---
 
@@ -55,7 +54,7 @@ hydra/                      (default /opt/hydra)
 ├── config/                 # source settings and templates (in git)
 │   ├── traefik/  authelia/  portal/  keep/  holmes/  vector/
 │   ├── clickhouse/  netbox/  superset/  postgres/  zabbix/
-│   ├── zammad/  llm/
+│   ├── llm/
 ├── runtime/                # rendered from templates — do not edit by hand
 │   ├── keep/workflows/  authelia/  backup/status.json
 │   ├── portal/             # portal-written settings: log_anomaly.json (Settings → Unusual logs)
@@ -201,7 +200,7 @@ Check with `hydra test email`.
 | `LDAP_USERS_GROUP` | `Hydra-Users` | access to Hydra |
 | `LDAP_ADMINS_GROUP` | `Hydra-Admins` | administrators (portal Settings, NetBox superuser) |
 | `HYDRA_ADMIN_USER` | `john.smith` | first Superset admin; local admin name without AD |
-| `HYDRA_2FA` | `off` | two-factor sign-in (TOTP app, works offline): `off`, `admin` (Settings), `all` (everything, Zammad too) |
+| `HYDRA_2FA` | `off` | two-factor sign-in (TOTP app, works offline): `off`, `admin` (Settings), `all` (everything) |
 
 ### NetBox
 | Variable | Example | Description |
@@ -211,27 +210,12 @@ Check with `hydra test email`.
 | `NETBOX_WEB_URL` | `https://netbox.example.lan` | link in the portal (external) |
 | `NETBOX_VERIFY_SSL` | `true` | verify the TLS of an external NetBox |
 
-### Modules, databases, Kubernetes
+### Profiles, databases, Kubernetes
 | Variable | Example | Description |
 |---|---|---|
-| `HYDRA_MODULES` | `zammad` | enabled optional modules (routes, portal) |
-| `COMPOSE_PROFILES` | `localdb,localnetbox,zammad` | which Compose profiles run (see §5) |
+| `COMPOSE_PROFILES` | `localdb,localnetbox` | which Compose profiles run (see §5) |
 | `PG_HOST` / `PG_PORT` | `postgres` / `5432` | `postgres` = container; otherwise the DB server address |
 | `K8S_ENABLED` | `true` / `false` | HolmesGPT Kubernetes tools (needs `secrets/kubeconfig`) |
-
-### Zammad helpdesk (optional module `zammad`)
-| Variable | Default | Description |
-|---|---|---|
-| `ZAMMAD_TICKET_SEVERITY` | `high` | a new Zabbix problem at or above this level opens a ticket (information, warning, average, high, disaster) |
-| `ZAMMAD_DEFAULT_GROUP` | `NOC` | the group of a new ticket |
-| `ZAMMAD_TEAM_TAG` | `team` | Zabbix tag whose value names another group (e.g. `team=L2`) |
-| `ZAMMAD_CUSTOMER_TAG` | `customer` | Zabbix tag whose value names the Zammad organization (customer) of the host |
-| `ZAMMAD_TIMEZONE` | `Europe/Belgrade` | time zone of the prepared calendars |
-| `ZAMMAD_WEB_URL` | empty = `https://zammad.<domain>` | the address in ticket links |
-| `ZAMMAD_ES_JAVA_OPTS` | `-Xms1g -Xmx1g` | memory of Zammad's search |
-| `MEM_ZAMMAD_RAILS`, `MEM_ZAMMAD_SCHEDULER`, `MEM_ZAMMAD_ES`, … | see `docker-compose.yml` | memory limits of the parts |
-
-Details: [modules/zammad.md](modules/zammad.md).
 
 ### Logs, SIEM
 | Variable | Default | Description |
@@ -294,7 +278,6 @@ All versions are fixed (no `latest`). Changed **manually**, followed by `hydra u
 | `VECTOR_IMAGE` | `timberio/vector:0.63.0-debian` | |
 | `POSTGRES_IMAGE` | `postgres:16-alpine` | |
 | `REDIS_IMAGE` | `redis:7.2-alpine` | 7.2 on purpose: BSD license |
-| `ZAMMAD_IMAGE` / `ZAMMAD_ES_IMAGE` / `ZAMMAD_MEMCACHED_IMAGE` | `ghcr.io/zammad/zammad:7.3.1-0066` / `elasticsearch:9.6.0` / `memcached:1.6.47-alpine` | Zammad module only |
 | `CLICKHOUSE_IMAGE` | `clickhouse/clickhouse-server:26.8` | local ClickHouse only |
 | `VLLM_IMAGE` | `vllm/vllm-openai:v0.32.0` | local vLLM only (~10 GB, x86_64 + NVIDIA) |
 | `OLLAMA_IMAGE` | `ollama/ollama:0.40.19` | local Ollama only |
@@ -319,9 +302,7 @@ All versions are fixed (no `latest`). Changed **manually**, followed by `hydra u
 | Secret | Used by | Note |
 |---|---|---|
 | `pg_superuser_password` | postgres | local PostgreSQL only |
-| `pg_netbox_password`, `pg_keep_password`, `pg_superset_password`, `pg_authelia_password`, `pg_zammad_password` | the matching application | one DB account per application |
-| `zammad_admin_password` | zammad-hydra-setup | the first Zammad admin `admin@<domain>` (only used when it is created) |
-| `zammad_hydra_password` | zammad-hydra-setup, portal | Hydra's Zammad account `hydra@<domain>` (kept in step at every start) |
+| `pg_netbox_password`, `pg_keep_password`, `pg_superset_password`, `pg_authelia_password` | the matching application | one DB account per application |
 | `redis_password` | redis, netbox, superset, authelia | |
 | `netbox_secret_key`, `netbox_api_token_pepper` | netbox | do not change: the pepper invalidates all existing v2 tokens |
 | `superset_secret_key` | superset | do not change: it encrypts data source passwords |
@@ -361,14 +342,13 @@ All versions are fixed (no `latest`). Changed **manually**, followed by `hydra u
 
 ---
 
-## 5. Compose profiles and optional modules
+## 5. Compose profiles
 
 | Profile | Includes | When |
 |---|---|---|
 | *(no profile)* | traefik, authelia, portal, keep-api, keep-ui, holmes, superset(-init), vector, redis | always |
 | `localdb` | postgres | PostgreSQL in a container |
 | `localnetbox` | netbox, netbox-worker | NetBox in a container |
-| `zammad` | zammad-init, zammad-hydra-setup, zammad-railsserver, zammad-scheduler, zammad-websocket, zammad-nginx, zammad-elasticsearch, zammad-memcached | Zammad helpdesk module |
 | `localch` | clickhouse | ClickHouse on the Hydra server |
 | `localvllm` | vllm | LLM on the Hydra server, vLLM + NVIDIA GPU |
 | `localollama` | ollama | LLM on the Hydra server, Ollama + NVIDIA GPU |
@@ -393,8 +373,8 @@ a machine with internet (option 2). A disabled module is stopped
 
 | Network | Type | Who is in it |
 |---|---|---|
-| `hydra_edge` | bridge (outbound allowed) | Traefik and services that talk to other servers (portal, Keep, HolmesGPT, Vector, Authelia, NetBox, Superset, the Zammad app parts) |
-| `hydra_internal` | **internal** (no way out) | PostgreSQL, Redis, Zammad's search and cache, and the applications that use them |
+| `hydra_edge` | bridge (outbound allowed) | Traefik and services that talk to other servers (portal, Keep, HolmesGPT, Vector, Authelia, NetBox, Superset) |
+| `hydra_internal` | **internal** (no way out) | PostgreSQL, Redis and the applications that use them |
 | `hydra_data` | **internal** | local ClickHouse and local LLM (`llm`) + Vector, HolmesGPT, Superset, portal |
 
 Ports open on the Hydra server:
@@ -428,7 +408,6 @@ It runs without Linux capabilities except binding the low ports.
 | `keep-api.HYDRA_DOMAIN` + `POST /alerts/event/zabbix` | keep-api | **ipAllowList** `ZABBIX_SOURCE_CIDRS` + API key + rate limit |
 | `superset.HYDRA_DOMAIN` | superset | Authelia |
 | `netbox.HYDRA_DOMAIN` | netbox (only `NETBOX_MODE=local`) | Authelia |
-| `zammad.HYDRA_DOMAIN` | zammad-nginx:8080 (if the module is enabled) | Authelia, then Zammad's own account |
 
 Shared middleware:
 - `strip-identity-headers` removes `Remote-User`/`Remote-Groups` sent by the client,
@@ -458,7 +437,6 @@ File: `config/authelia/configuration.yml` (a template: values from the environme
   - `portal.` `/internal/*` → denied for everyone (only Keep inside Docker uses it);
   - `portal.` `/settings*`, `/api/settings*`, `/downloads/*` → `Hydra-Admins` only;
   - all Hydra domains → `Hydra-Users` and `Hydra-Admins`;
-  - `zammad.` → both groups (rights inside Zammad are its own roles and groups, §16).
 - **Session:** a cookie for `HYDRA_DOMAIN`, so one sign-in works for all tools.
 - **Identity:** after sign-in Authelia passes `Remote-User`, `Remote-Groups`, `Remote-Email`
   to the applications. Keep, NetBox, Superset and the portal sign the user in
@@ -908,7 +886,7 @@ Too many cards? Put routine words into `LOG_ANOMALY_IGNORE` (or the chips in Set
 |---|---|
 | `overall` | `ok` / `warn` / `down` |
 | `problems` | number of components that are not OK |
-| `services.<id>` | `state`, `latency_ms`, `detail` for: zabbix, keep, holmes, vllm, netbox, vector, clickhouse, superset, authelia, email, ad, zammad, k8s, devices, siem |
+| `services.<id>` | `state`, `latency_ms`, `detail` for: zabbix, keep, holmes, vllm, netbox, vector, clickhouse, superset, authelia, email, ad, k8s, devices, siem |
 | `metrics` | `logs_per_min`, `logs_total`, `alerts_15m`, `alerts_active`, `alerts_firing_total`, `alerts_high_total`, `ai_reports_today`, `ai_reports_total`, `last_ai_report_ts`, `last_high_alert_ts` |
 | `urls` | links for clicking the tiles |
 | `modules`, `k8s_enabled`, `netbox_mode` | what is enabled (grey tiles for disabled) |
@@ -969,31 +947,12 @@ useful for presentations.
 
 ---
 
-## 16. Zammad helpdesk
-
-Module `zammad` (profile `zammad`), `https://zammad.HYDRA_DOMAIN`. Everything about it: what Hydra
-prepares, how tickets are opened, customers, mail, maintenance → [modules/zammad.md](modules/zammad.md).
-
-| Setting | Value |
-|---|---|
-| Sign-in | Authelia first, then Zammad's own account (admin `admin@HYDRA_DOMAIN`, agents from LDAP or created in Zammad) |
-| Database | PostgreSQL `zammad` (account `zammad`, `pg_zammad_password`), Redis database 5 |
-| Starter settings | `config/zammad/hydra_setup.rb`, run at every start by `zammad-hydra-setup` (only creates what is missing) |
-| Hydra → Zammad | the portal, as `hydra@HYDRA_DOMAIN` (`zammad_hydra_password`): tickets, tags, notes, customer emails |
-| Data | volumes `zammad_storage` (in the backup), `zammad_es` (search index, rebuilt) |
-
-> **Read-only principle:** Zammad is for people. Hydra only writes tickets and notes into it; nothing
-> in Hydra changes the infrastructure.
-
----
-
-## 17. PostgreSQL and Redis
+## 16. PostgreSQL and Redis
 
 ### PostgreSQL
 - **Local** (profile `localdb`): `config/postgres/init/10-create-databases.sh` creates on the
-  first start the databases and accounts `netbox`, `keep`, `superset`, `authelia`, `zammad`,
-  each with its own password from `secrets/`. Zammad added later: option 1 creates its database
-  (`ensure_module_databases`).
+  first start the databases and accounts `netbox`, `keep`, `superset`, `authelia`,
+  each with its own password from `secrets/`.
 - **External:** `out/postgres_external_init.sql` is run by the DBA. `PG_HOST`/`PG_PORT` in `.env`.
 - Network `hydra_internal` only, no published port.
 
@@ -1004,11 +963,10 @@ sudo docker compose exec postgres psql -U postgres -c '\l'
 ### Redis
 - Version 7.2 (BSD license), password `redis_password`, only `hydra_internal`.
 - Used by NetBox (cache and queues), Superset (cache), Authelia (sessions).
-- Zammad uses database 5 of the same Redis.
 
 ---
 
-## 18. Backups
+## 17. Backups
 
 `backup.sh` (commands `hydra backup`, `hydra backup list`, `hydra restore <file>`). It runs
 automatically before every `hydra update` (`BACKUP_ON_UPDATE`) and every night at 02:17
@@ -1018,7 +976,7 @@ automatically before every `hydra update` (`BACKUP_ON_UPDATE`) and every night a
 |---|---|
 | `.env`, `secrets/`, `certs/`, `runtime/` | files |
 | PostgreSQL (local) | `pg_dumpall --clean` |
-| `keep_state`, `authelia_data`, `netbox_*`, `zammad_storage` | tar of the Docker volumes |
+| `keep_state`, `authelia_data`, `netbox_*` | tar of the Docker volumes |
 | local ClickHouse | `ai_reports`, `alert_events`, `ai_ratings`, `log_sources` (Native format); `logs` only with `BACKUP_CLICKHOUSE_LOGS=true` |
 
 Not included: an external PostgreSQL or ClickHouse (backed up where they run) and `models/`.
@@ -1031,7 +989,7 @@ files, volumes and databases and starts everything again.
 
 ---
 
-## 19a. Users and roles (Settings → Users)
+## 18a. Users and roles (Settings → Users)
 
 Only **super admins** see Settings (and so the Users page). The installation account `admin` is always a super admin.
 
@@ -1052,7 +1010,7 @@ Only **super admins** see Settings (and so the Users page). The installation acc
 
 **Active Directory**: the Users page only shows which AD groups give which role. Add people to the groups in AD. The super admin group is `HYDRA_SUPERADMINS_GROUP` in `.env`.
 
-## 19. What needs a restart
+## 18. What needs a restart
 
 | Change | Command |
 |---|---|
@@ -1070,13 +1028,12 @@ Only **super admins** see Settings (and so the Users page). The installation acc
 | portal (`server.py`, `static/`) | `hydra restart portal` (static files: Ctrl+F5 is enough) |
 | `config/superset/superset_config.py` | `hydra restart superset` |
 | `config/netbox/extra.py` | `hydra restart netbox` and `netbox-worker` |
-| `config/zammad/*` | `hydra update` (runs the starter settings again, restarts the Zammad parts) |
 
 After `git pull` the simplest is always `hydra update`: it restarts only the services whose files changed.
 
 ---
 
-## 20. Troubleshooting
+## 19. Troubleshooting
 
 > More detail, step by step: **[TROUBLESHOOTING.md](TROUBLESHOOTING.md)**.
 

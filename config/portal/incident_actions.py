@@ -15,7 +15,6 @@ import urllib.parse
 import urllib.request
 from typing import Any
 
-import zammad_tickets
 from host_history import add_footer as history_footer, facts as history_facts, section as history_section, stages as history_stages
 from light_mode import light_on, light_question, mark as light_mark
 
@@ -172,8 +171,6 @@ def reanalyze(event: str, who: str, skill: str = "") -> dict[str, Any]:
                 _archive_report(d, res, who)
             except (urllib.error.URLError, OSError) as exc:
                 ai_result(event, "failed", f"analysis done, but not saved: {exc}")
-            # optional helpdesk: the new analysis as an internal note on the incident's ticket
-            zammad_tickets.on_analysis(event, f"(re-analysis requested by {who})\n\n{res.get('analysis', '')}", True)
 
     threading.Thread(target=run, name=f"reanalyze-{event}", daemon=True).start()
     print(f"[hydra-portal] re-analysis of event {event} ({d['host']}) requested by {who}"
@@ -290,7 +287,6 @@ def incident_info(event: str) -> dict[str, Any] | None:
     d["ai_status"], d["ai_secs"], d["ai_pos"] = st.get("ai_status"), st.get("ai_secs", 0), st.get("ai_pos", 0)
     d["zabbix_url"] = ENV("ZABBIX_WEB_URL", "")
     d["inv"] = inventory_index().card_line(d.get("host", ""), d.get("ip", ""))
-    d["ticket"] = zammad_tickets.ticket_for(event)
     return d
 
 

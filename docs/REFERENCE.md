@@ -26,7 +26,7 @@ step-by-step installation is in [INSTALL.md](INSTALL.md).
 | Server | Role | What runs on it |
 |---|---|---|
 | **AI server** (existing) | AI inference | vLLM + **Qwen3.6-35B-A3B** on NVIDIA H200, OpenAI-compatible API on `:8000/v1`; **Ollama** (`:11434/v1`) also works |
-| **Hydra server** | Hydra AIOps (this repository) | Docker Compose: Traefik, Authelia, portal, Keep, HolmesGPT, NetBox, Superset, Vector, PostgreSQL, Redis; optionally the Zammad helpdesk |
+| **Hydra server** | Hydra AIOps (this repository) | Docker Compose: Traefik, Authelia, portal, Keep, HolmesGPT, NetBox, Superset, Vector, PostgreSQL, Redis |
 | **Storage server** | Archive and analytics | ClickHouse (`:8123` HTTP / `:8443` HTTPS, `:9000` native) on a large HDD |
 | **DB server** (optional) | PostgreSQL | Only if you do not want the database in a container on the Hydra server |
 | **NetBox server** (optional, existing) | Source of Truth | If you already have NetBox, Hydra uses it instead of its own container (read-only via the API) |
@@ -57,8 +57,7 @@ Docker Engine 24+ and Docker Compose v2.24+.
 | 11 | **Traefik 3.8** | Hydra server | **The only way in** (HTTPS :443) |
 | 12 | **Authelia 4.39** | Hydra server | **Sign-in** with one AD password for all tools (optional 2FA) |
 | 13 | **Hydra portal** | Hydra server | **Home page**: interactive system map with live state, incidents, AI chat, logs, inventory, Settings; unusual-log detection (Drain3) and memory of earlier rated cases |
-| 14 | **Zammad 7.3** *(optional)* | Hydra server | **Helpdesk** for NOC, L1, L2, L3 and customers: one ticket per incident, the AI analysis as an internal note, SLAs per contract |
-| 15 | SMTP, Active Directory | existing | Email and user sign-in |
+| 14 | SMTP, Active Directory | existing | Email and user sign-in |
 
 ## 3. Order of communication
 
@@ -108,8 +107,7 @@ Everything not listed: **DENY**. Direction = who opens the connection.
 
 The AI server and the Storage server **never open a connection** to the Hydra server.
 
-**DNS (internal):** `portal`, `auth`, `keep`, `keep-api`, `superset` (and `netbox` if it is local,
-`zammad` if that module is enabled) +
+**DNS (internal):** `portal`, `auth`, `keep`, `keep-api`, `superset` (and `netbox` if it is local) +
 `.<HYDRA_DOMAIN>` → the Hydra server IP. The easiest is a wildcard record
 `*.hydra.example.lan`.
 
@@ -160,12 +158,6 @@ If you already have NetBox, the installer (option 1) asks **"Which NetBox does H
 - The portal links directly to your NetBox.
 - Switching local ↔ existing: run option 1 again and choose the other option.
 
-### Helpdesk: Zammad (optional)
-Option 1 asks whether to add it; it is **off until you choose it**. Hydra opens one ticket per new
-High/Disaster incident, adds the AI analysis as an internal note and tells customers with a contract;
-Zammad's SLAs, escalation and rules decide the rest. Needs about 6 GB RAM more. Everything about it:
-[modules/zammad.md](modules/zammad.md).
-
 **No automation:** Hydra collects alerts, analyses them and tells the responsible people; people fix.
 Nothing in Hydra changes the infrastructure (`hydra selftest` checks that no automation tool is part of it).
 
@@ -215,7 +207,7 @@ sudo ./install.sh          # after installation there is also the command: hydra
 
 After installation everything goes through the **`hydra`** command (works from any folder). `hydra help` shows
 the most used commands and the topics on one screen; `hydra help <topic>` (install, check, manage, ai, zabbix,
-loadtest, zammad, backup) shows one topic; `hydra help all | less` shows everything.
+loadtest, backup) shows one topic; `hydra help all | less` shows everything.
 
 | Command | What it does |
 |---|---|
@@ -245,7 +237,6 @@ loadtest, zammad, backup) shows one topic; `hydra help all | less` shows everyth
 | `hydra backup` / `hydra backup list` / `hydra restore <file>` | backup (automatic before every update and every night), list, restore |
 | `hydra 2fa code` / `hydra 2fa reset <user>` | two-factor sign-in: phone registration code, lost phone |
 | `hydra admin-reset` | the installation admin forgot the password set in the portal → back to the one in `secrets/` |
-| `hydra zammad admin` | Zammad: new password for `admin@<domain>` (lost, forgotten or the file emptied) |
 | `hydra tunnel` | tunnel to the AI server at another site: settings, fingerprint, connected or not, model test ([llm-tunnel.md](modules/llm-tunnel.md)) |
 | `hydra tunnel client` | the script to run once as root on the AI server (holds the tunnel password: copy it only there) |
 | `hydra tunnel client --save` | the same script into `~/hydra-tunnel.sh` (owner only), to copy to the AI server as a file (`scp`) |
@@ -276,7 +267,7 @@ The script, in order:
    `chmod 700`. Existing secrets are never overwritten.
 2. Asks about the Hydra server, the **LLM** (AI server with vLLM or Ollama, or a local container),
    **ClickHouse** (Storage server or local container), Zabbix, log senders, SMTP, AD and 2FA,
-   PostgreSQL, NetBox, optional modules and Kubernetes. At the end it shows a **table with all
+   PostgreSQL, NetBox and Kubernetes. At the end it shows a **table with all
    settings** (Save / Edit / Cancel), then writes `.env`. There are **no passwords** in `.env`.
 3. Asks for passwords and tokens (Zabbix token, AD service account, SMTP), which go only into `secrets/`.
 4. Creates a TLS certificate (its own Hydra CA) unless you provide one.
@@ -291,7 +282,7 @@ The script, in order:
 ```bash
 sudo ./install.sh 2
 ```
-- Asks about the optional module (Zammad) and local components (ClickHouse, vLLM, Ollama).
+- Asks about the local components (ClickHouse, vLLM, Ollama).
 - Downloads the images from `versions.env` (fixed versions) and builds the Superset image with the ClickHouse driver.
 - For a local LLM downloads the model into `models/` (vLLM from Hugging Face, Ollama from its registry).
 - Packs the images into `offline-bundle/hydra-aiops-images.tar.gz` (+ `.sha256`).
@@ -365,7 +356,7 @@ see [docs/ZABBIX_ANOMALY_TRIGGERS.md](ZABBIX_ANOMALY_TRIGGERS.md).
 | One way in | Only 80/443 (Traefik) and 514, 8687 (logs) are exposed on the host. HolmesGPT and the internal Vector ports have no route; the internal Vector ports require a password. |
 | Portal | Reads only: checks components and reads numbers from ClickHouse with the `hydra_ro` account. Strict CSP (no external resources, no inline scripts), runs as an unprivileged user on a read-only file system. Settings, Users, inventory import and downloads are for super admins only, checked by Authelia and by the portal itself. |
 | Two-factor sign-in | Optional TOTP (`HYDRA_2FA=admin` or `all`); works offline. |
-| No automation | Hydra has no tool that changes the infrastructure (no Rundeck, StackStorm or similar); a security test keeps it that way. The optional Zammad only holds tickets. |
+| No automation | Hydra has no tool that changes the infrastructure (no Rundeck, StackStorm or similar); a security test keeps it that way. |
 | Identity spoofing | Traefik removes `Remote-*` headers from client requests; only Authelia sets them. The load test (test Zabbix only) cannot reach the services that trust those headers. |
 | Webhook | Allowed only from the Zabbix IP, only `POST /alerts/event/zabbix`, with an API key and a rate limit. |
 | Docker socket | Traefik does **not** use the Docker socket (routes are in a file). |
@@ -461,7 +452,6 @@ hydra/                      (default /opt/hydra)
 │   ├── portal/                   ← home page server (Python stdlib): server.py starts it; one file per area
 │   │                               (core, checks, incidents, ai_queue, holmes, zabbix_sync, memory, logs_api,
 │   │                               users, settings_api, http_app …), vendor/drain3, static/ui (built UI)
-│   ├── zammad/                   ← (optional) Zammad start wrapper and Hydra's starter settings
 │   ├── keep/
 │   │   ├── keep-api-entrypoint.sh
 │   │   └── workflows/
@@ -509,9 +499,6 @@ All components are free for self-hosting, with no commercial licenses:
 | Zabbix 7 (existing, not part of this repository) | AGPL 3.0 |
 | Qwen3.6 model | Apache 2.0 |
 | gum (TUI for install.sh) | MIT |
-| Zammad *(optional)* | AGPL 3.0 (used unmodified, as a separate container) |
-| Elasticsearch *(only with Zammad)* | AGPL 3.0 option (also SSPL / Elastic License) |
-| memcached *(only with Zammad)* | BSD-3 |
 
 **The code of this repository** (install.sh, hydra, diag.sh, portal, configurations, templates,
 documentation) is published under the **Apache 2.0** license — see [`LICENSE`](../LICENSE) and
@@ -519,6 +506,3 @@ documentation) is published under the **Apache 2.0** license — see [`LICENSE`]
 (enterprise) environments, keeping the copyright and license notices.
 The components in the table above are not modified or distributed as part of this code: they
 run as separate Docker images under their own licenses.
-
-> Enterprise note: Zammad and Elasticsearch are AGPL and run unmodified in their own containers; Hydra talks
-> to them only through their APIs. If your organization does not allow AGPL software, leave the Zammad module off.

@@ -16,7 +16,7 @@ server:
     authz:
       # Traefik checks ONLY the Hydra session (cookie). The "Authorization" header
       # is NOT treated as an Authelia sign-in but passes through to the tool — needed for
-      # API tokens of the tools (NetBox, Zammad, …).
+      # API tokens of the tools (NetBox, …).
       forward-auth-session:
         implementation: 'ForwardAuth'
         authn_strategies:
@@ -110,13 +110,6 @@ access_control:
         - 'keep.{{ env "HYDRA_DOMAIN" }}'
         - 'netbox.{{ env "HYDRA_DOMAIN" }}'
         - 'superset.{{ env "HYDRA_DOMAIN" }}'
-      subject:
-        - 'group:{{ env "LDAP_USERS_GROUP" }}'
-        - 'group:{{ env "LDAP_ADMINS_GROUP" }}'
-        - 'group:{{ env "HYDRA_SUPERADMINS_GROUP" }}'
-      policy: '{{ if eq (env "HYDRA_2FA") "all" }}two_factor{{ else }}one_factor{{ end }}'
-    # Optional — Zammad helpdesk: the NOC and L1-L3 (Hydra users); Zammad's own account comes next
-    - domain: 'zammad.{{ env "HYDRA_DOMAIN" }}'
       subject:
         - 'group:{{ env "LDAP_USERS_GROUP" }}'
         - 'group:{{ env "LDAP_ADMINS_GROUP" }}'

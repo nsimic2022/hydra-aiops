@@ -23,7 +23,7 @@ from _common import (
     read,
 )
 
-DB_SERVICES = {"postgres", "redis", "clickhouse", "zammad-elasticsearch", "zammad-memcached"}
+DB_SERVICES = {"postgres", "redis", "clickhouse"}
 INTERNAL_NETS = {"hydra_internal", "hydra_data"}
 
 

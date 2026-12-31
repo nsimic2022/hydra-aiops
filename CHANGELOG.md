@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+**Zammad removed**
+- Hydra no longer has a helpdesk: it collects alerts, analyses them and emails the people on duty; tickets
+  live in your own tools. No Zammad containers, tickets, `hydra zammad`, `zammad.` route or install question.
+- On the next `hydra update` (or option 1) the old Zammad is retired: its database and attachments are saved
+  once as `retired-zammad-<date>.tar.gz` in `BACKUP_DIR`, then only Hydra's own items are deleted (database
+  and account `zammad`, Redis database 5, its volumes, images, secrets, the sysctl file), each one printed.
+  `HYDRA_MODULES` and the `ZAMMAD_*` settings leave `.env`.
+
 **Load test: review first, then clean**
 - At the end of a run the test problems stay open for review (`LOADTEST_CLOSE_AT_END=off`); the reports are
   saved in `logs/`; nothing is deleted until `hydra loadtest clean`.

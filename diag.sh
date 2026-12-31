@@ -42,7 +42,6 @@ step() { printf '\n%s== %s ==%s\n' "$H" "$*" "$N"; }
 env_get() { hydra_env .env "$1"; }
 dc() { docker compose --env-file .env "$@"; }
 running() { [[ "$(dc ps --format '{{.State}}' "$1" 2>/dev/null | head -n 1)" == "running" ]]; }
-has_module() { hydra_in_list "$(env_get HYDRA_MODULES)" "$1"; }
 has_profile() { hydra_in_list "$(env_get COMPOSE_PROFILES)" "$1"; }
 secret_set() { [[ -s "secrets/$1" && "$(head -c 7 "secrets/$1")" != "PENDING" ]]; }
 num() { tr -dc '0-9' <<< "$1"; }
@@ -185,7 +184,7 @@ info "Hydra version:  $(git log --oneline -1 2>/dev/null || echo '?')"
 info "domain:         ${DOMAIN}    IP: $(env_get HYDRA_SERVER_IP)"
 info "Docker:         $(docker version --format '{{.Server.Version}}' 2>/dev/null || echo '?')    Compose: $(docker compose version --short 2>/dev/null || echo '?')"
 info "LLM:            ${AI_MODE:-external} / ${AI_ENGINE:-vllm}    ClickHouse: ${CH_MODE}"
-info "modules:        $(env_get HYDRA_MODULES)    profiles: $(env_get COMPOSE_PROFILES)"
+info "profiles:       $(env_get COMPOSE_PROFILES)"
 disk_free="$(df -P . | awk 'NR==2 {print int($4/1024/1024)}')"
 mem_free="$(awk '/MemAvailable/ {print int($2/1024/1024)}' /proc/meminfo)"
 if [[ "${disk_free:-0}" -lt 10 ]]; then bad "free disk: ${disk_free} GB (less than 10 GB)"; else ok "free disk: ${disk_free} GB"; fi
@@ -237,7 +236,7 @@ while IFS='|' read -r svc state health code; do
   if [[ "$(docker inspect --format '{{.State.OOMKilled}}' "$cid" 2>/dev/null)" == "true" ]]; then
     warn "$svc: was stopped for using too much memory (memory limit) → raise MEM_$(printf '%s' "$svc" | tr 'a-z-' 'A-Z_') in .env, then hydra update"
   fi
-  if [[ "$svc" == "superset-init" || "$svc" == "keep-state-init" || "$svc" == "zammad-init" || "$svc" == "zammad-hydra-setup" ]]; then
+  if [[ "$svc" == "superset-init" || "$svc" == "keep-state-init" ]]; then
     if [[ "$state" == "exited" && "$code" == "0" ]]; then ok "$svc: finished (one-shot, as expected)"
     elif [[ "$state" == "exited" ]]; then bad "$svc: finished with an error (exit $code) → sudo docker compose logs $svc"
     else info "$svc: $state"; fi
@@ -271,7 +270,6 @@ else
   else bad "auth.${DOMAIN}: HTTP ${code:-000} → sudo docker compose logs authelia --tail 30"; fi
   check_route portal; check_route keep; check_route superset
   if has_profile localnetbox; then check_route netbox; fi
-  if has_module zammad; then check_route zammad; fi
   info "(on other computers: hosts file or DNS for *.${DOMAIN} → $(env_get HYDRA_SERVER_IP))"
 fi
 

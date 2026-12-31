@@ -39,7 +39,7 @@ from skills_api import (
 SETTINGS_GROUPS: list[dict[str, Any]] = [
     {"id": "general", "title": "General", "how": "sudo ./install.sh 1",
      "keys": [("HYDRA_DOMAIN", "Base domain"), ("HYDRA_SERVER_IP", "Server IP"), ("TZ", "Time zone"),
-              ("HYDRA_MODULES", "Optional modules"), ("COMPOSE_PROFILES", "Compose profiles"),
+              ("COMPOSE_PROFILES", "Compose profiles"),
               ("HYDRA_LOCAL", "Local components")]},
     {"id": "ai", "title": "AI / LLM", "how": "sudo ./install.sh 1",
      "keys": [("AI_MODE", "Mode (external / local)"), ("AI_ENGINE", "Engine (vllm / ollama)"),

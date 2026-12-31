@@ -63,7 +63,7 @@ flowchart LR
 
         subgraph INT["🔒 network hydra_internal (no way out)"]
             direction TB
-            PG[("🗄️ PostgreSQL 16<br/>:5432<br/>databases: netbox, keep,<br/>superset, authelia, zammad")]
+            PG[("🗄️ PostgreSQL 16<br/>:5432<br/>databases: netbox, keep,<br/>superset, authelia")]
             REDIS[("🗄️ Redis 7<br/>:6379<br/>NetBox queue/cache,<br/>Superset cache,<br/>Authelia sessions")]
         end
     end
@@ -218,11 +218,11 @@ By default PostgreSQL and Redis run as containers on the Hydra server, in the is
 ```mermaid
 flowchart LR
     subgraph S2["🖥️ HYDRA SERVER"]
-        APPS["🐳 Keep · NetBox · Superset · Authelia · Zammad"]
+        APPS["🐳 Keep · NetBox · Superset · Authelia"]
         REDIS[("🗄️ Redis 7 :6379<br/>(stays local,<br/>cache/sessions only)")]
     end
     subgraph S4["🖥️ DB SERVER (optional) — PostgreSQL"]
-        PG[("🗄️ PostgreSQL 16 :5432<br/>netbox · keep · superset · authelia · zammad")]
+        PG[("🗄️ PostgreSQL 16 :5432<br/>netbox · keep · superset · authelia")]
     end
     APPS -- "TCP :5432 (TLS)" --> PG
     APPS --- REDIS
@@ -280,7 +280,6 @@ flowchart LR
 | Hydra portal | 🐳 container | Hydra server | 8080 | through Traefik (`portal.`) | small: `runtime/portal` (Drain3 settings), `runtime/skills` (edited skills); reads ClickHouse as `hydra_ro`, writes ratings, inventory and case vectors as `hydra_rating` |
 | Drain3 (in the portal) | 🧩 module | inside the portal container | — | ❌ | no (reads `hydra.log_patterns_hourly`) |
 | Embedding model `nomic-embed-text` | 🧠 model in Ollama (or `EMBED_URL`) | where Ollama runs | 11434 | ❌ | vectors in `hydra.case_vectors` |
-| Zammad *(optional)* | 🐳 8 containers | Hydra server (profile `zammad`) | 8080 (nginx) | through Traefik (`zammad.`) | in PostgreSQL (database `zammad`) + `zammad_storage`, search index |
 | Keep UI | 🐳 container | Hydra server | 3000 | through Traefik (`keep.`) | no |
 | Keep API | 🐳 container | Hydra server | 8080 | through Traefik (`keep-api.`, webhook only) | in PostgreSQL |
 | HolmesGPT | 🐳 container | Hydra server | 5050 | ❌ **never** (internal only, with the API key `holmes_api_key`) | no |
@@ -300,7 +299,6 @@ flowchart LR
 | Address | What it opens | Protection |
 |---|---|---|
 | `https://portal.hydra.local` | Hydra portal: incidents, AI chat, system map | Authelia SSO (Settings: admins only) |
-| `https://zammad.hydra.local` | Zammad helpdesk *(optional)* | Authelia SSO, then the Zammad account |
 | `https://auth.hydra.local` | Authelia sign-in | — |
 | `https://keep.hydra.local` | Keep UI (alerts, incidents, workflows) | Authelia SSO |
 | `https://keep-api.hydra.local/alerts/event/zabbix` | Receiving the Zabbix webhook | Zabbix IP only + Keep API key (no SSO) |
@@ -392,7 +390,7 @@ flowchart LR
 │   🌐 applications ── :8687 ──►  (guard, filter, buffer)  │       │   │          │
 │                                                         │       │   │          │
 │  ── network hydra_internal (internal: true) ───────     │       │   │          │
-│   PostgreSQL 16 :5432 (keep, netbox, superset, authelia, zammad)  │   │          │
+│   PostgreSQL 16 :5432 (keep, netbox, superset, authelia)          │   │          │
 │   Redis 7 :6379 (cache, queues, sessions)               │       │   │          │
 │   (optional: PostgreSQL on a 🖥️ DB SERVER :5432)         │       │   │          │
 └─────────────────────────────────────────────────────────┼───────┼───┼──────────┘
@@ -435,6 +433,5 @@ flowchart LR
 - **Portal:** Homer was replaced by Hydra's own portal (`config/portal/`): a static page without
   a CDN + a small Python service that checks the components every 10 s and reads numbers from
   ClickHouse with the `hydra_ro` account. The animation shows only real events.
-- **Helpdesk (optional):** Zammad (profile `zammad`): one ticket per incident, the AI analysis as an
-  internal note, SLAs and customer notices. Hydra has no automation: people fix, nothing in Hydra
-  changes the infrastructure.
+- **No helpdesk, no automation:** Hydra emails the analysis to the people on duty; they fix
+  the problem and track it in their own tools. Nothing in Hydra changes the infrastructure.

@@ -128,13 +128,6 @@ ${B}Load test${N} (TEST Zabbix only, group "Hydra loadtest")
   hydra loadtest help       all load test commands and settings
 EOF
     ;;
-    zammad) cat <<EOF
-${B}Zammad (helpdesk)${N}
-  hydra zammad admin        new password for admin@<domain> (secrets/zammad_admin_password)
-  hydra urls                its address: https://zammad.<domain>
-  hydra logs zammad-railsserver   its log
-EOF
-    ;;
     backup) cat <<EOF
 ${B}Backup${N} (automatic before every update and every night; settings: BACKUP_* in .env)
   hydra backup              make a backup now
@@ -146,7 +139,7 @@ EOF
   esac
 }
 
-HELP_TOPICS=(install check manage ai zabbix loadtest zammad backup)
+HELP_TOPICS=(install check manage ai zabbix loadtest backup)
 
 usage() {
   local t="${1:-}"
@@ -155,7 +148,7 @@ usage() {
     for t in "${HELP_TOPICS[@]}"; do say ""; usage_topic "${t}"; done
     say ""
     say "Services: portal, keep-api, keep-ui, holmes, vector, clickhouse, superset, netbox, authelia, traefik,"
-    say "ollama-cpu, zammad-railsserver … (list: hydra ps)"
+    say "ollama-cpu, keep-api … (list: hydra ps)"
     return 0
   fi
   if [[ -n "${t}" ]]; then
@@ -179,7 +172,6 @@ More commands, by topic — type:  ${B}hydra help <topic>${N}
   ai         AI queue, stop, light mode, report, tunnel to the AI server
   zabbix     sync, level, token fix
   loadtest   load test commands
-  zammad     helpdesk
   backup     backup and restore
 
 Everything at once:  hydra help all | less     (q = quit)
@@ -447,32 +439,6 @@ cmd_admin_reset() {
   say "  sudo cat ${HYDRA_DIR}/secrets/authelia_local_admin_password; echo"
 }
 
-# hydra zammad admin — a new password for Zammad's first admin (admin@<domain>), e.g. when it is
-# lost or the file was emptied: written to secrets/zammad_admin_password, then set on the account by
-# the starter settings (zammad-hydra-setup with HYDRA_RESET_ADMIN_PASSWORD=yes). Never printed here.
-cmd_zammad() {
-  need_env
-  case "${1:-}" in
-    admin|password|admin-password) ;;
-    *) die "Usage: hydra zammad admin   (new password for admin@<domain>)" ;;
-  esac
-  grep -qE '^HYDRA_MODULES=.*zammad' "${HYDRA_DIR}/.env" || die "Zammad is not enabled (./install.sh → option 1 → Add Zammad)."
-  local f="${HYDRA_DIR}/secrets/zammad_admin_password"
-  ( umask 077; openssl rand -hex 32 > "${f}.new" ) && chmod 644 "${f}.new" && mv -f "${f}.new" "${f}" \
-    || die "could not write ${f}"
-  ok "New password written to secrets/zammad_admin_password"
-  say "Setting it on the Zammad account (about a minute) …"
-  local out
-  out="$(dc run --rm --no-deps -e HYDRA_RESET_ADMIN_PASSWORD=yes zammad-hydra-setup 2>&1 </dev/null || true)"
-  if grep -q 'admin password reset to secrets' <<< "${out}"; then
-    ok "Done. Sign in to Zammad as admin@$(grep -m1 '^HYDRA_DOMAIN=' "${HYDRA_DIR}/.env" | cut -d= -f2) with:"
-    say "  sudo cat ${f}; echo"
-  else
-    grep -E '\[hydra-setup\]' <<< "${out}" | sed 's/^/  /'
-    die "The password was not set on the account (lines above). The new one is in secrets/ — try again: hydra zammad admin"
-  fi
-}
-
 # hydra tunnel [client] — the tunnel to an AI server at another site (LLM_TUNNEL=on). Without an
 # argument: is it on, is llm-tunnel running, is the AI server connected, does the model answer
 # through it. "client": prints the script for the AI server (lib/tunnel_client.py).
@@ -579,13 +545,12 @@ PY
 
 cmd_urls() {
   need_env
-  local d modules
-  d="$(env_val HYDRA_DOMAIN)"; modules="$(env_val HYDRA_MODULES)"
+  local d
+  d="$(env_val HYDRA_DOMAIN)"
   say "Portal      https://portal.${d}"
   say "Keep        https://keep.${d}"
   say "Superset    https://superset.${d}"
   [[ "$(env_val NETBOX_MODE)" == "local" ]] && say "NetBox      https://netbox.${d}"
-  [[ ",${modules}," == *",zammad,"* ]] && say "Zammad      https://zammad.${d}"
   local z; z="$(env_val ZABBIX_WEB_URL)"; [[ -n "${z}" ]] && say "Zabbix      ${z}"
   say "${D}(DNS or hosts: *.${d} → $(env_val HYDRA_SERVER_IP))${N}"
 }
@@ -1259,7 +1224,6 @@ main() {
     zabbix)         cmd_zabbix "$@" ;;
     loadtest)       cmd_loadtest "$@" ;;
     admin-reset)    cmd_admin_reset ;;
-    zammad)         cmd_zammad "$@" ;;
     tunnel)         cmd_tunnel "$@" ;;
     stop|down)      cmd_stop ;;
     urls|url)       cmd_urls ;;

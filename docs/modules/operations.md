@@ -55,7 +55,7 @@ The scripts drive Docker Compose (`docker compose --project-directory <folder> -
 
 ## Configuration
 
-`BACKUP_DIR`, `BACKUP_KEEP`, `BACKUP_DAILY`, `BACKUP_CLICKHOUSE_LOGS`, `HYDRA_MODULES`, `MEM_*`
+`BACKUP_DIR`, `BACKUP_KEEP`, `BACKUP_DAILY`, `BACKUP_CLICKHOUSE_LOGS`, `MEM_*`
 ([CONFIGURATION.md](../CONFIGURATION.md)).
 
 ## Maintenance
@@ -65,7 +65,7 @@ The scripts drive Docker Compose (`docker compose --project-directory <folder> -
 | Daily | `hydra status`; `hydra errors` |
 | Get fixes | `hydra update`, then `hydra selftest` (TROUBLESHOOTING 21) |
 | Backup / restore | `hydra backup`, `hydra restore <file>` (TROUBLESHOOTING 43) |
-| What is in a backup | `.env`, `secrets/`, `certs/`, `runtime/`; PostgreSQL; small Docker volumes (Zammad attachments too); local ClickHouse: every Hydra table except `logs` (+ `logs` with `BACKUP_CLICKHOUSE_LOGS`) |
+| What is in a backup | `.env`, `secrets/`, `certs/`, `runtime/`; PostgreSQL; small Docker volumes; local ClickHouse: every Hydra table except `logs` (+ `logs` with `BACKUP_CLICKHOUSE_LOGS`) |
 | Move the folder | `hydra move <folder>` |
 | Report a problem | `hydra diag`, then send the report (secrets are masked) |
 

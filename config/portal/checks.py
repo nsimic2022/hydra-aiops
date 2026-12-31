@@ -20,7 +20,6 @@ from core import (
     DOMAIN,
     ENV,
     K8S_ENABLED,
-    MODULES,
     NETBOX_MODE,
     OLLAMA_GPU,
     REFRESH_SECONDS,
@@ -226,8 +225,6 @@ def tool_urls() -> dict[str, str]:
         "netbox": netbox_web,
         "superset": f"https://superset.{DOMAIN}",
     }
-    if "zammad" in MODULES:
-        urls["zammad"] = f"https://zammad.{DOMAIN}"
     return urls
 
 
@@ -276,9 +273,6 @@ def collect() -> dict[str, Any]:
                           if ENV("SMTP_HOST") else result("disabled", "not configured")),
         "ad": probe_ldap,
     }
-    if "zammad" in MODULES:
-        probes["zammad"] = lambda: probe_http_service(ENV("ZAMMAD_URL", "http://zammad-nginx:8080").rstrip("/") + "/",
-                                                      ok_codes=(200, 302), label="running")
     if SIEM_ENABLED:
         probes["siem"] = probe_siem
     for name in ("zabbix", "email", "ad", "siem") + (("vllm",) if AI_MODE != "local" or cloud_on() else ()):
@@ -334,7 +328,6 @@ def collect() -> dict[str, Any]:
         "overall": overall,
         "problems": sum(1 for s in states if s != "ok"),
         "domain": DOMAIN,
-        "modules": sorted(MODULES),
         "k8s_enabled": K8S_ENABLED,
         "siem_enabled": SIEM_ENABLED,
         "netbox_mode": NETBOX_MODE,

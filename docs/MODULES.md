@@ -37,7 +37,7 @@ portal, see [CODE_MAP.md](CODE_MAP.md), which is generated from the code.
 | Model | [llm.md](modules/llm.md) | AI server, `vllm` / `ollama` / `ollama-cpu`, or cloud relay | The LLM HolmesGPT thinks with, the embedding model for the memory |
 | Logs | [vector.md](modules/vector.md) | `vector` | Syslog / JSON in, guard, noise filter, batches into ClickHouse; Keep's reports in |
 | Data | [clickhouse.md](modules/clickhouse.md) | Storage server or `clickhouse` | Logs, alert history, AI reports, ratings, inventory, vectors; one account per role |
-| Application databases | [postgres-redis.md](modules/postgres-redis.md) | `postgres`, `redis` | Keep, Authelia, NetBox, Superset, Zammad state; sessions and caches |
+| Application databases | [postgres-redis.md](modules/postgres-redis.md) | `postgres`, `redis` | Keep, Authelia, NetBox, Superset state; sessions and caches |
 | Zabbix integration | [zabbix.md](modules/zabbix.md) | external + `zabbix_sync.py`, `zabbix_events.py` | Webhook straight into INCIDENTS and into Keep, read-only token for HolmesGPT and the 1-minute sync, ready media type |
 | Unusual logs | [unusual-logs.md](modules/unusual-logs.md) | inside `portal` | Drain3 log kinds per device; new kind, surge, stopped kind, silent source; no AI |
 | Memory of earlier cases | [memory.md](modules/memory.md) | inside `portal` | Stars and notes on AI reports become hints for the next alert of the same kind or meaning |
@@ -45,7 +45,6 @@ portal, see [CODE_MAP.md](CODE_MAP.md), which is generated from the code.
 | NetBox | [netbox.md](modules/netbox.md) | `netbox`, `netbox-worker` or external | Source of truth for devices and IPs (optional; read-only for HolmesGPT) |
 | Reports | [superset.md](modules/superset.md) | `superset`, `superset-init` | Dashboards over ClickHouse (MTTR, AI reports, logs), read-only |
 | LLM tunnel | [llm-tunnel.md](modules/llm-tunnel.md) | `llm-tunnel` (optional) | AI server at another site with no route: it connects out to Hydra (chisel, pinned key, one-port account) |
-| Helpdesk | [zammad.md](modules/zammad.md) | `zammad-*` (optional) + `zammad_tickets.py` | Zammad for NOC, L1–L3 and customers: one ticket per incident, the AI analysis as an internal note, SLAs |
 | Operations | [operations.md](modules/operations.md) | `install.sh`, `hydra`, `backup.sh`, `diag.sh`, `testlinks.sh` | Install, update, status, backup/restore, diagnostics, `hydra paste` |
 | Tests | [tests.md](modules/tests.md) | `tests/` | `hydra selftest`: static, security, logic, load test, UI, integration, golden, browser |
 | Load test | [loadtest.md](modules/loadtest.md) | `loadtest` (profile, one-shot) | Test Zabbix only: 1200 test hosts, random incidents and syslog, report |
@@ -81,7 +80,7 @@ Direction = who opens the connection. Everything not in this table does not happ
 |---|---|---|---|---|
 | Browser | Traefik | HTTPS 443 | — | every page |
 | Traefik | Authelia | HTTP 9091, forward-auth | — | "is this request signed in, which groups?" |
-| Traefik | portal, keep-ui, netbox, superset, zammad-nginx | HTTP | identity headers from Authelia | the pages |
+| Traefik | portal, keep-ui, netbox, superset | HTTP | identity headers from Authelia | the pages |
 | Zabbix | Traefik → keep-api | HTTPS 443 `/alerts/event/zabbix` | Zabbix IP allowlist + `X-API-KEY` | alert webhook |
 | Authelia | Active Directory | LDAPS 636 (or StartTLS) | service account | sign-in, groups |
 | Authelia | postgres, redis | TCP | passwords | 2FA phones, sessions |
@@ -97,10 +96,8 @@ Direction = who opens the connection. Everything not in this table does not happ
 | portal | Zabbix | HTTPS `api_jsonrpc.php` | `zabbix_api_token` (`*.get` only) | sync of missed problems, skill facts, status |
 | portal | Keep | HTTP `/alerts/event/zabbix` | `keep_zabbix_api_key` | the sync sends Keep what the webhook missed |
 | portal | embedding model | HTTP | — | vectors for the memory |
-| portal | zammad-nginx *(optional)* | HTTP 8080 `/api/v1/` | `hydra@<domain>` + `zammad_hydra_password` | tickets, notes, customer emails |
 | holmes, portal | llm-tunnel *(optional)* | HTTP 18000 `/v1` | `llm_api_key` (if the AI server wants one) | the model of the AI server at another site |
 | AI server (other site) | llm-tunnel *(optional)* | TCP `LLM_TUNNEL_PORT` (in, through Hydra's firewall) | pinned server key + `llm_tunnel_users` | the encrypted tunnel; may open only `0.0.0.0:18000` |
-| zammad-* *(optional)* | postgres, redis, SMTP / IMAP | TCP | `pg_zammad_password`, `redis_password`, mail account | Zammad's state and mail |
 | portal | cloud LLM *(test only)* | HTTPS | `ai_cloud_key` | the cloud AI relay forwards HolmesGPT's calls |
 | portal | every component | HTTP / TCP probes | — | the map and the tiles (read-only) |
 | holmes | LLM (AI server / `llm` / portal relay) | OpenAI API `/v1` | `llm_api_key` / `holmes_api_key` (relay) | the model |
@@ -120,8 +117,8 @@ Direction = who opens the connection. Everything not in this table does not happ
 
 | Network | Way out? | Who is on it | Why |
 |---|---|---|---|
-| `hydra_edge` | yes | traefik, authelia, portal, keep-api, keep-ui, holmes, netbox, superset, vector, Zammad's app parts | the web services and their outgoing calls (Zabbix, AD, AI server, Storage server, SMTP) |
-| `hydra_internal` | **no** | postgres, redis, authelia, keep-api, netbox, superset, Zammad (with its search and cache) | application databases |
+| `hydra_edge` | yes | traefik, authelia, portal, keep-api, keep-ui, holmes, netbox, superset, vector | the web services and their outgoing calls (Zabbix, AD, AI server, Storage server, SMTP) |
+| `hydra_internal` | **no** | postgres, redis, authelia, keep-api, netbox, superset | application databases |
 | `hydra_data` | **no** | portal, holmes, vector, superset, local `clickhouse`, local `llm` | local ClickHouse and local model, never reachable from outside |
 | `hydra_loadtest` | yes | loadtest *(only while it runs)* | the test Zabbix and Hydra's syslog port, nothing else |
 
@@ -145,12 +142,11 @@ center's own networks (see TROUBLESHOOTING "Hosts in 172.17–172.31 are unreach
 | `loadtest_zabbix_token` *(test only)* | loadtest |
 | `netbox_ro_token` | holmes |
 | `kubeconfig` | holmes |
-| `smtp_password` | keep-api, portal, zammad-hydra-setup |
-| `zammad_admin_password`, `zammad_hydra_password` *(optional)* | zammad-hydra-setup; `zammad_hydra_password` also portal |
+| `smtp_password` | keep-api, portal |
 | `llm_tunnel_key`, `llm_tunnel_users` *(optional)* | llm-tunnel |
 | `ldap_bind_password`, `authelia_*`, `pg_authelia_password` | authelia |
 | `pg_*_password`, `pg_superuser_password` | postgres and the one application each |
-| `redis_password` | redis, authelia, netbox, superset, Zammad |
+| `redis_password` | redis, authelia, netbox, superset |
 | `netbox_secret_key`, `netbox_api_token_pepper` | netbox, netbox-worker |
 | `superset_secret_key` | superset, superset-init |
 

@@ -27,7 +27,6 @@ STATIC_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "static")
 
 ENV = os.environ.get
 DOMAIN = ENV("HYDRA_DOMAIN", "hydra.local")
-MODULES = {m.strip() for m in ENV("HYDRA_MODULES", "").split(",") if m.strip()}
 K8S_ENABLED = ENV("K8S_ENABLED", "false").lower() == "true"
 NETBOX_MODE = ENV("NETBOX_MODE", "local")
 AI_MODE = ENV("AI_MODE", "external")          # external = AI server, local = container

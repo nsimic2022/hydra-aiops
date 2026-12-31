@@ -51,7 +51,6 @@ async function runCommand(cmd, id) {
     L.push("", `No AI analysis saved for this event yet. Start one with \`an ${d.id}\`.`);
   }
   if (d.zabbix_url && d.trigger) L.push("", `Zabbix: ${d.zabbix_url.replace(/\/+$/, "")}/tr_events.php?triggerid=${d.trigger}&eventid=${d.id}`);
-  if (d.ticket) L.push("", `Ticket: #${d.ticket.number} — ${d.ticket.url}`);
   return L.join("\n");
 }
 

@@ -28,11 +28,10 @@ see **[CONFIGURATION.md](CONFIGURATION.md)**, and for diagrams and flows
 12. [Option 3 — health check](#12-option-3--health-check)
 13. [Option 4 — NetBox token and Zabbix webhook](#13-option-4--netbox-token-and-zabbix-webhook)
 14. [Portal — the home page](#14-portal--the-home-page)
-15. [Optional: first steps in Zammad](#15-optional-first-steps-in-zammad)
-16. [End-to-end test](#16-end-to-end-test)
-17. [Isolation (going offline)](#17-isolation-going-offline)
-18. [Moving, reinstalling, upgrading, backup](#18-moving-reinstalling-upgrading-backup)
-19. [Uninstalling](#19-uninstalling)
+15. [End-to-end test](#15-end-to-end-test)
+16. [Isolation (going offline)](#16-isolation-going-offline)
+17. [Moving, reinstalling, upgrading, backup](#17-moving-reinstalling-upgrading-backup)
+18. [Uninstalling](#18-uninstalling)
 
 ---
 
@@ -67,20 +66,19 @@ them to be finished, but option 3 reports everything that is missing.
 
 ### Hydra server
 
-| | Minimum | Recommended | With Zammad |
-|---|---|---|---|
-| CPU | 4 vCPU | 8 vCPU | 10 vCPU |
-| RAM | 16 GB | 32 GB | 32 GB (24 GB at least) |
-| Disk | 120 GB SSD | 200 GB SSD | 200 GB SSD |
-| Architecture | x86_64 or arm64 | x86_64 | x86_64 or arm64 |
+| | Minimum | Recommended |
+|---|---|---|
+| CPU | 4 vCPU | 8 vCPU |
+| RAM | 16 GB | 32 GB |
+| Disk | 120 GB SSD | 200 GB SSD |
+| Architecture | x86_64 or arm64 | x86_64 |
 
 - Linux: Ubuntu 22.04/24.04, Debian 12, RHEL/Rocky/Alma 9.
 - **Docker Engine 24+** and **Docker Compose v2.24+** (`docker compose version`).
 - Tools: `git`, `curl`, `openssl`, `tar`, `gzip`, `sha256sum` (present on all listed systems).
 - While the server is online: access to Docker Hub, GitHub and us-central1-docker.pkg.dev
   (Keep images); for a local LLM also Hugging Face (vLLM) or registry.ollama.ai (Ollama).
-- The offline bundle is 6–10 GB without optional modules, about 2 GB more with Zammad,
-  about 10 GB more with the vLLM image. Models are separate, in `models/` (Qwen3.6-35B-A3B for vLLM:
+- The offline bundle is 6–10 GB, about 10 GB more with the vLLM image. Models are separate, in `models/` (Qwen3.6-35B-A3B for vLLM:
   ~70 GB; qwen3.5:4b for local Ollama: ~3.4 GB).
 - Free disk space: at least 10 GB at all times (`hydra diag` checks it). Backups go to
   `/var/backups/hydra` by default.
@@ -247,7 +245,7 @@ One wildcard record is simplest:
 ```
 
 Or one by one: `portal`, `auth`, `keep`, `keep-api`, `superset`, `netbox` (if it is
-local), `zammad` (if the module is enabled).
+local).
 
 ### 4.3 Certificates
 Two possibilities:
@@ -536,7 +534,6 @@ If the model for a local LLM is not in `models/`, the script downloads it before
 |---|---|---|
 | Where does PostgreSQL run? | container / existing DB server | external: the script creates `out/postgres_external_init.sql` |
 | Which NetBox? | new container / existing | existing: URL + certificate verification; the script tests the API right away |
-| Add Zammad? | Yes / No | the helpdesk: Compose profile `zammad` and the `zammad.` route (needs ~6 GB RAM more) |
 | Kubernetes read-only? | Yes / No | path to the kubeconfig (chapter 6.3) |
 
 ### What if something does not exist yet
@@ -581,8 +578,7 @@ the Zabbix token and AD password are not asked if that system was skipped):
    - local: starts the container, waits for it and applies `out/clickhouse_init.sql` itself;
    - Storage server: checks the accounts. If they do not exist, it shows the commands from chapter 11
      and asks whether to continue (Vector keeps logs in its buffer until the database is ready).
-8. `docker compose up -d --pull never`. With a local PostgreSQL, if Zammad was added later,
-   it creates its database.
+8. `docker compose up -d --pull never`.
 9. Installs the `hydra` command and the nightly backup (`/etc/cron.d/hydra-backup`).
 
 The first start takes 2–4 minutes (database migrations for Keep, NetBox, Superset). A local
@@ -605,19 +601,18 @@ When it is needed:
 If the server was online during option 1, the images are already downloaded, so the bundle only
 packs what exists. Steps:
 
-1. **Optional modules:** the question "Add Zammad?".
-2. **Local components:** "Include the ClickHouse container?" and "Local LLM?" (no / vLLM / Ollama).
+1. **Local components:** "Include the ClickHouse container?" and "Local LLM?" (no / vLLM / Ollama).
    Only the images of what is chosen are downloaded.
-3. **Docker images:** all images from `versions.env`, each with its own progress line.
-4. **Superset image:** built locally with the ClickHouse and PostgreSQL drivers.
-5. **Model for a local LLM** (only if chosen):
+2. **Docker images:** all images from `versions.env`, each with its own progress line.
+3. **Superset image:** built locally with the ClickHouse and PostgreSQL drivers.
+4. **Model for a local LLM** (only if chosen):
    - vLLM: Hugging Face name (default `Qwen/Qwen3.6-35B-A3B`) → `models/hf/Qwen3.6-35B-A3B/`;
    - Ollama: model tag (default `qwen3.5:4b`, ~3.4 GB) → `models/ollama/`.
    Both tools show their own progress line. Models do not go into the `.tar.gz`: they stay in
    `models/` and are moved together with the folder.
-6. **gum TUI** for x86_64 and arm64 → `tools/`.
-7. **Packing:** `offline-bundle/hydra-aiops-images.tar.gz` + `.sha256` +
-   `images.txt` + `modules.txt` + `local.txt`.
+5. **gum TUI** for x86_64 and arm64 → `tools/`.
+6. **Packing:** `offline-bundle/hydra-aiops-images.tar.gz` + `.sha256` +
+   `images.txt` + `local.txt`.
 
 It takes 15–40 minutes depending on the internet speed (longer with the vLLM model). If
 downloading an image fails, its line turns red with the reason below it.
@@ -751,7 +746,7 @@ see TROUBLESHOOTING.md §31.
 | Severity tiles | number of active problems per Zabbix severity (Disaster, High, Average, Warning, Information, Not classified); clicking one filters INCIDENTS, clicking again shows all |
 | INCIDENTS | current incidents with Zabbix severities and colors, repeats in the last 30 days, and the HolmesGPT analysis of each; rate each analysis with 1–5 stars |
 | INVESTIGATION | questions to HolmesGPT (e.g. "Why is switch X Gi1/0/24 down?") with live steps, follow-up questions, FAST/DEEP mode and a STOP button; skills list |
-| WEB | cards for Keep, NetBox, Superset, Zabbix and (if enabled) Zammad |
+| WEB | cards for Keep, NetBox, Superset and Zabbix |
 | PIPELINE | the system map: each tile is a component with a status light; dots move only on real events |
 | SETTINGS | administrators only: all settings (read-only), Zabbix media type download, backups, theme |
 
@@ -764,25 +759,7 @@ How it works and how to change it: [CONFIGURATION.md → Portal](CONFIGURATION.m
 
 ---
 
-## 15. Optional: first steps in Zammad
-
-1. Open `https://zammad.hydra.example.lan` (Hydra sign-in first), then sign in as
-   `admin@hydra.example.lan`; the password: `sudo cat secrets/zammad_admin_password; echo`.
-2. *Settings → Integrations → LDAP*: connect Active Directory, or create the agents; put them in the
-   groups **NOC**, **L1**, **L2**, **L3** (prepared by Hydra).
-3. *Organizations*: one per customer, with **Contract** and **Customer gets AI summary**; add the
-   customer's contact person as a user of the organization.
-4. In Zabbix give the customer's hosts the tag `customer=<organization name>` (and `team=L2` etc. if a
-   group other than NOC should get the tickets).
-5. *Channels → Email*: the NOC mailbox, so customers can reply to the ticket emails.
-6. Raise a test High problem in Zabbix: a ticket appears in the overview **Hydra incidents** within
-   seconds, the AI analysis follows as an internal note.
-
-Details: [modules/zammad.md](modules/zammad.md).
-
----
-
-## 16. End-to-end test
+## 15. End-to-end test
 
 Quick: `hydra test` (a coded log → database → HolmesGPT) and `hydra test links`.
 
@@ -822,9 +799,9 @@ If the email "AI analysis FAILED" arrives, the AI server or a data source was no
 
 ---
 
-## 17. Isolation (going offline)
+## 16. Isolation (going offline)
 
-When option 3 passes without errors and the test from chapter 16 succeeds:
+When option 3 passes without errors and the test from chapter 15 succeeds:
 1. **Option 2**: make the offline bundle (while the server is still online).
 2. Make a backup (`hydra backup`) and keep the whole folder `/opt/hydra/` (with `offline-bundle/`,
    `tools/`, `models/`) plus the backup in a safe place. That is the complete recovery package.
@@ -834,7 +811,7 @@ When option 3 passes without errors and the test from chapter 16 succeeds:
 
 ---
 
-## 18. Moving, reinstalling, upgrading, backup
+## 17. Moving, reinstalling, upgrading, backup
 
 ### Moving to a new machine
 1. On the old machine: option 2 (if the bundle is not current), then `hydra backup`.
@@ -859,8 +836,8 @@ list: `hydra backup list`; restore: `hydra restore <file>`. Settings: `BACKUP_*`
 | What | In the backup |
 |---|---|
 | Secrets, settings, certificates | `secrets/`, `.env`, `certs/`, `runtime/` |
-| PostgreSQL (Keep, NetBox, Superset, Authelia incl. 2FA phones, Zammad) | `pg_dumpall` |
-| NetBox files, Keep state, Zammad attachments | small Docker volumes |
+| PostgreSQL (Keep, NetBox, Superset, Authelia incl. 2FA phones) | `pg_dumpall` |
+| NetBox files, Keep state | small Docker volumes |
 | Local ClickHouse | AI reports, alert history, ratings, log sources (`hydra.logs` only with `BACKUP_CLICKHOUSE_LOGS=true`) |
 | ClickHouse on a Storage server | **not included** — `clickhouse-backup` or a disk snapshot there |
 | Local LLM models | **not included** — `models/` (can also be downloaded again while online) |
@@ -870,12 +847,12 @@ to a second place (another disk or server).
 
 ---
 
-## 19. Uninstalling
+## 18. Uninstalling
 
 ```bash
-sudo docker compose --profile localdb --profile localnetbox --profile zammad down
+sudo docker compose --profile localdb --profile localnetbox down
 # Also delete the data (IRREVERSIBLE):
-sudo docker compose --profile localdb --profile localnetbox --profile zammad down -v
+sudo docker compose --profile localdb --profile localnetbox down -v
 sudo rm -f /etc/cron.d/hydra-backup /usr/local/bin/hydra
 ```
 

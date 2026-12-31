@@ -63,8 +63,7 @@ The LLM never opens a connection to anything. The AI server only receives connec
 
 A small model on CPU needs minutes per step, because every step reads the whole question again (about 9000
 tokens of HolmesGPT's own guidelines, skill catalog and tool descriptions, before any alert data). For load
-tests and demos, `hydra ai light on` keeps the **whole flow** (alert → INCIDENTS → AI → report, email,
-ticket) and makes only the analysis short:
+tests and demos, `hydra ai light on` keeps the **whole flow** (alert → INCIDENTS → AI → report, email) and makes only the analysis short:
 
 | | Full (default) | Light (`AI_LIGHT=on`) |
 |---|---|---|

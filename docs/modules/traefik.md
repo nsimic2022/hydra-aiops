@@ -8,7 +8,7 @@ Traefik is the only way into Hydra from the network for web traffic:
 
 * It terminates **TLS** on 443 and redirects 80 to 443.
 * It **routes** by host name: `portal.`, `auth.`, `keep.`, `keep-api.`, `superset.`, and optionally `netbox.`
-  and `zammad.` under `HYDRA_DOMAIN`.
+  under `HYDRA_DOMAIN`.
 * It asks **Authelia** for every page whether the user is signed in, and passes on the user and groups
   (forward-auth).
 * It **removes identity headers** (`Remote-*`) that a client sends, so nobody can pretend to be someone else.
@@ -32,7 +32,7 @@ Traefik is the only way into Hydra from the network for web traffic:
 | in | browsers | HTTPS 443 (80 → redirect) |
 | in | Zabbix | HTTPS 443, `keep-api.<domain>/alerts/event/zabbix` |
 | out | Authelia | `http://authelia:9091/api/authz/forward-auth-session` |
-| out | portal, keep-ui, keep-api, netbox, superset, zammad-nginx | plain HTTP on internal Docker networks |
+| out | portal, keep-ui, keep-api, netbox, superset | plain HTTP on internal Docker networks |
 
 ## Rules
 
@@ -51,7 +51,7 @@ Traefik is the only way into Hydra from the network for web traffic:
 
 ## Configuration
 
-`HYDRA_DOMAIN`, `ZABBIX_SOURCE_CIDRS`, `NETBOX_MODE`, `HYDRA_MODULES` (the Zammad route), the certificate
+`HYDRA_DOMAIN`, `ZABBIX_SOURCE_CIDRS`, `NETBOX_MODE`, the certificate
 in `certs/` ([CONFIGURATION.md](../CONFIGURATION.md#7-traefik-entry-tls)).
 
 ## Maintenance

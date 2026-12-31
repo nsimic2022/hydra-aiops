@@ -416,7 +416,7 @@ class SettingsAreDocumented(unittest.TestCase):
         internal = {n for n in names if re.search(rf"(?m)^\s+-?\s*{n}[:=]", compose)} | {
             "HYDRA_USERS_FILE", "HYDRA_ZABBIX_SCRIPT", "HYDRA_BACKUP_STATUS", "PORTAL_DATA_DIR", "SKILLS_DIR", "SKILLS_DATA_DIR", "HYDRA_SKILLS_DATA",
             # addresses between containers with correct defaults (only for development overrides)
-            "HOLMES_URL", "KEEP_API_URL", "VECTOR_REPORTS_URL", "VECTOR_EVENTS_URL", "ZAMMAD_URL", "HYDRA_KEEP_WORKFLOWS"}
+            "HOLMES_URL", "KEEP_API_URL", "VECTOR_REPORTS_URL", "VECTOR_EVENTS_URL", "HYDRA_KEEP_WORKFLOWS"}
         missing = sorted(n for n in names if n not in docs and n not in internal)
         self.assertEqual(missing, [], "not documented: " + ", ".join(missing))
 
@@ -451,7 +451,7 @@ esac
             os.makedirs(f"{t}/bin"); os.makedirs(f"{t}/h/secrets"); os.makedirs(f"{t}/b")
             for d in ("runtime/rundeck", "runtime/stackstorm", "runtime/keep"):
                 os.makedirs(f"{t}/h/{d}")
-            for f in ("pg_rundeck_password", "st2_admin_password", "zammad_admin_password", "holmes_api_key"):
+            for f in ("pg_rundeck_password", "st2_admin_password", "llm_tunnel_key", "holmes_api_key"):
                 open(f"{t}/h/secrets/{f}", "w").close()
             with open(f"{t}/bin/docker", "w") as fh:
                 fh.write(self.FAKE_DOCKER)
@@ -473,7 +473,59 @@ esac
             self.assertNotIn("docker volume rm hydra-aiops_stackstorm_ssh", deleted, "a volume of another project stays")
             self.assertNotIn("docker network rm hydra_rundeck", deleted, "a network of another project stays")
             self.assertEqual(sorted(os.listdir(f"{t}/h/runtime")), ["keep"])
-            self.assertEqual(sorted(os.listdir(f"{t}/h/secrets")), ["holmes_api_key", "zammad_admin_password"])
+            self.assertEqual(sorted(os.listdir(f"{t}/h/secrets")), ["holmes_api_key", "llm_tunnel_key"])
+
+
+class RetiredZammadCleanup(unittest.TestCase):
+    """The one-time cleanup of Zammad (install.sh): archive first, then only what is provably Hydra's."""
+
+    FAKE_DOCKER = r'''#!/bin/bash
+echo "docker $*" >> "$CALLS"
+case "$1 $2" in
+  "volume inspect") v="${@: -1}"; case "$v" in hydra-aiops_zammad_storage) echo "hydra-aiops/zammad_storage";; hydra-aiops_zammad_es) echo "other/zammad_es";; *) exit 1;; esac ;;
+  "compose --env-file") shift 3; case "$*" in *"SELECT 1 FROM pg_database"*) echo 1;; *pg_dump*) echo "-- dump";; *) :;; esac ;;
+  "run --rm") out=$(printf '%s\n' "$@" | grep ':/out$' | cut -d: -f1); echo tar > "$out/volumes.tar.gz" ;;
+  "image inspect") case "${@: -1}" in ghcr.io/zammad/zammad:7.3.1-0066) exit 0;; *) exit 1;; esac ;;
+  *) : ;;
+esac
+'''
+
+    def test_archive_first_and_only_hydras(self):
+        import shutil
+        if not shutil.which("bash"):
+            self.skipTest("bash not available")
+        fn = re.search(r"(?ms)^retire_zammad_leftovers\(\) \{.*?^\}", read("install.sh")).group(0)
+        with tempfile.TemporaryDirectory() as t:
+            for d in ("bin", "h/secrets", "b", "sysctl"):
+                os.makedirs(f"{t}/{d}")
+            for f in ("pg_zammad_password", "zammad_admin_password", "zammad_hydra_password", "holmes_api_key"):
+                open(f"{t}/h/secrets/{f}", "w").close()
+            with open(f"{t}/sysctl/99-hydra-zammad.conf", "w") as fh:
+                fh.write("vm.max_map_count=262144\n")
+            with open(f"{t}/sysctl/99-other.conf", "w") as fh:
+                fh.write("vm.max_map_count=262144\n")
+            with open(f"{t}/bin/docker", "w") as fh:
+                fh.write(self.FAKE_DOCKER)
+            os.chmod(f"{t}/bin/docker", 0o755)
+            script = ('ok(){ echo "OK $*"; }; warn(){ echo "WARN $*"; }; info(){ :; }\n'
+                      f'env_get(){{ case "$1" in BACKUP_DIR) echo {t}/b;; *) echo "${{2:-}}";; esac; }}\n'
+                      f'SECRETS_DIR={t}/h/secrets; ENV_FILE={t}/h/.env; PG_LOCAL=true; SYSCTL_DIR={t}/sysctl\n'
+                      + fn + "\nretire_zammad_leftovers\n")
+            env = dict(os.environ, PATH=f"{t}/bin:" + os.environ.get("PATH", ""), CALLS=f"{t}/calls.log")
+            out = subprocess.run(["bash", "-c", script], capture_output=True, text=True, env=env, timeout=60)
+            self.assertEqual(out.returncode, 0, out.stderr)
+            calls = open(f"{t}/calls.log").read().splitlines()
+            deleted = [c for c in calls if " rm " in f" {c} " or "DROP" in c or "FLUSHDB" in c]
+            first_delete = min(i for i, c in enumerate(calls) if c in deleted)
+            first_archive = min(i for i, c in enumerate(calls) if " run --rm " in c or "pg_dump" in c)
+            self.assertLess(first_archive, first_delete, "the archive is written before anything is deleted")
+            self.assertTrue(any(n.startswith("retired-zammad-") for n in os.listdir(f"{t}/b")))
+            self.assertIn("docker volume rm hydra-aiops_zammad_storage", deleted)
+            self.assertNotIn("docker volume rm hydra-aiops_zammad_es", deleted, "a volume of another project stays")
+            self.assertIn("docker image rm ghcr.io/zammad/zammad:7.3.1-0066", deleted)
+            self.assertTrue(any("redis-cli -n 5 FLUSHDB" in c for c in deleted))
+            self.assertEqual(os.listdir(f"{t}/h/secrets"), ["holmes_api_key"])
+            self.assertEqual(os.listdir(f"{t}/sysctl"), ["99-other.conf"])
 
 
 class HelpCoversEveryCommand(unittest.TestCase):

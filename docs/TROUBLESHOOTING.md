@@ -53,7 +53,7 @@ If the server console has no copy/paste, connect over SSH from a machine that ha
 4. ["Start failed" — a container does not run](#4-start-failed--a-container-does-not-run)
 5. [Authelia keeps restarting](#5-authelia-keeps-restarting)
 6. [NetBox "unhealthy" / netbox-worker does not start](#6-netbox-unhealthy--netbox-worker-does-not-start)
-7. [Option 3 reports an error for `superset-init` or `zammad-init`](#7-option-3-reports-an-error-for-superset-init-or-zammad-init)
+7. [Option 3 reports an error for `superset-init`](#7-option-3-reports-an-error-for-superset-init)
 
 **Access and sign-in**
 
@@ -67,7 +67,7 @@ If the server console has no copy/paste, connect over SSH from a machine that ha
 
 **Tools**
 
-15. [Rundeck and StackStorm are gone after an update](#15-rundeck-and-stackstorm-are-gone-after-an-update)
+15. [Rundeck, StackStorm and Zammad are gone after an update](#15-rundeck-stackstorm-and-zammad-are-gone-after-an-update)
 16. [Superset: error 500](#16-superset-error-500)
 17. [Keep: "API server not available"](#17-keep-api-server-not-available)
 18. [HolmesGPT, LLM, Vector, ClickHouse do not open a web page](#18-holmesgpt-llm-vector-clickhouse-do-not-open-a-web-page)
@@ -145,7 +145,7 @@ If the server console has no copy/paste, connect over SSH from a machine that ha
 (e.g. `clickhouse-server`), followed by "Unexpected error at line …".
 
 **Cause:** the offline bundle (option 2) was made before a component was chosen (local
-ClickHouse, local LLM, Zammad), so its images are not in the bundle.
+ClickHouse, local LLM), so its images are not in the bundle.
 
 **Fix:**
 - The current installer downloads images missing from the bundle itself, if the server has
@@ -229,15 +229,15 @@ NetBox gets up to 15 minutes for its first start. If it is still not `healthy`, 
 `hydra errors netbox`. The most common cause is the database (password, or an external DB server
 that is not reachable).
 
-### 7. Option 3 reports an error for `superset-init` or `zammad-init`
+### 7. Option 3 reports an error for `superset-init`
 
-This is **not an error**. These containers (and `keep-state-init`, `zammad-hydra-setup`) do one job
-(Superset preparation, Zammad's database and starter settings, permissions on the Keep folder) and
+This is **not an error**. These containers (`superset-init`, `keep-state-init`) do one job
+(Superset preparation, permissions on the Keep folder) and
 exit with code 0. Option 3 shows them
 as "finished". It is a real error only if the code is not 0:
 
 ```bash
-sudo docker compose ps -a --format '{{.Service}} {{.State}} {{.ExitCode}}' | grep -E 'superset-init|keep-state-init|zammad-init|zammad-hydra-setup'
+sudo docker compose ps -a --format '{{.Service}} {{.State}} {{.ExitCode}}' | grep -E 'superset-init|keep-state-init'
 ```
 
 ---
@@ -277,7 +277,7 @@ On the machine with the browser add one line (with your IP and domain):
 
 - Linux / Mac:
   ```bash
-  echo "<HYDRA-SERVER-IP>  portal.hydra.example.lan auth.hydra.example.lan keep.hydra.example.lan keep-api.hydra.example.lan superset.hydra.example.lan netbox.hydra.example.lan zammad.hydra.example.lan" | sudo tee -a /etc/hosts
+  echo "<HYDRA-SERVER-IP>  portal.hydra.example.lan auth.hydra.example.lan keep.hydra.example.lan keep-api.hydra.example.lan superset.hydra.example.lan netbox.hydra.example.lan" | sudo tee -a /etc/hosts
   ```
 - Windows: Notepad **as administrator** → `C:\Windows\System32\drivers\etc\hosts` →
   the same line at the end → save.
@@ -317,7 +317,6 @@ The certificate is issued by Hydra's own CA, which the browser does not know.
 |---|---|---|
 | AD not connected (skipped) | `admin` (or `HYDRA_ADMIN_USER` from `.env`) | `sudo cat /opt/hydra/secrets/authelia_local_admin_password; echo` |
 | AD connected | your AD account (sAMAccountName) | your AD password |
-| Zammad (second sign-in, admin) | `admin@<HYDRA_DOMAIN>` | `sudo cat /opt/hydra/secrets/zammad_admin_password; echo` |
 
 **Option 4** (`hydra setup`) shows the same.
 
@@ -361,15 +360,19 @@ delete the file and run option 1, which creates a new random one.
 
 ## Tools
 
-### 15. Rundeck and StackStorm are gone after an update
+### 15. Rundeck, StackStorm and Zammad are gone after an update
 
-Hydra collects alerts, analyses them and tells the responsible people; people fix. Since 2.0 it has
-no automation tools any more. The first `hydra update` (or option 1) after that change:
+Hydra collects alerts, analyses them and emails the responsible people; people fix and track the work
+in their own tools. Since 2.0 it has no automation tools and no helpdesk any more. The first
+`hydra update` (or option 1) after that change:
 
-* takes `rundeck` and `stackstorm` out of `HYDRA_MODULES` / `COMPOSE_PROFILES` and stops their containers;
-* saves their data once as `retired-rundeck-stackstorm-<date>.tar.gz` in `BACKUP_DIR` (only if there was any);
-* deletes their volumes, the PostgreSQL database and account `rundeck`, their Docker networks and images,
-  `runtime/rundeck/`, `runtime/stackstorm/` and their secrets — only items with Hydra's exact names.
+* takes `rundeck`, `stackstorm` and `zammad` out of `COMPOSE_PROFILES`, deletes `HYDRA_MODULES` and the
+  `ZAMMAD_*` settings from `.env` (with their comment lines) and stops their containers;
+* saves their data once in `BACKUP_DIR` (only if there was any): `retired-rundeck-stackstorm-<date>.tar.gz`
+  and `retired-zammad-<date>.tar.gz` (the `zammad` database with all tickets, and its attachments);
+* deletes their volumes, the PostgreSQL databases and accounts `rundeck` and `zammad`, Redis database 5
+  (Zammad's), their Docker networks and images, `runtime/rundeck/`, `runtime/stackstorm/`, their secrets
+  and `/etc/sysctl.d/99-hydra-zammad.conf` — only items with Hydra's exact names.
 
 Every deleted item is printed. Delete the archive when you no longer need it.
 
@@ -716,11 +719,11 @@ the server still has the **old** version of the `hydra` command. First `hydra up
 
 ### 38. (no longer used)
 
-This item was about StackStorm, which is no longer part of Hydra (see [15](#15-rundeck-and-stackstorm-are-gone-after-an-update)).
+This item was about StackStorm, which is no longer part of Hydra (see [15](#15-rundeck-stackstorm-and-zammad-are-gone-after-an-update)).
 
 ### 39. (no longer used)
 
-This item was about StackStorm, which is no longer part of Hydra (see [15](#15-rundeck-and-stackstorm-are-gone-after-an-update)).
+This item was about StackStorm, which is no longer part of Hydra (see [15](#15-rundeck-stackstorm-and-zammad-are-gone-after-an-update)).
 
 ### 40. Settings shows only "General"
 
@@ -767,7 +770,7 @@ hydra backup list          # list (newest first)
 hydra restore <file>       # restore: asks first, backs up the CURRENT state, stops Hydra briefly
 ```
 It contains: `.env`, `secrets/`, `certs/`, `runtime/`, PostgreSQL (Keep, NetBox, Authelia with the
-2FA phones, Superset, Zammad), small Docker volumes (Keep keys, NetBox files, Zammad attachments)
+2FA phones, Superset), small Docker volumes (Keep keys, NetBox files)
 and the local ClickHouse without the logs table
 (`BACKUP_CLICKHOUSE_LOGS=true` to include it). Folder: `BACKUP_DIR` (default
 `/var/backups/hydra`, root only); the newest `BACKUP_KEEP` are kept. The state is shown in the
@@ -782,7 +785,7 @@ If an update says "Backup failed — the update continues": `hydra backup` shows
 
 ### 44. Two-factor sign-in: registering a phone, lost phone
 
-Enable it in `.env`: `HYDRA_2FA=admin` (Settings) or `all` (everything, Zammad too), then
+Enable it in `.env`: `HYDRA_2FA=admin` (Settings) or `all` (everything), then
 `hydra update`. It works without internet (Google/Microsoft Authenticator, FreeOTP…), but the
 server clock must be correct.
 
@@ -903,7 +906,6 @@ result size and time, how full the context is, and when HolmesGPT had to shorten
 - **SETTINGS tab is not shown** → only super admins see it. Sign in as the installation `admin` (or a user with the Super admin role).
 - **New user: "Incorrect username or password"** → wait 5 s (Authelia reloads users.yml) and type the password exactly as shown (copy it). Then: `hydra logs authelia | tail -20`.
 - **"users.yml is not writable"** on the Users page → `hydra update` (it sets the file owner), then try again.
-- **Zammad admin password lost** (or `secrets/zammad_admin_password` emptied) → `hydra zammad admin`, then `sudo cat secrets/zammad_admin_password; echo`.
 - **Forgot the admin password** → if it was changed in Settings → Users: `hydra admin-reset`, then `hydra update`. Then: `sudo cat /opt/hydra-aiops/secrets/authelia_local_admin_password; echo`. Portal users get a new one from **Reset** (Password column).
 
 ### 55. Inventory: import fails, or the AI does not know where the host is
@@ -1024,13 +1026,11 @@ the Hydra sign-in (Authelia), with the same user and password. No separate comma
 | The installation `admin` forgot the password set in the portal | `hydra admin-reset`, then `hydra update` |
 | A portal user forgot the password | Settings → Users → **Reset** (Password column) |
 | A lost phone for two-factor sign-in (2FA) | `hydra 2fa reset <user>`; registration code: `hydra 2fa code` |
-| The Zammad admin password is lost, or `secrets/zammad_admin_password` was emptied | `hydra zammad admin` |
 
 Show a password on the server (never paste it into a chat):
 
 ```bash
 sudo cat /opt/hydra-aiops/secrets/authelia_local_admin_password; echo
-sudo cat /opt/hydra-aiops/secrets/zammad_admin_password; echo
 ```
 
 **Keys and passwords you enter yourself:** the Zabbix token, the NetBox token, the LDAP bind password
@@ -1039,7 +1039,7 @@ and the SMTP (Gmail App Password) password. Enter them again with `hydra setup` 
 
 **Internal passwords: do not touch them.** These are the passwords of the databases, Redis, ClickHouse
 and Vector, and the keys between the services (`pg_*`, `ch_*`, `redis_password`, `vector_ingest_password`,
-`holmes_api_key`, `zammad_hydra_password`, …). `hydra update` never changes an existing one. If one is
+`holmes_api_key`, …). `hydra update` never changes an existing one. If one is
 deleted, `hydra update` creates a new one, **but the database still expects the old one**, and those
 services stop working. There is no simple command for this: the password must also be changed in the
 database itself ([CONFIGURATION.md §4](CONFIGURATION.md#4-secrets--all-secrets), "Generated DB password").

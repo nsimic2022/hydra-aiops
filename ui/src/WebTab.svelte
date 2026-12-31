@@ -4,7 +4,7 @@
   import { app } from "./lib/state.svelte.js";
   import { CARDS } from "./pipeline/nodes.js";
   let s = $derived(app.status);
-  let cards = $derived(CARDS.filter((c) => (!c.module || (s?.modules || []).includes(c.module)) && s?.urls?.[c.id]));
+  let cards = $derived(CARDS.filter((c) => s?.urls?.[c.id]));
   const dot = (st) => (["ok", "warn", "down"].includes(st) ? st : "");
 </script>
 

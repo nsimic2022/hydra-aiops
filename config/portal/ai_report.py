@@ -121,7 +121,7 @@ def build(args: list[str]) -> str:
     w(f"Made:    {utc(now)}")
     w(f"Period:  {period}")
     w(f"Model:   {ENV('AI_LLM_MODEL', '') or '?'}  ({ENV('AI_MODE', '?')} / {ENV('AI_ENGINE', '?')})")
-    w(f"AI mode: " + (f"LIGHT (test) — {light_steps()} model calls at most, Zabbix and ClickHouse only"
+    w("AI mode: " + (f"LIGHT (test) — {light_steps()} model calls at most, Zabbix and ClickHouse only"
                       if light_on() else f"full — up to {ENV('AI_MAX_STEPS', '30')} steps"))
     if rows is None:
         w("")

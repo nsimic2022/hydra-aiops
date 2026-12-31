@@ -12,14 +12,12 @@
 | `authelia` | authelia | registered 2FA devices (encrypted), sign-in history |
 | `netbox` | netbox | devices, IPs, cabling *(local NetBox only)* |
 | `superset` | superset | dashboards, charts, users |
-| `zammad` | Zammad | tickets, organizations, SLAs *(optional module)* |
 
 **Redis 7** holds only temporary data:
 
 - Authelia sessions;
 - the NetBox queue and cache;
 - the Superset cache;
-- Zammad's sessions and jobs (database 5, optional module; [zammad.md](zammad.md)).
 
 Hydra's own data (logs, reports, ratings) is **not** here. It is in ClickHouse ([clickhouse.md](clickhouse.md)).
 
@@ -31,7 +29,7 @@ Hydra's own data (logs, reports, ratings) is **not** here. It is in ClickHouse (
 | Networks | postgres and redis: `hydra_internal`. Both have no way out and no published port |
 | Files | `config/postgres/init/` (creates the databases and users at the first start) |
 | Data | volumes `pg_data`, `redis_data` |
-| Secrets | `pg_superuser_password`, `pg_keep_password`, `pg_authelia_password`, `pg_netbox_password`, `pg_superset_password`, `pg_zammad_password`, `redis_password` |
+| Secrets | `pg_superuser_password`, `pg_keep_password`, `pg_authelia_password`, `pg_netbox_password`, `pg_superset_password`, `redis_password` |
 | Option | PostgreSQL on a separate DB server (`install.sh` asks "Where does PostgreSQL run?"); Redis always stays local ([ARCHITECTURE.md](../ARCHITECTURE.md#5-option-postgresql-on-a-separate-server)) |
 
 ## How it talks to the rest
