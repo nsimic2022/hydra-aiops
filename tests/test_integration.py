@@ -122,6 +122,15 @@ class RealClickHouse(ClickHouseFixture, unittest.TestCase):
         self.assertIn("OOM killed sshd", f["last_analysis"]["conclusion"])
         self.assertEqual(sorted(h for h, _ in f["near"]), ["hy", "sw9"])
         self.assertEqual(f["other"], [("Disk /var 91% full", 1)])
+        # test and real never mix: a load test analysis is no memory for a real alert, and the reverse
+        self.sql("INSERT INTO hydra.ai_reports (alert_fingerprint, alert_name, alert_source, zabbix_event_id, host, severity,"
+                 " alert_started_at, ai_analysis, ai_model, created_at) VALUES "
+                 "('u3', 'Service sshd is not running', 'zabbix', '609', 'lt-linux-0001', 'high', now64(3), '## Summary\\nTest case.', 'm', now64(3) - 600)")
+        with mock.patch.dict(os.environ, {"AI_MEMORY_SEMANTIC": "off"}):
+            real = [c["event"] for c in server.similar_cases("608", "hx", "Service sshd is not running")]
+            test = [c["event"] for c in server.similar_cases("610", "lt-linux-0002", "Service sshd is not running")]
+        self.assertNotIn("609", real)
+        self.assertEqual(test, ["609"])
         # resolved in Zabbix: listed for RESOLVED_SHOW_MINUTES, with its AI report
         self.sql("INSERT INTO hydra.alert_events (event_time, alert_fingerprint, zabbix_event_id, zabbix_trigger_id, alert_name,"
                  " host, host_ip, severity, zabbix_severity, status, environment) VALUES"

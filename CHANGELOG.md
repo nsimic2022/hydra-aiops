@@ -3,8 +3,9 @@
 ## Unreleased
 
 **Load test clean**
-- `hydra loadtest clean` also deletes the test ratings and memory vectors, so test analyses never become
-  hints for real alerts (every analysis is a vector now).
+- `hydra loadtest clean` also deletes the test ratings and memory vectors (every analysis is a vector now).
+- Test and real never mix: real alerts never get load test cases as memory or as "other hosts at the same
+  time", even before the clean; test alerts get only test cases.
 
 **What the AI did, the same in every chat**
 - One view for the automatic analysis, re-analysis, chat and archive: a live pill while it works ("Reading

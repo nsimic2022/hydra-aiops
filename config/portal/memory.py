@@ -77,6 +77,7 @@ FROM
       AND replaceRegexpAll(lower(alert_name), '\\\\d+', '#') = replaceRegexpAll(lower({name:String}), '\\\\d+', '#')
       AND """ + _REAL_ANALYSIS + """
     GROUP BY zabbix_event_id
+    HAVING startsWith(lower(h), 'lt-') = {test:UInt8}
 ) AS r
 LEFT JOIN
 (
@@ -112,11 +113,16 @@ SELECT zabbix_event_id AS ev, argMax(host, updated_at) AS h, argMax(alert_name, 
 FROM hydra.case_vectors
 WHERE zabbix_event_id != {event:String} AND model = {model:String}
 GROUP BY zabbix_event_id
-HAVING length(v) = {dim:UInt32}
+HAVING length(v) = {dim:UInt32} AND startsWith(lower(h), 'lt-') = {test:UInt8}
 ORDER BY sim DESC
 LIMIT 12
 FORMAT JSON
 """
+
+
+def _is_test(host: str) -> bool:
+    """A load test host (lt-*): its alerts get only test cases as memory, real alerts never get test cases."""
+    return host.strip().lower().startswith("lt-")
 
 
 def semantic_rows(event: str, host: str, alert_name: str) -> list[dict[str, Any]]:
@@ -132,7 +138,8 @@ def semantic_rows(event: str, host: str, alert_name: str) -> list[dict[str, Any]
     if not vec:
         return []
     q = "[" + ",".join(f"{x:.6f}" for x in vec[0]) + "]"
-    rows = _ch_query(_SEMANTIC_SQL, {"q": q, "event": event or "-", "model": semantic.model(), "dim": len(vec[0])}) or []
+    rows = _ch_query(_SEMANTIC_SQL, {"q": q, "event": event or "-", "model": semantic.model(), "dim": len(vec[0]),
+                                     "test": int(_is_test(host))}) or []
     return [r for r in rows if float(r.get("sim") or 0) >= semantic.min_similarity()]
 
 
@@ -142,7 +149,8 @@ def similar_cases(event: str, host: str, alert_name: str) -> list[dict[str, Any]
     No rating is needed: a rating only tells the AI how far to trust a case."""
     if not memory_on() or not alert_name.strip():
         return []
-    rows = _ch_query(_MEMORY_SQL, {"days": MEMORY_DAYS, "event": event or "-", "name": alert_name[:500], "host": host[:255]}) or []
+    rows = _ch_query(_MEMORY_SQL, {"days": MEMORY_DAYS, "event": event or "-", "name": alert_name[:500], "host": host[:255],
+                                   "test": int(_is_test(host))}) or []
     good: list[dict[str, Any]] = []
     bad: list[dict[str, Any]] = []
     notes: list[dict[str, Any]] = []

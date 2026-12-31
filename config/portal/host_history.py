@@ -39,6 +39,7 @@ _NEAR_SQL = """
 SELECT host, any(alert_name) AS name, toUnixTimestamp(min(event_time)) AS at
 FROM hydra.alert_events
 WHERE status = 'firing' AND lower(host) != lower({host:String})
+  AND startsWith(lower(host), 'lt-') = startsWith(lower({host:String}), 'lt-')
   AND event_time BETWEEN fromUnixTimestamp({t:UInt32}) - INTERVAL 5 MINUTE AND fromUnixTimestamp({t:UInt32}) + INTERVAL 5 MINUTE
 GROUP BY host
 ORDER BY at

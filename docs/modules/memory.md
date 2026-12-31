@@ -51,6 +51,8 @@ Keep alert ─► portal: host_history.facts(event, host, name) (hydra_ro: alert
 
 ## Rules
 
+* **Test and real never mix:** a load test host (`lt-*`) gets only test cases and test neighbours; a real alert
+  never gets a test case, even before `hydra loadtest clean`.
 * **Every analysis counts**; ratings weigh it. Reports that are not analyses (load test "AI skipped", "closed in Zabbix
   first") are never used.
 * **The last rating wins** (`argMax` by time). A changed rating replaces the old vector.

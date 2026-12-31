@@ -42,8 +42,8 @@ Keep ──/internal/ask (API key)──► portal ──► HolmesGPT ──►
 | `ai_queue.py` | 222 | The AI queue: every HolmesGPT question (chat, Keep alert, test, Re-analyze) waits here for one of HOLMES_MAX_PARALLEL slots; it can always be stopped; the outcome per Zabbix event is remembered. | core | ai_report, holmes, http_app, incident_actions, zabbix_sync |
 | `holmes.py` | 541 | Talking to HolmesGPT: Keep alerts (one analysis per host at a time, reused for ALERT_DEDUP_MINUTES), the SSE stream turned into short JSON lines for the chat, live progress, and plain-words reasons when an analysis fails. | ai_queue, core, light_mode | http_app, incident_actions |
 | `light_mode.py` | 91 | Light AI mode for tests (AI_LIGHT=on, "hydra ai light on"): a short alert question with the light skill. | — | ai_report, checks, holmes, http_app, incident_actions |
-| `host_history.py` | 229 | History of a host: what Hydra already saw on it, for every alert question (full and light mode). | core | ai_report, http_app, incident_actions |
-| `memory.py` | 285 | Ratings and the memory of earlier cases: stars and notes go to hydra.ai_ratings; for a new alert the earlier analyses of the same kind (and, with vectors, of a similar meaning) become hints for the AI — every analysis, rated or not; a rating only says how far to trust it (correct, wrong, not rated). | core, inventory_api, semantic | http_app, incident_actions, server |
+| `host_history.py` | 230 | History of a host: what Hydra already saw on it, for every alert question (full and light mode). | core | ai_report, http_app, incident_actions |
+| `memory.py` | 293 | Ratings and the memory of earlier cases: stars and notes go to hydra.ai_ratings; for a new alert the earlier analyses of the same kind (and, with vectors, of a similar meaning) become hints for the AI — every analysis, rated or not; a rating only says how far to trust it (correct, wrong, not rated). | core, inventory_api, semantic | http_app, incident_actions, server |
 | `semantic.py` | 113 | Hydra AIOps — semantic memory: turns texts into vectors with a small embedding model. | — | http_app, memory |
 | `skills_api.py` | 123 | Rule-based skill choice: facts about an alert (Zabbix host groups, templates, tags, alert name, inventory) matched with the skill rules; the editor's files are turned into the active folder HolmesGPT reads. | inventory_api, skills_store, zabbix_sync | http_app, incident_actions, server, settings_api |
 | `skills_store.py` | 463 | Hydra AIOps — skill editor storage (Settings → Skills, super admins). | — | http_app, settings_api, skills_api |
@@ -344,6 +344,7 @@ Ratings and the memory of earlier cases: stars and notes go to hydra.ai_ratings;
 | `save_rating` | Writes a rating into hydra.ai_ratings with the hydra_rating account (may ONLY INSERT into that table). | http_app |
 | `memory_on` | Memory of earlier cases on? (AI_MEMORY). | http_app |
 | `_conclusion` | The first lines of an analysis as one short line (headings and Hydra notes left out). | host_history |
+| `_is_test` | A load test host (lt-*): its alerts get only test cases as memory, real alerts never get test cases. | — |
 | `semantic_rows` | Earlier rated cases that MEAN the same (vectors), best first; [] when the model is not available. | — |
 | `similar_cases` | Up to 3 confirmed, 2 wrong and 2 not rated earlier analyses: first the same kind of alert (same name, numbers ignored; same host first), then cases that mean the same (semantic memory, if the model is there). No rating is needed: a rating only tells the AI how far to trust a case. | http_app |
 | `vectors_once` | Embeds up to 32 analyses that have no (current) vector, newest first. → how many were written. | — |
