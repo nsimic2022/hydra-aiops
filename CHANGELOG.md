@@ -3,6 +3,9 @@
 ## Unreleased
 
 **Audit fixes (AUDIT/03_SECURITY.md)**
+- P1-04 (NetBox): a local NetBox moved to `hydra_web` (Traefik and the portal only). HolmesGPT reads its API through
+  a new internal Traefik door `http://netbox-api:8083` — GET `/api/` only, identity headers removed, not published
+  on the host. `hydra update` moves `NETBOX_URL=http://netbox:8080` in `.env` to it.
 - P4-13: encrypted backups. `hydra backup key new` makes a recovery key (the private part goes off the server);
   from then on every backup (`…tar.gz.gpg`) and standby copy is encrypted to it (gpg). It is checked before it
   is encrypted; `verify`, `restore` and `standby promote` take `--key <private key>`.

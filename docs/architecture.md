@@ -18,7 +18,7 @@
 | 🔒 `hydra_internal` | Docker network **without a way out** of the host (`internal: true`) — databases and the applications that use them |
 | 🔒 `hydra_data` | Docker network **without a way out** — optional local ClickHouse and local LLM |
 | 🔓 `hydra_edge` | Docker network for Traefik and outgoing traffic to the AI server, Storage server, Zabbix, AD, K8s |
-| 🔓 `hydra_web` | Docker network of Traefik, the portal and Superset only: Superset believes `Remote-User`, so no other container may reach it |
+| 🔓 `hydra_web` | Docker network of Traefik, the portal, Superset and a local NetBox only: those two believe `Remote-User`, so no other container may reach them (HolmesGPT reads NetBox through Traefik's `netbox-api` door: GET `/api/` only) |
 | ➡️ **R/O** | Read-only — no AI component changes the infrastructure |
 
 ---

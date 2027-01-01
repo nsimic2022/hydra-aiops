@@ -64,8 +64,8 @@ export ZABBIX_TOKEN
 [ -n "${ZABBIX_TOKEN}" ] || echo "[hydra] WARNING: zabbix_api_token is empty — the Zabbix tool will not work" >&2
 
 # --- NetBox (local container OR an existing external NetBox) ------------------
-# NETBOX_URL: http://netbox:8080 (local) or e.g. https://netbox.example.lan/netbox
-NETBOX_URL="${NETBOX_URL:-http://netbox:8080}"
+# NETBOX_URL: http://netbox-api:8083 (local, through Traefik: GET /api/ only) or e.g. https://netbox.example.lan/netbox
+NETBOX_URL="${NETBOX_URL:-http://netbox-api:8083}"
 NETBOX_URL="${NETBOX_URL%/}"
 # Origin (scheme://host[:port]) for the list of allowed hosts of the HolmesGPT tool
 NETBOX_ORIGIN="$(printf '%s' "${NETBOX_URL}" | sed -E 's#^(https?://[^/]+).*#\1#')"

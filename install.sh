@@ -1260,14 +1260,14 @@ collect_configuration() {
     "Existing NetBox outside Docker (read-only via API)|external"
   if [[ "${nb_choice}" == "local" ]]; then
     NETBOX_MODE="local"
-    NETBOX_URL="http://netbox:8080"
+    NETBOX_URL="http://netbox-api:8083"
     NETBOX_WEB_URL="https://netbox.${HYDRA_DOMAIN}"
     NETBOX_VERIFY_SSL="true"
   else
     NETBOX_MODE="external"
     local nb_url_default
     nb_url_default="$(env_get NETBOX_URL "")"
-    [[ "${nb_url_default}" == "http://netbox:8080" ]] && nb_url_default=""
+    [[ "${nb_url_default}" == http://netbox:8080 || "${nb_url_default}" == http://netbox-api:8083 ]] && nb_url_default=""
     ask NETBOX_URL "URL of the existing NetBox (e.g. https://netbox.example.lan)" "${nb_url_default}" "?${re_url}" \
       "empty = use a NetBox container on the Hydra server for now"
     NETBOX_URL="${NETBOX_URL%/}"
@@ -1275,7 +1275,7 @@ collect_configuration() {
   if [[ "${nb_choice}" == "external" && -z "${NETBOX_URL}" ]]; then
     info "No NetBox URL entered — using a NetBox container for now."
     nb_choice="local"
-    NETBOX_MODE="local"; NETBOX_URL="http://netbox:8080"
+    NETBOX_MODE="local"; NETBOX_URL="http://netbox-api:8083"
     NETBOX_WEB_URL="https://netbox.${HYDRA_DOMAIN}"; NETBOX_VERIFY_SSL="true"
   elif [[ "${nb_choice}" == "external" ]]; then
     NETBOX_WEB_URL="${NETBOX_URL}"
@@ -2650,6 +2650,11 @@ option_update() {
   _env_add_missing LOG_ANOMALY_IGNORE "" "Records containing any of these words are never reported as unusual (comma separated)"
   _env_add_missing ALERT_DEDUP_MINUTES "15" "Alert storms: the same host is investigated at most once in this many minutes"
   _env_add_missing HYDRA_SUPERADMINS_GROUP "Hydra-SuperAdmins" "Super admins: Settings and the Users page (the installation admin is always one)"
+  # A local NetBox is read through Traefik's netbox-api door now (audit P1-04): the old direct address moves
+  if [[ "$(env_get NETBOX_MODE local)" == "local" && "$(env_get NETBOX_URL "")" == "http://netbox:8080" ]]; then
+    sed -i 's|^NETBOX_URL=http://netbox:8080$|NETBOX_URL=http://netbox-api:8083|' "${ENV_FILE}"
+    ok ".env: NETBOX_URL=http://netbox-api:8083 (NetBox is read through Traefik)"
+  fi
   _env_add_missing HYDRA_ROLE "single" "Second Hydra server (hydra standby): single | primary | standby"
   _env_add_missing STANDBY_PEER "" "The other Hydra server (hydra standby setup / allow)"
   _env_add_missing STANDBY_SYNC_MINUTES "15" "Minutes between copies to the standby server (5-60)"

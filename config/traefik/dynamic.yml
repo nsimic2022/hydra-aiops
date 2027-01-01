@@ -69,6 +69,13 @@ http:
       middlewares: [strip-identity-headers, authelia, security-headers]
       service: netbox
       tls: {}
+    # HolmesGPT's read-only door to the NetBox API (NetBox itself is not on hydra_edge): GET /api/ only,
+    # Remote-* removed, so the caller is always just its API token — never a NetBox user (audit P1-04)
+    netbox-api-internal:
+      rule: "PathPrefix(`/api/`) && Method(`GET`)"
+      entryPoints: [netbox-api]
+      middlewares: [strip-identity-headers]
+      service: netbox-api
 {{- end }}
 
 
@@ -157,6 +164,11 @@ http:
 {{- if eq (env "NETBOX_MODE") "local" }}
     netbox:
       loadBalancer:
+        servers:
+          - url: "http://netbox:8080"
+    netbox-api:
+      loadBalancer:
+        passHostHeader: false           # Host = netbox:8080, which NetBox's ALLOWED_HOSTS knows
         servers:
           - url: "http://netbox:8080"
 {{- end }}

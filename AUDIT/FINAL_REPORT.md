@@ -13,15 +13,16 @@
 model holds end to end, there is no SQL injection, secrets are generated and passed correctly, the databases are
 isolated, and the edge (Traefik + Authelia) is configured strictly.
 
-10 P1 problems were found; 9 are fixed and tested, 1 is partly fixed:
+All 10 P1 problems found are fixed and tested in this workspace:
 - **Fixed:** P3-16, P5-06, P5-07, P3-02 (safe, first round), P5-05, P4-07/P4-08, P1-08, P4-13 (approved), plus
   P4-11 (a P2 bug). P4-07/P4-08 and P4-13 take effect once the admin runs `hydra signing trust` and
   `hydra backup key new` on the server.
-- **Partly fixed:** P1-04/P2-01 — done for the portal (Traefik's proxy header) and Superset (own network);
-  NetBox still believes `Remote-User` from any container on `hydra_edge`.
+- **P1-04/P2-01:** the portal believes identity only with Traefik's proxy header. Superset and a local NetBox sit
+  on their own network with Traefik and the portal. HolmesGPT reads NetBox through a GET-only door in Traefik.
 
-Verdict: ready for a **pilot** with the known limits written down. Ready for **production** once the NetBox part
-of P1-04 is fixed and the live tests in §7 (BLOCKED) have been run on a test installation.
+Verdict: ready for a **pilot**. Ready for **production** once the live tests in §7 (BLOCKED) have passed on a test
+installation: above all Traefik and the new networks (portal, Superset, NetBox through the door), restore on a
+second machine and the load test. No P0 or P1 remains open in the code.
 
 ## 2. Architecture
 
@@ -69,7 +70,7 @@ Details are in 03_SECURITY.md.
 | P3-02 | P1 | HolmesGPT `connectivity_check` on in full mode | **fixed** (`config/holmes/config.yaml`) | `test_security.HolmesToolsets` (fails before, passes after) |
 | P5-05 | P1 | A portal restart lost alerts it had accepted (intake had already forgotten them) | **fixed** (intake keeps the job until `/internal/ask/status` says done; re-hands over on "unknown") | `test_intake.test_a_taken_alert_waits_until_the_portal_finished_it`, `test_portal_units.AcceptedAlertState` (fails before, passes after) |
 | P4-07 / P4-08 | P1 / P2 | `hydra paste` and `hydra update` ran unsigned code from git as root | **fixed**: `hydra signing trust` pins a key in `/etc/hydra/allowed_signers`; update = fetch → verify → move; paste verifies and always shows the commands | `test_security.SignedUpdates` (real signed, foreign-key and unsigned commits) |
-| P1-04 / P2-01 | P1 | Portal and Superset believed `Remote-*` from any container | **fixed** for the portal (Traefik's `X-Hydra-Proxy`, secret `proxy_key`) and Superset (network `hydra_web`); NetBox open | `test_security.OnlyThroughTraefik` (fails before, passes after), `test_security.TraefikProxyKey` |
+| P1-04 / P2-01 | P1 | Portal, Superset and NetBox believed `Remote-*` from any container | **fixed**: portal (Traefik's `X-Hydra-Proxy`, secret `proxy_key`); Superset and NetBox on `hydra_web`; HolmesGPT → NetBox through Traefik (GET `/api/` only) | `test_security.OnlyThroughTraefik` (fails before, passes after), `test_security.TraefikProxyKey` |
 | P1-08 | P1 | Traefik had the CA private key; the CA could sign any name | **fixed**: Traefik mounts only its certificate and key; new CAs have name constraints for `HYDRA_DOMAIN` | `test_security.CaKeyStaysOut` (mount test fails before the fix) |
 | P4-13 | P1 | Backups and standby copies held every secret and the CA key in plain form | **fixed**: encrypted to a recovery key (`hydra backup key new`); checked before encryption; `--key` for verify/restore/promote | `test_standby.EncryptedBackups` (fails before the fix) |
 | P4-11 | P2 | Backup rotation before verification | **fixed** (`backup.sh` verifies first) | `test_static.BackupVerify.test_rotation_only_after_a_good_backup` (fails before, passes after) |
@@ -83,7 +84,6 @@ The other 20 P2 (P4-11 among them, now fixed) and 28 P3 findings are listed with
 
 | ID | Why it waits |
 |---|---|
-| P1-04 / P2-01 (NetBox part) | HolmesGPT reaches NetBox on `hydra_edge`; it needs to go through Traefik (TLS trust of the internal CA in the HolmesGPT container) or NetBox needs a proxy check — a live test is needed |
 | P2/P3 hardening | Holmes non-root/read-only, Vector 8687 auth, 2FA default, digest pinning, split-brain fencing, email digest in storms: planned in 03_SECURITY.md |
 
 ## 6. Performance
@@ -158,7 +158,8 @@ Still open: a deprecation note for the legacy `keep-api` webhook route (A-06), a
 ## 10. Recommended next steps
 
 1. On the server: `sudo hydra update`, `sudo hydra signing trust`, `sudo hydra backup key new` (and move the
-   private key off the server). Then the NetBox part of P1-04/P2-01.
+   private key off the server). Check that the portal, Superset and NetBox open, and that AI analyses still show
+   NetBox facts.
 2. Run the BLOCKED tests of §7 on a test installation: restart drills, Zabbix scenarios, restore on a second
    machine (measure RPO/RTO), and the 10 → 1000-host load test.
 3. Live checks: `curl -skI` for the CSP, the container reachability matrix, the real token rights.

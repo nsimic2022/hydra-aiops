@@ -206,7 +206,7 @@ Check with `hydra test email`.
 | Variable | Example | Description |
 |---|---|---|
 | `NETBOX_MODE` | `local` / `external` | local container or an existing NetBox |
-| `NETBOX_URL` | `http://netbox:8080` or `https://netbox.example.lan` | API URL used by HolmesGPT |
+| `NETBOX_URL` | `http://netbox-api:8083` (local) or `https://netbox.example.lan` | API URL used by HolmesGPT. A local NetBox is read through Traefik (GET `/api/` only, identity headers removed); NetBox itself is reachable only from Traefik and the portal (`hydra_web`) |
 | `NETBOX_WEB_URL` | `https://netbox.example.lan` | link in the portal (external) |
 | `NETBOX_VERIFY_SSL` | `true` | verify the TLS of an external NetBox |
 
@@ -381,8 +381,8 @@ a machine with internet (option 2). A disabled module is stopped
 
 | Network | Type | Who is in it |
 |---|---|---|
-| `hydra_edge` | bridge (outbound allowed) | Traefik and services that talk to other servers (portal, hydra-intake, HolmesGPT, Vector, Authelia, NetBox) |
-| `hydra_web` | bridge (outbound allowed) | Traefik, the portal and Superset only — Superset believes `Remote-User`, so no other container may reach it |
+| `hydra_edge` | bridge (outbound allowed) | Traefik and services that talk to other servers (portal, hydra-intake, HolmesGPT, Vector, Authelia) |
+| `hydra_web` | bridge (outbound allowed) | Traefik, the portal, Superset and a local NetBox only — they believe `Remote-User`, so no other container may reach them; HolmesGPT reads NetBox through Traefik (`http://netbox-api:8083`, GET `/api/` only) |
 | `hydra_internal` | **internal** (no way out) | PostgreSQL, Redis and the applications that use them |
 | `hydra_data` | **internal** | local ClickHouse and local LLM (`llm`) + Vector, HolmesGPT, Superset, portal |
 

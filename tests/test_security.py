@@ -129,7 +129,7 @@ class EdgeAndSso(unittest.TestCase):
         for name, mws in routers:
             with self.subTest(router=name):
                 self.assertIn("strip-identity-headers", mws)
-                if name not in ("legacy-zabbix-webhook", "zabbix-webhook", "authelia"):
+                if name not in ("legacy-zabbix-webhook", "zabbix-webhook", "authelia", "netbox-api-internal"):  # the last: internal API door, own test
                     self.assertIn("authelia", mws)
         self.assertRegex(dyn, r'Remote-User: ""')
         self.assertRegex(dyn, r'Remote-Groups: ""')
@@ -505,12 +505,35 @@ class OnlyThroughTraefik(RunningPortal):
 class TraefikProxyKey(unittest.TestCase):
     """The pieces of P1-04 outside the portal: Traefik adds the header on every portal route."""
 
-    def test_superset_is_reachable_only_from_traefik_and_the_portal(self):
+    def test_superset_and_netbox_are_reachable_only_from_traefik_and_the_portal(self):
         import yaml
         d = yaml.safe_load((ROOT / "docker-compose.yml").read_text(encoding="utf-8"))
         who = sorted(n for n, svc in d["services"].items() if "hydra_web" in (svc.get("networks") or []))
-        self.assertEqual(who, ["portal", "superset", "superset-init", "traefik"])
-        self.assertNotIn("hydra_edge", d["services"]["superset"]["networks"])
+        self.assertEqual(who, ["netbox", "netbox-worker", "portal", "superset", "superset-init", "traefik"])
+        for name in ("superset", "netbox", "netbox-worker"):
+            self.assertNotIn("hydra_edge", d["services"][name]["networks"], name)
+
+    def test_holmes_reads_netbox_only_through_the_get_only_door(self):
+        """NetBox part of P1-04: HolmesGPT is not on hydra_web; it reads the NetBox API through Traefik, which
+        lets only GET /api/ through and removes identity headers, so it can never act as a NetBox user."""
+        import yaml
+        d = yaml.safe_load((ROOT / "docker-compose.yml").read_text(encoding="utf-8"))
+        self.assertNotIn("hydra_web", d["services"]["holmes"]["networks"])
+        self.assertEqual(d["services"]["traefik"]["networks"]["hydra_edge"]["aliases"], ["netbox-api"])
+        self.assertNotIn("8083", " ".join(d["services"]["traefik"]["ports"]), "the door is not published on the host")
+        self.assertEqual(d["services"]["holmes"]["environment"]["NETBOX_URL"], "${NETBOX_URL:-http://netbox-api:8083}")
+        text = (ROOT / "config/traefik/dynamic.yml").read_text(encoding="utf-8")
+        lines = [ln for ln in text.splitlines() if not ln.strip().startswith("{{")]
+        cfg = yaml.safe_load(re.sub(r"\{\{[^}]*\}\}", "x", "\n".join(lines)))
+        r = cfg["http"]["routers"]["netbox-api-internal"]
+        self.assertEqual(r["entryPoints"], ["netbox-api"])
+        self.assertEqual(r["rule"], "PathPrefix(`/api/`) && Method(`GET`)")
+        self.assertEqual(r["middlewares"], ["strip-identity-headers"])
+        self.assertIs(cfg["http"]["services"]["netbox-api"]["loadBalancer"]["passHostHeader"], False)
+        static = yaml.safe_load((ROOT / "config/traefik/traefik.yml").read_text(encoding="utf-8"))
+        self.assertEqual(static["entryPoints"]["netbox-api"]["address"], ":8083")
+        inst = (ROOT / "install.sh").read_text(encoding="utf-8")
+        self.assertIn("s|^NETBOX_URL=http://netbox:8080$|NETBOX_URL=http://netbox-api:8083|", inst, "old .env moves on update")
 
     def test_every_portal_route_adds_the_header(self):
         import yaml

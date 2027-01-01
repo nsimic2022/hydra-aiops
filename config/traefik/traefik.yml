@@ -57,6 +57,11 @@ entryPoints:
     # Internal port for the healthcheck only; NOT published on the host
     address: "127.0.0.1:8082"
 
+  netbox-api:
+    # Inside Docker only, NOT published on the host: HolmesGPT (and the portal) read the local NetBox API
+    # through here as http://netbox-api:8083 — GET /api/ only, identity headers removed (audit P1-04)
+    address: ":8083"
+
 providers:
   file:
     directory: /etc/traefik/dynamic

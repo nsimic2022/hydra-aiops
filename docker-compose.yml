@@ -131,7 +131,10 @@ x-netbox: &netbox-base
     - netbox_reports:/opt/netbox/netbox/reports:rw
     - netbox_scripts:/opt/netbox/netbox/scripts:rw
   networks:
-    - hydra_edge
+    # hydra_web, not hydra_edge: NetBox believes Remote-User, so only Traefik and the portal may reach it
+    # (audit P1-04). HolmesGPT reads the API through Traefik's "netbox-api" door (GET /api/ only, identity
+    # headers removed), so it cannot pretend to be a NetBox user.
+    - hydra_web
     - hydra_internal
 
 # Superset and superset-init share the same image and configuration
@@ -208,8 +211,10 @@ services:
       timeout: 5s
       retries: 3
     networks:
-      - hydra_web
-      - hydra_edge
+      hydra_web: {}
+      hydra_edge:
+        # HolmesGPT reads the local NetBox API here (entrypoint netbox-api :8083, not published on the host)
+        aliases: [netbox-api]
 
   # ===========================================================================
   #  SSO: Authelia (Active Directory / LDAP, optional 2FA)
@@ -311,7 +316,7 @@ services:
       CLICKHOUSE_HTTP_PORT: ${CLICKHOUSE_HTTP_PORT:-8123}
       CLICKHOUSE_SECURE: ${CLICKHOUSE_SECURE:-false}
       NETBOX_MODE: ${NETBOX_MODE:-local}
-      NETBOX_URL: ${NETBOX_URL:-http://netbox:8080}
+      NETBOX_URL: ${NETBOX_URL:-http://netbox-api:8083}
       NETBOX_WEB_URL: ${NETBOX_WEB_URL:-}
       NETBOX_VERIFY_SSL: ${NETBOX_VERIFY_SSL:-true}
       SMTP_HOST: ${SMTP_HOST}
@@ -471,8 +476,8 @@ services:
       ZABBIX_API_PATH: ${ZABBIX_API_PATH}
       ZABBIX_API_URL: ${ZABBIX_API_URL}
       ZABBIX_VERIFY_SSL: ${ZABBIX_VERIFY_SSL:-true}
-      # Local NetBox: http://netbox:8080 ; external: e.g. https://netbox.example.lan
-      NETBOX_URL: ${NETBOX_URL:-http://netbox:8080}
+      # Local NetBox: http://netbox-api:8083 (Traefik, GET /api/ only) ; external: e.g. https://netbox.example.lan
+      NETBOX_URL: ${NETBOX_URL:-http://netbox-api:8083}
       NETBOX_VERIFY_SSL: ${NETBOX_VERIFY_SSL:-true}
       CLICKHOUSE_HOST: ${CLICKHOUSE_HOST}
       CLICKHOUSE_HTTP_PORT: ${CLICKHOUSE_HTTP_PORT:-8123}
@@ -888,9 +893,9 @@ networks:
     ipam:
       config:
         - subnet: ${HYDRA_DOCKER_NET:-192.168.252}.64/27
-  # Traefik, the portal and Superset only (audit P1-04): Superset believes Remote-User, so no other container
-  # (HolmesGPT, Vector, intake, the tunnel, NetBox) may reach it. Not internal: Superset reaches an external
-  # ClickHouse (Storage server) through it.
+  # Traefik, the portal, Superset and a local NetBox only (audit P1-04): Superset and NetBox believe Remote-User,
+  # so no other container (HolmesGPT, Vector, intake, the tunnel) may reach them. HolmesGPT reads NetBox through
+  # Traefik's netbox-api door. Not internal: Superset reaches an external ClickHouse, NetBox its webhooks.
   hydra_web:
     name: hydra_web
     driver: bridge

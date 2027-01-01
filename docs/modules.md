@@ -58,7 +58,7 @@ of them are checked by `hydra selftest` (see [tests.md](modules/tests.md)).
 | # | Rule | How it is enforced |
 |---|---|---|
 | R1 | **One web entry.** Only Traefik publishes 80/443; only Vector publishes 514 and 8687 (logs); with the optional tunnel, `llm-tunnel` publishes `LLM_TUNNEL_PORT` for the AI server. No other port is published. | compose file; security test |
-| R2 | **Identity comes only from Authelia.** Traefik removes `Remote-*` headers sent by a client. The portal believes them only with Traefik's `X-Hydra-Proxy` header (the Docker secret `proxy_key`), so another container that calls `portal:8080` directly cannot fake a user. Superset is reachable only from Traefik and the portal (`hydra_web`). NetBox still believes `Remote-User` from any container on `hydra_edge` (see AUDIT/03_SECURITY.md P2-01). | Traefik middlewares `strip-identity-headers`, `hydra-proxy-key`; security tests `OnlyThroughTraefik`, `TraefikProxyKey` |
+| R2 | **Identity comes only from Authelia.** Traefik removes `Remote-*` headers sent by a client. The portal believes them only with Traefik's `X-Hydra-Proxy` header (the Docker secret `proxy_key`), so another container that calls `portal:8080` directly cannot fake a user. Superset and a local NetBox are reachable only from Traefik and the portal (`hydra_web`); HolmesGPT reads the NetBox API through Traefik's `netbox-api` door (GET `/api/` only, identity headers removed). | Traefik middlewares `strip-identity-headers`, `hydra-proxy-key`; security tests `OnlyThroughTraefik`, `TraefikProxyKey` |
 | R3 | **Nothing that writes elsewhere shares a network with what trusts identity headers.** The only such part is the load test (`hydra_loadtest`, test Zabbix only); it cannot reach the portal or hydra-intake directly. | compose networks; security test |
 | R4 | **Hydra does not change the infrastructure.** HolmesGPT and hydra-intake have no write access to devices, servers, Kubernetes or Zabbix. Zabbix is read with a `*.get`-only token. The AI recommends; a person acts. Hydra has no automation tool (no Rundeck, StackStorm or similar). | tokens and roles ([holmesgpt.md](modules/holmesgpt.md#rules)); toolsets `bash`/`internet` off; security test |
 | R5 | **Every internal API needs a key.** Portal `/internal/*` and HolmesGPT need `holmes_api_key`. The Zabbix webhook (hydra-intake) needs `zabbix_webhook_key` and the Zabbix IP allowlist. Vector 8688/8689 need `vector_ingest_password`. | code; Authelia also blocks `/internal/*` from browsers; security test |
@@ -115,8 +115,8 @@ Direction = who opens the connection. Everything not in this table does not happ
 
 | Network | Way out? | Who is on it | Why |
 |---|---|---|---|
-| `hydra_edge` | yes | traefik, authelia, portal, intake, holmes, netbox, vector | the web services and their outgoing calls (Zabbix, AD, AI server, Storage server, SMTP) |
-| `hydra_web` | yes | traefik, portal, superset | Superset believes `Remote-User`: only Traefik (and the portal's health check) reach it; its way out is for an external ClickHouse |
+| `hydra_edge` | yes | traefik, authelia, portal, intake, holmes, vector | the web services and their outgoing calls (Zabbix, AD, AI server, Storage server, SMTP) |
+| `hydra_web` | yes | traefik, portal, superset, netbox, netbox-worker | Superset and NetBox believe `Remote-User`: only Traefik (and the portal's health check) reach them; the way out is for an external ClickHouse and NetBox webhooks |
 | `hydra_internal` | **no** | postgres, redis, authelia, netbox, superset | application databases |
 | `hydra_data` | **no** | portal, holmes, vector, superset, local `clickhouse`, local `llm` | local ClickHouse and local model, never reachable from outside |
 | `hydra_loadtest` | yes | loadtest *(only while it runs)* | the test Zabbix and Hydra's syslog port, nothing else |
