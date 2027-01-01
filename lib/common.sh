@@ -95,3 +95,17 @@ hydra_check_signature() {
   git -C "${dir}" -c safe.directory="${dir}" -c gpg.format=ssh -c gpg.ssh.program=ssh-keygen \
       -c gpg.ssh.allowedSignersFile="${f}" verify-commit "${rev}" >/dev/null 2>&1
 }
+
+# --- The internal Hydra CA (audit P1-08) -------------------------------------------------------------------
+# hydra_make_ca KEY CRT DOMAIN: a new root CA that can sign ONLY names under DOMAIN (nameConstraints), so even a
+# stolen CA key cannot make a trusted certificate for any other site on the PCs that trust it (GPO).
+hydra_make_ca() {
+  local key="$1" crt="$2" domain="$3"
+  ( umask 077; openssl genrsa -out "${key}" 4096 2>/dev/null )
+  openssl req -x509 -new -key "${key}" -sha256 -days 3650 \
+    -subj "/CN=Hydra AIOps Internal CA/O=Hydra AIOps" \
+    -addext "basicConstraints=critical,CA:TRUE,pathlen:0" \
+    -addext "keyUsage=critical,keyCertSign,cRLSign" \
+    -addext "nameConstraints=critical,permitted;DNS:${domain}" \
+    -out "${crt}"
+}

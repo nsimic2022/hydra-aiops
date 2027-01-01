@@ -3,6 +3,9 @@
 ## Unreleased
 
 **Audit fixes (AUDIT/03_SECURITY.md)**
+- P1-08: Traefik mounts only `certs/hydra.crt` and `certs/hydra.key` (it had the whole `certs/`, with the CA's
+  private key). A new Hydra CA can sign only names under `HYDRA_DOMAIN` (name constraints); how to replace an
+  older CA is in docs/install.md §4.
 - P1-04: the portal believes `Remote-User`/`Remote-Groups` only with Traefik's `X-Hydra-Proxy` header (new Docker
   secret `proxy_key`, written for Traefik to `runtime/traefik/proxy-key.yml`); a direct call from another container
   gets 403. Superset moved to a new network `hydra_web` with Traefik and the portal only (`.96/27`). NetBox still

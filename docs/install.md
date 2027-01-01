@@ -255,6 +255,15 @@ Two possibilities:
 - **Own Hydra CA:** if `certs/hydra.crt` does not exist, option 1 offers to create an
   internal Hydra CA and a wildcard certificate. Then `certs/ca/hydra-ca.crt` must be
   distributed to the engineers' computers (GPO → Trusted Root) and to the Zabbix server.
+  - The CA can sign **only** names under `HYDRA_DOMAIN` (X.509 name constraints), so even a stolen CA key
+    cannot make a trusted certificate for another site on those PCs.
+  - No container gets the CA key: Traefik mounts only `certs/hydra.crt` and `certs/hydra.key`.
+  - The key `certs/ca/hydra-ca.key` stays root-only on the server, because the next certificate needs it
+    (valid 825 days). It is in every backup. If you keep it offline, put it back only when you renew.
+  - A CA made before this change has no name constraints. To replace it, move `certs/ca/` away, delete
+    `certs/hydra.crt` and `certs/hydra.key`, run option 1 again, then distribute the new CA.
+  - After you replace `certs/hydra.crt` or `certs/hydra.key` yourself, restart Traefik:
+    `docker compose restart traefik`.
 
 ---
 

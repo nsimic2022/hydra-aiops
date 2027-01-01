@@ -1663,9 +1663,7 @@ generate_certificates() {
 
   local ca_key="${CERTS_DIR}/ca/hydra-ca.key" ca_crt="${CERTS_DIR}/ca/hydra-ca.crt"
   if [[ ! -s "${ca_key}" ]]; then
-    ( umask 077; openssl genrsa -out "${ca_key}" 4096 2>/dev/null )
-    openssl req -x509 -new -key "${ca_key}" -sha256 -days 3650 \
-      -subj "/CN=Hydra AIOps Internal CA/O=Hydra AIOps" -out "${ca_crt}"
+    hydra_make_ca "${ca_key}" "${ca_crt}" "${HYDRA_DOMAIN}"     # limited to *.HYDRA_DOMAIN (nameConstraints)
   fi
   ( umask 077; openssl genrsa -out "${CERTS_DIR}/hydra.key" 2048 2>/dev/null )
   local ext

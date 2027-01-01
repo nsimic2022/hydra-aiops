@@ -199,7 +199,9 @@ services:
       - ./config/traefik/dynamic.yml:/etc/traefik/dynamic/dynamic.yml:ro
       # the header that tells the portal a request came through Traefik (install.sh writes it; root-only)
       - ./runtime/traefik/proxy-key.yml:/etc/traefik/dynamic/proxy-key.yml:ro
-      - ./certs:/certs:ro
+      # only the server certificate and its key — never certs/ca/ (the CA's private key; audit P1-08)
+      - ./certs/hydra.crt:/certs/hydra.crt:ro
+      - ./certs/hydra.key:/certs/hydra.key:ro
     healthcheck:
       test: ["CMD", "traefik", "healthcheck", "--ping"]
       interval: 30s

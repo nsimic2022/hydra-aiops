@@ -531,5 +531,43 @@ class TraefikProxyKey(unittest.TestCase):
         self.assertIn("umask 077", inst[inst.index("ensure_proxy_key() {"):])
 
 
+class CaKeyStaysOut(unittest.TestCase):
+    """Audit P1-08: Traefik had the whole certs/ folder, with the private key of a root CA that every engineer's
+    PC trusts and that could sign ANY name. Now Traefik gets only its certificate, and a new CA can sign only
+    names under HYDRA_DOMAIN."""
+
+    def test_traefik_mounts_only_the_server_certificate(self):
+        import yaml
+        d = yaml.safe_load((ROOT / "docker-compose.yml").read_text(encoding="utf-8"))
+        vols = d["services"]["traefik"]["volumes"]
+        certs = [v for v in vols if v.startswith("./certs")]
+        self.assertEqual(sorted(certs), ["./certs/hydra.crt:/certs/hydra.crt:ro", "./certs/hydra.key:/certs/hydra.key:ro"])
+        for name, svc in d["services"].items():
+            for v in svc.get("volumes") or []:
+                if isinstance(v, str):
+                    self.assertFalse(v.split(":")[0].rstrip("/") in ("./certs", "./certs/ca"), f"{name}: {v}")
+
+    @unittest.skipUnless(shutil.which("openssl"), "needs openssl")
+    def test_a_new_ca_signs_only_hydra_names(self):
+        with tempfile.TemporaryDirectory() as t:
+            def sh(cmd):
+                return subprocess.run(["bash", "-c", cmd], cwd=t, capture_output=True, text=True)
+            r = sh(f'. "{ROOT}/lib/common.sh"; hydra_make_ca ca.key ca.crt hydra.example.lan')
+            self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertEqual(oct(os.stat(f"{t}/ca.key").st_mode & 0o777), "0o600")
+            text = sh("openssl x509 -in ca.crt -noout -text").stdout
+            self.assertIn("Name Constraints: critical", text)
+            self.assertIn("DNS:hydra.example.lan", text)
+            for name in ("portal.hydra.example.lan", "login.bank.example.com"):
+                sh(f"openssl req -new -newkey rsa:2048 -nodes -keyout {name}.key -subj /CN={name} -out {name}.csr 2>/dev/null")
+                open(f"{t}/{name}.ext", "w").write(f"subjectAltName=DNS:{name}\n")
+                sh(f"openssl x509 -req -in {name}.csr -CA ca.crt -CAkey ca.key -CAcreateserial -out {name}.crt "
+                   f"-days 30 -extfile {name}.ext 2>/dev/null")
+            self.assertEqual(sh("openssl verify -CAfile ca.crt portal.hydra.example.lan.crt").returncode, 0)
+            bad = sh("openssl verify -CAfile ca.crt login.bank.example.com.crt")
+            self.assertNotEqual(bad.returncode, 0, "a certificate for another site is not trusted")
+            self.assertIn("permitted subtree violation", bad.stdout + bad.stderr)
+
+
 if __name__ == "__main__":
     unittest.main()
