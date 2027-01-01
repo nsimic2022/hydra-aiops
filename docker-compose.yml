@@ -161,7 +161,8 @@ x-superset: &superset-base
     - ./config/superset/superset_config.py:/app/pythonpath/superset_config.py:ro
     - ./config/superset/superset-init.sh:/hydra/superset-init.sh:ro
   networks:
-    - hydra_edge
+    # hydra_web, not hydra_edge: only Traefik and the portal reach Superset (it believes Remote-User; audit P1-04)
+    - hydra_web
     - hydra_internal
     - hydra_data
 
@@ -196,6 +197,8 @@ services:
     volumes:
       - ./config/traefik/traefik.yml:/etc/traefik/traefik.yml:ro
       - ./config/traefik/dynamic.yml:/etc/traefik/dynamic/dynamic.yml:ro
+      # the header that tells the portal a request came through Traefik (install.sh writes it; root-only)
+      - ./runtime/traefik/proxy-key.yml:/etc/traefik/dynamic/proxy-key.yml:ro
       - ./certs:/certs:ro
     healthcheck:
       test: ["CMD", "traefik", "healthcheck", "--ping"]
@@ -203,6 +206,7 @@ services:
       timeout: 5s
       retries: 3
     networks:
+      - hydra_web
       - hydra_edge
 
   # ===========================================================================
@@ -329,6 +333,8 @@ services:
       - smtp_password
       # INTEGRATIONS: webhook addresses (they often carry a token; hydra notify webhook add)
       - notify_webhooks
+      # Traefik adds it to every portal request: a direct call from another container has none (audit P1-04)
+      - proxy_key
     volumes:
       # Backup status for Settings (written by backup.sh; no secrets)
       - ./runtime/backup:/hydra/backup:ro
@@ -361,6 +367,7 @@ services:
       retries: 3
       start_period: 15s
     networks:
+      - hydra_web
       - hydra_edge
       - hydra_data
 
@@ -863,7 +870,7 @@ services:
 # -----------------------------------------------------------------------------
 # Fixed ranges (HYDRA_DOCKER_NET = first three octets of one FREE /24 in your company), so the
 # Docker networks do not overlap with the company network (the default Docker 172.17–172.31 is often taken):
-#   .0/27 edge | .64/27 internal | .128/27 data (.32-.63 and .96-.127 are free)
+#   .0/27 edge | .64/27 internal | .96/27 web | .128/27 data (.32-.63 is free)
 #   .160/27 docker0 and .192/26 other Docker networks → /etc/docker/daemon.json (install.sh)
 networks:
   hydra_edge:
@@ -879,6 +886,15 @@ networks:
     ipam:
       config:
         - subnet: ${HYDRA_DOCKER_NET:-192.168.252}.64/27
+  # Traefik, the portal and Superset only (audit P1-04): Superset believes Remote-User, so no other container
+  # (HolmesGPT, Vector, intake, the tunnel, NetBox) may reach it. Not internal: Superset reaches an external
+  # ClickHouse (Storage server) through it.
+  hydra_web:
+    name: hydra_web
+    driver: bridge
+    ipam:
+      config:
+        - subnet: ${HYDRA_DOCKER_NET:-192.168.252}.96/27
   # Load test generator only (profile "loadtest"): out to the test Zabbix and Hydra's syslog port.
   # Inside HYDRA_DOCKER_NET.0/24, so Vector's sender allowlist accepts its syslog.
   hydra_loadtest:
@@ -947,6 +963,8 @@ secrets:
     file: ./secrets/zabbix_webhook_key
   notify_webhooks:
     file: ./secrets/notify_webhooks
+  proxy_key:
+    file: ./secrets/proxy_key
   authelia_jwt_secret:
     file: ./secrets/authelia_jwt_secret
   authelia_session_secret:

@@ -34,8 +34,8 @@ Zabbix ──webhook──► intake ──/internal/ask (API key)──► port
 | File | Lines | What it does | Uses | Used by |
 |---|---|---|---|---|
 | `server.py` | 74 | Hydra AIOps portal: starts the background loops and the HTTP server (the code is in the files next to this one). | checks, core, http_app, inventory_api, memory, skills_api, unusual, zabbix_sync | — |
-| `http_app.py` | 1006 | The HTTP handler: the route tables (GET_ROUTES / POST_ROUTES), role checks (super admin, admin), the Origin check on every POST from the page, the API key for /internal/*, static files and the security headers. | ai_queue, alert_notify, core, holmes, host_history, incident_actions, incidents, inventory, inventory_api, light_mode, llm_relay, loadtest_gate, logs_api, memory, notify, semantic, settings_api, skills_api, skills_store, unusual, users, zabbix_sync | server |
-| `core.py` | 209 | Shared base of the portal: settings from the environment, Docker secrets, TLS with the internal CAs, HTTP/TCP probes, ClickHouse queries (always with {name:Type} parameters), user roles from Authelia's headers, and the status round (read it through snapshot(), never keep a copy). | — | ai_queue, ai_report, alert_notify, checks, holmes, host_history, http_app, incident_actions, incidents, inventory_api, llm_relay, loadtest_gate, logs_api, memory, notify, server, settings_api, unusual, users, zabbix_events, zabbix_sync |
+| `http_app.py` | 1019 | The HTTP handler: the route tables (GET_ROUTES / POST_ROUTES), role checks (super admin, admin), the Origin check on every POST from the page, the API key for /internal/*, static files and the security headers. | ai_queue, alert_notify, core, holmes, host_history, incident_actions, incidents, inventory, inventory_api, light_mode, llm_relay, loadtest_gate, logs_api, memory, notify, semantic, settings_api, skills_api, skills_store, unusual, users, zabbix_sync | server |
+| `core.py` | 220 | Shared base of the portal: settings from the environment, Docker secrets, TLS with the internal CAs, HTTP/TCP probes, ClickHouse queries (always with {name:Type} parameters), user roles from Authelia's headers, and the status round (read it through snapshot(), never keep a copy). | — | ai_queue, ai_report, alert_notify, checks, holmes, host_history, http_app, incident_actions, incidents, inventory_api, llm_relay, loadtest_gate, logs_api, memory, notify, server, settings_api, unusual, users, zabbix_events, zabbix_sync |
 | `checks.py` | 401 | Component checks and the status round every REFRESH_SECONDS: what /api/status answers (map, tiles, PIPELINE cards, incidents). Checks change nothing; checks of other servers run at most once a minute. | ai_queue, alert_notify, core, incidents, inventory_api, light_mode, llm_relay, unusual, zabbix_sync | server, settings_api |
 | `incidents.py` | 356 | Open incidents: the last state of each Zabbix event in hydra.alert_events (however old), with the saved AI analysis, counts per Zabbix level, silent log sources (Log Source Alert), the 90-day search and saved reports. | core, log_anomaly, unusual | checks, http_app, incident_actions, settings_api, zabbix_sync |
 | `incident_actions.py` | 317 | Manual actions on an incident: Re-analyze (the same question as hydra-intake's), Stop, Dismiss (Hydra only; Zabbix is not changed), and the details the chat commands inc / an show. | ai_queue, core, holmes, host_history, incidents, inventory_api, light_mode, memory, skills_api | http_app, settings_api |
@@ -138,7 +138,8 @@ The HTTP handler: the route tables (GET_ROUTES / POST_ROUTES), role checks (supe
 | `Handler._send` | Sends an answer with the security headers (CSP and others) on every response. | — |
 | `Handler.do_HEAD` | HEAD = GET without the body. | — |
 | `Handler._path` | Request path exactly as Authelia sees it: urlsplit keeps ';…' in the path (urlparse would cut it off and open a way around the access rules), and '//x' is not treated as a host name. | — |
-| `Handler.do_GET` | GET: the super-admin check, then the route table, then static files, else 404. | — |
+| `Handler._direct_refused` | Every request except /healthz and /internal/* (those carry their own API key) must come through Traefik (X-Hydra-Proxy): a container that reaches portal:8080 directly gets 403 (audit P1-04). | — |
+| `Handler.do_GET` | GET: through Traefik only, the super-admin check, then the route table, then static files, else 404. | — |
 | `Handler._get_settings` | The old Settings address: redirects to the SETTINGS tab (/#settings), so old links still work. | — |
 | `Handler._get_api_settings_skills` | Settings → Skills: every skill with its state and rules (super admins). | — |
 | `Handler._get_api_settings_anomaly` | Settings → Unusual logs: current values, defaults, history, devices for the dry run (super admins). | — |
@@ -162,7 +163,7 @@ The HTTP handler: the route tables (GET_ROUTES / POST_ROUTES), role checks (supe
 | `Handler._json` | Sends a JSON answer. | — |
 | `Handler._same_origin` | CSRF protection: POST only from the portal's own page. | — |
 | `Handler._read_ask` | Shared checks for /api/ask/stream; None = the answer was already sent. | — |
-| `Handler.do_POST` | POST: the route table (each route checks its own role and Origin), else 405. | — |
+| `Handler.do_POST` | POST: through Traefik only, the route table (each route checks its own role and Origin), else 405. | — |
 | `Handler._post_api_ask_stream` | A chat question to the AI, answered as a stream of steps and the answer (same Origin). | — |
 | `Handler._post_api_rating` | Stars and a note for an AI analysis (same Origin). | — |
 | `Handler._post_internal_ask` | hydra-intake's alert question to the AI through the shared queue (needs the HolmesGPT API key). | — |
@@ -202,6 +203,7 @@ Shared base of the portal: settings from the environment, Docker secrets, TLS wi
 | `snapshot` | The latest status round (components, numbers, open incidents). | http_app, incidents, inventory_api, settings_api |
 | `_short` | Any value as text, cut to `limit` characters (for logs and the AI step details). | holmes, inventory |
 | `ch_insert_portal` | INSERT rows (JSONEachRow) with the portal's write account hydra_rating (insert only, few tables). | memory |
+| `from_proxy` | Did the request come through Traefik? Traefik adds X-Hydra-Proxy (the Docker secret proxy_key) on the portal route, after Authelia; another container that calls portal:8080 directly cannot know it, so it cannot fake Remote-User / Remote-Groups either (audit P1-04). No proxy_key (tests, a manual run) = not checked. | http_app |
 | `_groups` | Authelia (through Traefik) sends the user's groups; the client cannot fake them. | — |
 | `is_superadmin` | Super admins: Settings and the Users page. | http_app |
 | `is_admin` | Administrators (Dismiss …); a super admin is also an administrator. | http_app |

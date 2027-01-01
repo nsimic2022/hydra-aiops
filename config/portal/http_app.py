@@ -48,6 +48,7 @@ from ai_queue import (
     watchdog,
 )
 from core import (
+    from_proxy,
     _ch_query,
     STATIC_DIR,
     _LOCK,
@@ -245,9 +246,19 @@ class Handler(BaseHTTPRequestHandler):
         "/api/export/incidents.csv": "_get_api_export_incidents_csv",
     }
 
+    def _direct_refused(self, path: str) -> bool:
+        """Every request except /healthz and /internal/* (those carry their own API key) must come through
+        Traefik (X-Hydra-Proxy): a container that reaches portal:8080 directly gets 403 (audit P1-04)."""
+        if path == "/healthz" or path.startswith("/internal/") or from_proxy(self.headers):
+            return False
+        self._json(403, {"error": "requests must come through Traefik"})
+        return True
+
     def do_GET(self) -> None:  # noqa: N802
-        """GET: the super-admin check, then the route table, then static files, else 404."""
+        """GET: through Traefik only, the super-admin check, then the route table, then static files, else 404."""
         path = self._path()
+        if self._direct_refused(path):
+            return
         if (path in ADMIN_PATHS or path.startswith("/api/settings/")) and not is_superadmin(self.headers):
             self._json(403, {"error": "super admins only"})
             return
@@ -497,8 +508,10 @@ class Handler(BaseHTTPRequestHandler):
     }
 
     def do_POST(self) -> None:  # noqa: N802
-        """POST: the route table (each route checks its own role and Origin), else 405."""
+        """POST: through Traefik only, the route table (each route checks its own role and Origin), else 405."""
         path = self._path()
+        if self._direct_refused(path):
+            return
         handler = self.POST_ROUTES.get(path)
         if handler is not None:
             getattr(self, handler)(path)

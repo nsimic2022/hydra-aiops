@@ -27,10 +27,12 @@ http:
       tls: {}
 
     # --- Portal ---------------------------------------------------------------
+    # hydra-proxy-key (runtime/traefik/proxy-key.yml, written by install.sh from secrets/proxy_key) adds the
+    # header the portal checks: only requests that came through here are believed (audit P1-04)
     portal:
       rule: "Host(`portal.{{ $domain }}`)"
       entryPoints: [websecure]
-      middlewares: [strip-identity-headers, authelia, security-headers]
+      middlewares: [strip-identity-headers, authelia, hydra-proxy-key, security-headers]
       service: portal
       tls: {}
 

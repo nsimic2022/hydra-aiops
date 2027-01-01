@@ -265,7 +265,7 @@ copies are dropped — the main flow (ClickHouse) never waits for the SIEM.
 ### Docker networks
 | Variable | Default | Description |
 |---|---|---|
-| `HYDRA_DOCKER_NET` | `192.168.252` | first three octets of one **free /24** in your company. From it: `.0/27` hydra_edge, `.64/27` hydra_internal, `.128/27` hydra_data (`.32`–`.63` and `.96`–`.127` are free), `.160/27` docker0, `.192/26` other Docker networks (`/etc/docker/daemon.json`). Without it Docker takes 172.17–172.31 and hosts in those ranges become unreachable from Hydra. Change → `hydra update` (short stop, data is kept). |
+| `HYDRA_DOCKER_NET` | `192.168.252` | first three octets of one **free /24** in your company. From it: `.0/27` hydra_edge, `.64/27` hydra_internal, `.96/27` hydra_web, `.128/27` hydra_data (`.32`–`.63` is free), `.160/27` docker0, `.192/26` other Docker networks (`/etc/docker/daemon.json`). Without it Docker takes 172.17–172.31 and hosts in those ranges become unreachable from Hydra. Change → `hydra update` (short stop, data is kept). |
 
 ---
 
@@ -331,6 +331,7 @@ All versions are fixed (no `latest`). Changed **manually**, followed by `hydra u
 | `zabbix_api_token` | option 1 (or `hydra test zabbix`) | holmes, portal |
 | `ldap_bind_password` | option 1 | authelia |
 | `smtp_password` | option 1 (if there is an SMTP user) | portal, intake |
+| `proxy_key` | generated | Traefik (through `runtime/traefik/proxy-key.yml`, root-only) and the portal: the header that proves a request came through Traefik |
 | `notify_webhooks` | `hydra notify webhook add <name>` (empty until then) | portal: webhook addresses, one per line `name url format` (they often carry a token) |
 | `llm_api_key` | option 1 (may be empty) | holmes, portal |
 | `kubeconfig` | option 1 (path to the file) | holmes |
@@ -380,7 +381,8 @@ a machine with internet (option 2). A disabled module is stopped
 
 | Network | Type | Who is in it |
 |---|---|---|
-| `hydra_edge` | bridge (outbound allowed) | Traefik and services that talk to other servers (portal, hydra-intake, HolmesGPT, Vector, Authelia, NetBox, Superset) |
+| `hydra_edge` | bridge (outbound allowed) | Traefik and services that talk to other servers (portal, hydra-intake, HolmesGPT, Vector, Authelia, NetBox) |
+| `hydra_web` | bridge (outbound allowed) | Traefik, the portal and Superset only — Superset believes `Remote-User`, so no other container may reach it |
 | `hydra_internal` | **internal** (no way out) | PostgreSQL, Redis and the applications that use them |
 | `hydra_data` | **internal** | local ClickHouse and local LLM (`llm`) + Vector, HolmesGPT, Superset, portal |
 

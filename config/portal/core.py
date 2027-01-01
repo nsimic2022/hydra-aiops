@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import base64
 import glob
+import hmac
 import json
 import os
 import socket
@@ -166,6 +167,16 @@ def ch_insert_portal(table: str, rows: list[dict[str, Any]]) -> tuple[bool, str]
         return False, f"HTTP {exc.code}: {exc.read().decode('utf-8', 'replace')[:300]}"
     except (urllib.error.URLError, TimeoutError, OSError) as exc:
         return False, str(exc)[:200]
+
+
+def from_proxy(headers: Any) -> bool:
+    """Did the request come through Traefik? Traefik adds X-Hydra-Proxy (the Docker secret proxy_key) on the
+    portal route, after Authelia; another container that calls portal:8080 directly cannot know it, so it
+    cannot fake Remote-User / Remote-Groups either (audit P1-04). No proxy_key (tests, a manual run) = not checked."""
+    key = read_secret("proxy_key")
+    if not key:
+        return True
+    return hmac.compare_digest((headers.get("X-Hydra-Proxy") or "").encode(), key.encode())
 
 
 def _groups(headers: Any) -> list[str]:

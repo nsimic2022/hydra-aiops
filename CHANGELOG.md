@@ -3,6 +3,10 @@
 ## Unreleased
 
 **Audit fixes (AUDIT/03_SECURITY.md)**
+- P1-04: the portal believes `Remote-User`/`Remote-Groups` only with Traefik's `X-Hydra-Proxy` header (new Docker
+  secret `proxy_key`, written for Traefik to `runtime/traefik/proxy-key.yml`); a direct call from another container
+  gets 403. Superset moved to a new network `hydra_web` with Traefik and the portal only (`.96/27`). NetBox still
+  trusts `hydra_edge` (open, P2-01).
 - P4-07 / P4-08: signed updates. `hydra signing trust` pins the release key in `/etc/hydra/allowed_signers`; then
   `hydra update` (fetch → check → move) and `hydra paste` take only commits signed with a trusted key. `hydra paste`
   always shows the commands before it asks.

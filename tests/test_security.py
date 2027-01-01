@@ -331,6 +331,9 @@ class RunningPortal(unittest.TestCase):
         os.makedirs(secrets)
         with open(os.path.join(secrets, "holmes_api_key"), "w") as fh:
             fh.write("test-internal-key-123")
+        for name, value in getattr(cls, "EXTRA_SECRETS", {}).items():
+            with open(os.path.join(secrets, name), "w") as fh:
+                fh.write(value)
         cls.port = free_port()
         env = dict(os.environ, PORTAL_PORT=str(cls.port), PORTAL_DATA_DIR=os.path.join(t, "pd"),
                    HYDRA_SKILLS_DIR=str(ROOT / "config/holmes/skills"),
@@ -461,6 +464,71 @@ class RunningPortal(unittest.TestCase):
         self.assertEqual(st, 400)
         st, _, _ = self.req("GET", "/api/incident/memory?id=1;DROP", self.USER)
         self.assertEqual(st, 404)
+
+
+class OnlyThroughTraefik(RunningPortal):
+    """Audit P1-04: another container on the Docker network could call portal:8080 directly with a forged
+    Remote-Groups: Hydra-SuperAdmins. With proxy_key set, only requests carrying Traefik's X-Hydra-Proxy count."""
+
+    EXTRA_SECRETS = {"proxy_key": "0123456789abcdef0123456789abcdef"}
+    PROXY = {"X-Hydra-Proxy": "0123456789abcdef0123456789abcdef"}
+
+    def test_direct_calls_are_refused(self):
+        for method, path, body in (("GET", "/api/users", None), ("GET", "/api/status", None), ("GET", "/", None),
+                                   ("POST", "/api/users", {"user": "evil", "role": "super"})):
+            code, _, raw = self.req(method, path, dict(self.SUPER, **self.ORIGIN), body)
+            self.assertEqual(code, 403, f"{method} {path} without Traefik's header")
+            self.assertIn(b"through Traefik", raw)
+            code, _, _ = self.req(method, path, dict(self.SUPER, **self.ORIGIN, **{"X-Hydra-Proxy": "guess"}), body)
+            self.assertEqual(code, 403, f"{method} {path} with a wrong header")
+
+    def test_through_traefik_works(self):
+        code, _, raw = self.req("GET", "/api/users", dict(self.SUPER, **self.PROXY))
+        self.assertNotIn(b"through Traefik", raw)
+        self.assertEqual(self.req("GET", "/api/users", dict(self.USER, **self.PROXY))[0], 403,
+                         "through Traefik the role check still applies")
+        for path in ("/", "/api/status"):            # no data here: any answer but the proxy refusal
+            code, _, raw = self.req("GET", path, dict(self.USER, **self.PROXY))
+            self.assertNotIn(b"through Traefik", raw, path)
+
+    def test_health_and_internal_keep_their_own_check(self):
+        self.assertEqual(self.req("GET", "/healthz")[0], 200)
+        self.assertEqual(self.req("GET", "/internal/ai")[0], 401, "internal: the API key, not the proxy header")
+        self.assertEqual(self.req("GET", "/internal/ai", {"X-API-Key": "test-internal-key-123"})[0], 200)
+
+    def setUp(self):
+        # the parent's tests assume no proxy key: they run in RunningPortal itself
+        if self._testMethodName not in type(self).__dict__:
+            self.skipTest("covered by RunningPortal")
+
+
+class TraefikProxyKey(unittest.TestCase):
+    """The pieces of P1-04 outside the portal: Traefik adds the header on every portal route."""
+
+    def test_superset_is_reachable_only_from_traefik_and_the_portal(self):
+        import yaml
+        d = yaml.safe_load((ROOT / "docker-compose.yml").read_text(encoding="utf-8"))
+        who = sorted(n for n, svc in d["services"].items() if "hydra_web" in (svc.get("networks") or []))
+        self.assertEqual(who, ["portal", "superset", "superset-init", "traefik"])
+        self.assertNotIn("hydra_edge", d["services"]["superset"]["networks"])
+
+    def test_every_portal_route_adds_the_header(self):
+        import yaml
+        text = (ROOT / "config/traefik/dynamic.yml").read_text(encoding="utf-8")
+        lines = [ln for ln in text.splitlines() if not ln.strip().startswith("{{")]   # {{- if …}} / {{ $x := … }}
+        cfg = yaml.safe_load(re.sub(r"\{\{[^}]*\}\}", "x", "\n".join(lines)))
+        routers = {n: r for n, r in cfg["http"]["routers"].items() if r.get("service") == "portal"}
+        self.assertTrue(routers)
+        for name, r in routers.items():
+            mw = r["middlewares"]
+            self.assertIn("hydra-proxy-key", mw, name)
+            self.assertLess(mw.index("strip-identity-headers"), mw.index("hydra-proxy-key"), name)
+        compose = (ROOT / "docker-compose.yml").read_text(encoding="utf-8")
+        self.assertIn("./runtime/traefik/proxy-key.yml:/etc/traefik/dynamic/proxy-key.yml:ro", compose)
+        inst = (ROOT / "install.sh").read_text(encoding="utf-8")
+        self.assertIn("  proxy_key\n)", inst, "generated like every other secret")
+        self.assertEqual(inst.count("  ensure_proxy_key\n"), 2, "written at install and at every update")
+        self.assertIn("umask 077", inst[inst.index("ensure_proxy_key() {"):])
 
 
 if __name__ == "__main__":

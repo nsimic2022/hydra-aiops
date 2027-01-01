@@ -70,6 +70,7 @@ GENERATED_SECRETS=(
   holmes_api_key
   ch_rating_password
   vector_ingest_password
+  proxy_key
 )
 
 # Secrets entered by the administrator (empty until entered)
@@ -2211,6 +2212,19 @@ retire_keep_leftovers() {
 # so a media type made for Keep keeps working.
 # INTEGRATIONS: the rules file of who is told about an alert (runtime/notify/notify.conf), from the example once;
 # never overwritten (it is the administrator's file; hydra notify edit).
+# Traefik → portal: the header that proves a request came through Traefik (audit P1-04). From secrets/proxy_key
+# (generated once); rewritten on every install/update so it always matches the secret. Root-only: it holds the key.
+ensure_proxy_key() {
+  local d="${SCRIPT_DIR}/runtime/traefik" key
+  key="$(cat "${SCRIPT_DIR}/secrets/proxy_key" 2>/dev/null || true)"
+  [[ "${key}" =~ ^[0-9a-f]{32,}$ ]] || die "secrets/proxy_key is missing or not a generated key — run the install again"
+  install -d -m 700 "${d}"
+  ( umask 077
+    printf '# Written by install.sh (ensure_proxy_key) from secrets/proxy_key. Do not edit.\nhttp:\n  middlewares:\n    hydra-proxy-key:\n      headers:\n        customRequestHeaders:\n          X-Hydra-Proxy: "%s"\n' \
+      "${key}" > "${d}/proxy-key.yml.new" )
+  mv -f "${d}/proxy-key.yml.new" "${d}/proxy-key.yml"
+}
+
 ensure_notify() {
   local d="${SCRIPT_DIR}/runtime/notify"
   install -d -m 755 "${d}"
@@ -2258,12 +2272,12 @@ ensure_llm_tunnel_secrets() {
 
 # =============================================================================
 #  Docker networks in a fixed range (HYDRA_DOCKER_NET = first three octets of a free /24)
-#    .0/27 hydra_edge | .64/27 hydra_internal | .128/27 hydra_data (.32-.63 and .96-.127 free)
+#    .0/27 hydra_edge | .64/27 hydra_internal | .96/27 hydra_web | .128/27 hydra_data (.32-.63 free)
 #    .160/27 docker0 (bip) | .192/26 reserve for other Docker networks (default-address-pools)
 #  Without this Docker takes 172.17–172.31, so company hosts in those ranges become
 #  unreachable from Hydra (the route to them leads into a Docker bridge).
 # =============================================================================
-HYDRA_NETS=(hydra_edge:0/27 hydra_internal:64/27 hydra_data:128/27)
+HYDRA_NETS=(hydra_edge:0/27 hydra_internal:64/27 hydra_web:96/27 hydra_data:128/27)
 DOCKER_DAEMON_JSON="${DOCKER_DAEMON_JSON:-/etc/docker/daemon.json}"
 
 valid_net24() {
@@ -2350,6 +2364,7 @@ option_install() {
   ensure_llm_tunnel_secrets
   ensure_intake
   ensure_notify
+  ensure_proxy_key
   HYDRA_EDIT_PASS=0
   while true; do
     collect_configuration
@@ -2661,6 +2676,7 @@ option_update() {
   ensure_llm_tunnel_secrets
   ensure_intake
   ensure_notify
+  ensure_proxy_key
   render_templates
   after_rt="$(find "${RUNTIME_DIR}" -type f -exec sha256sum {} + 2>/dev/null | sort || true)"
   if [[ "${before_rt}" != "${after_rt}" ]]; then

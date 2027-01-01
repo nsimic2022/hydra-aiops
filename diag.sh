@@ -207,7 +207,7 @@ if [[ -z "$dnet" ]]; then
   warn "HYDRA_DOCKER_NET is not set → Docker uses 172.17–172.31 (hosts in those ranges are unreachable) → hydra update"
 else
   net_bad=""
-  for e in hydra_edge:0/27 hydra_internal:64/27 hydra_data:128/27; do
+  for e in hydra_edge:0/27 hydra_internal:64/27 hydra_web:96/27 hydra_data:128/27; do
     cur="$(docker network inspect -f '{{range .IPAM.Config}}{{.Subnet}}{{end}}' "${e%%:*}" 2>/dev/null)"
     [[ -n "$cur" && "$cur" != "${dnet}.${e#*:}" ]] && net_bad+=" ${e%%:*}=${cur}"
   done

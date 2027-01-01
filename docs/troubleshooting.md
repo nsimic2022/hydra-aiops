@@ -1061,3 +1061,11 @@ Start with `hydra tunnel` on Hydra and `journalctl -u hydra-tunnel -n 30 --no-pa
 | Connected, but *Model does not answer* | vLLM is not running, or `LLM_TUNNEL_TARGET` is wrong | on the AI server: `curl -s http://<target>/v1/models`; fix `LLM_TUNNEL_TARGET` with option 1, new script |
 | Model answers, analyses say *model not found* | `AI_LLM_MODEL` differs from the AI server's model id | `hydra tunnel` lists the ids; type the exact one in option 1 |
 | Hydra moved (new IP, new site, other port) | the AI server still connects to the old address | option 1 with the new values, the new forward from the network team, `hydra tunnel client` → new script |
+
+## The portal answers "requests must come through Traefik"
+
+The portal believes a request only with Traefik's `X-Hydra-Proxy` header (audit P1-04). In the browser this means
+Traefik did not add it: `runtime/traefik/proxy-key.yml` is missing or old. `sudo hydra update` writes it again from
+`secrets/proxy_key` (Traefik reads it again by itself). A script or another container that calls `portal:8080`
+directly is refused on purpose; `/healthz` and `/internal/*` (with the API key) keep working.
+
