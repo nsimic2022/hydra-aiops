@@ -11,14 +11,13 @@ Last update: 2026-12-31.
 | 3–4. Problems, security and architecture | [02_ARCHITECTURE.md](02_ARCHITECTURE.md), [03_SECURITY.md](03_SECURITY.md), [03b_SECURITY_FINDINGS_DETAIL.md](03b_SECURITY_FINDINGS_DETAIL.md) |
 | 5. Fix plan | in 03_SECURITY.md ("Plan" column) |
 | 7–8. Safe fixes, each tested | P3-16, P5-06, P5-07, P3-02, P4-11, docs (A-04, A-05, A-07, A-08, A-09) |
-| 6–8. Approved fixes | P5-05 (intake keeps the job until done), P4-07/P4-08 (signed updates, SSH key), P1-04 (portal + Superset; NetBox open), P1-08 — fixed and tested |
+| 6–8. Approved fixes | P5-05 (intake keeps the job until done), P4-07/P4-08 (signed updates, SSH key), P1-04 (portal + Superset; NetBox open), P1-08, P4-13 — fixed and tested |
 | 9. Regression | every `tests/run.sh` level, integration + golden, compose config, shellcheck: PASS |
 | 11. Report | [FINAL_REPORT.md](FINAL_REPORT.md) |
 
 ## Waiting for approval (step 6)
 
 - **P1-04 / P2-01, NetBox part:** HolmesGPT through Traefik to NetBox, or a proxy check in NetBox.
-- **P4-13:** backups and standby copies encrypted with `age` to a recovery key kept off the server.
 
 ## Blocked here (needs a test installation)
 

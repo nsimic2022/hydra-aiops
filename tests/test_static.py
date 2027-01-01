@@ -584,7 +584,7 @@ class BackupVerify(unittest.TestCase):
         backups could push out every good one."""
         body = (ROOT / "backup.sh").read_text(encoding="utf-8")
         do_backup = body[body.index("do_backup() {"):body.index("\n}\n", body.index("do_backup() {"))]
-        self.assertLess(do_backup.index('do_verify "${out}"'), do_backup.index("xargs -r rm -f"),
+        self.assertLess(do_backup.index('do_verify "${plain}"'), do_backup.index("xargs -r rm -f"),
                         "verify the new backup first, rotate afterwards")
 
     def make(self, t, pg=True, damage=False):
@@ -612,7 +612,11 @@ class BackupVerify(unittest.TestCase):
         return out
 
     def run_verify(self, t):
-        fn = re.search(r"(?ms)^do_verify\(\) \{.*?^\}", read("backup.sh")).group(0)
+        body = read("backup.sh")
+        # do_verify and the small helpers it uses (which backups exist, plain or encrypted)
+        fn = "\n".join(re.search(rf"(?ms)^{name}\(\) \{{.*?^\}}", body).group(0)
+                       for name in ("backups", "is_plain", "encrypted_for_us", "do_verify"))
+        fn = 'RECIPIENT=/nonexistent KEY_FILE=""\n' + fn
         script = ('say(){ echo "$*"; }; ok(){ echo "OK $*"; }; warn(){ echo "WARN $*"; }; die(){ echo "DIE $*"; exit 1; }\n'
                   f'BACKUP_DIR={t}/b\n' + fn + "\ndo_verify\n")
         return subprocess.run(["bash", "-c", script], capture_output=True, text=True, timeout=60)

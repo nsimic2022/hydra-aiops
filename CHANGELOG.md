@@ -3,6 +3,9 @@
 ## Unreleased
 
 **Audit fixes (AUDIT/03_SECURITY.md)**
+- P4-13: encrypted backups. `hydra backup key new` makes a recovery key (the private part goes off the server);
+  from then on every backup (`…tar.gz.gpg`) and standby copy is encrypted to it (gpg). It is checked before it
+  is encrypted; `verify`, `restore` and `standby promote` take `--key <private key>`.
 - P1-08: Traefik mounts only `certs/hydra.crt` and `certs/hydra.key` (it had the whole `certs/`, with the CA's
   private key). A new Hydra CA can sign only names under `HYDRA_DOMAIN` (name constraints); how to replace an
   older CA is in docs/install.md §4.

@@ -145,6 +145,8 @@ ${B}Backup${N} (automatic before every update and every night; settings: BACKUP_
   hydra backup list         list backups
   hydra backup verify [file]  check that a backup can be restored (read-only; the newest by default)
   hydra restore <file>      restore a backup (asks first; makes a backup of the current state)
+                            an encrypted backup (.gpg): hydra restore <file> --key <private key file>
+  hydra backup key          is every backup encrypted? (new | set <public key> | off)
 
 ${B}Standby server${N} (a second Hydra that takes over by hand; docs/install.md §17)
   hydra standby             role, the other server, the last copy
@@ -944,6 +946,73 @@ cmd_paste() {
   else warn "Finished with an error (exit ${rc}). Output saved to: ${log}"; fi
 }
 
+# --- hydra backup key: the recovery key every backup and standby copy is encrypted to (audit P4-13) ------------
+BACKUP_RECIPIENT="${HYDRA_BACKUP_RECIPIENT:-/etc/hydra/backup-recipient.asc}"
+cmd_backup_key() {
+  local h fpr ans pass pass2 out
+  command -v gpg >/dev/null 2>&1 || die "gpg is missing: apt install gnupg"
+  case "${1:-status}" in
+    status)
+      if [[ -s "${BACKUP_RECIPIENT}" ]]; then
+        h="$(mktemp -d)"
+        fpr="$(gpg --homedir "${h}" --batch --with-colons --import-options show-only --import "${BACKUP_RECIPIENT}" 2>/dev/null | awk -F: '$1=="fpr"{print $10; exit}')"
+        rm -rf "${h}"
+        ok "Backups and standby copies are encrypted to the recovery key ${fpr:-?}"
+        say "  A restore needs its private key: hydra restore <file> --key <private key file>"
+      else
+        warn "Backups are NOT encrypted: anyone with a copy has every password and the CA key."
+        say "  hydra backup key new            a new recovery key (the private key goes OFF this server)"
+        say "  hydra backup key set <file.asc> use a public key you made elsewhere"
+      fi ;;
+    new)
+      [[ ! -s "${BACKUP_RECIPIENT}" ]] || die "A recovery key is set already (hydra backup key off first)."
+      say "A new recovery key: its PUBLIC part stays here and encrypts every backup; its PRIVATE part is"
+      say "written once to a file that you move OFF this server (password safe, USB in a safe)."
+      read -r -s -p "Passphrase for the private key (at least 12 characters): " pass; echo
+      [[ "${#pass}" -ge 12 ]] || die "At least 12 characters."
+      read -r -s -p "Same passphrase again: " pass2; echo
+      [[ "${pass}" == "${pass2}" ]] || die "The two do not match — nothing was made."
+      h="$(mktemp -d)"
+      gpg --homedir "${h}" --batch --quiet --pinentry-mode loopback --passphrase-fd 3 \
+          --quick-gen-key "Hydra backup recovery ($(hostname -s))" future-default default never 3<<< "${pass}" 2>/dev/null \
+        || { rm -rf "${h}"; die "gpg could not make the key"; }
+      fpr="$(gpg --homedir "${h}" --batch --with-colons --list-keys 2>/dev/null | awk -F: '$1=="fpr"{print $10; exit}')"
+      install -d -m 755 "$(dirname "${BACKUP_RECIPIENT}")"
+      gpg --homedir "${h}" --batch --armor --export "${fpr}" > "${BACKUP_RECIPIENT}"
+      chmod 644 "${BACKUP_RECIPIENT}"
+      out="/root/hydra-backup-recovery-${fpr: -8}.asc"
+      ( umask 077; gpg --homedir "${h}" --batch --pinentry-mode loopback --passphrase-fd 3 --armor \
+          --export-secret-keys "${fpr}" 3<<< "${pass}" > "${out}" 2>/dev/null )
+      rm -rf "${h}"; pass=""; pass2=""
+      ok "Recovery key ${fpr}"
+      say "  public (stays here): ${BACKUP_RECIPIENT}"
+      say "  ${B}PRIVATE: ${out}${N}  ← copy it OFF this server now, keep it with the passphrase, then: shred -u ${out}"
+      say "  Without it (and its passphrase) no encrypted backup can be restored. It is never in a backup."
+      say "  Try it: hydra backup && hydra backup verify --key ${out}" ;;
+    set)
+      [[ -f "${2:-}" ]] || die "Usage: hydra backup key set <public key file (.asc)>"
+      h="$(mktemp -d)"
+      gpg --homedir "${h}" --batch --import-options show-only --with-colons --import "$2" 2>/dev/null | grep -q '^sec' \
+        && { rm -rf "${h}"; die "That file holds a PRIVATE key — give the public key; the private key stays off this server."; }
+      fpr="$(gpg --homedir "${h}" --batch --with-colons --import-options show-only --import "$2" 2>/dev/null | awk -F: '$1=="fpr"{print $10; exit}')"
+      gpg --homedir "${h}" --batch --with-colons --import-options show-only --import "$2" 2>/dev/null \
+        | awk -F: '($1=="pub"||$1=="sub") && $12 ~ /[eE]/ {f=1} END {exit !f}' \
+        || { rm -rf "${h}"; die "That key cannot encrypt."; }
+      rm -rf "${h}"
+      read -r -p "Encrypt every backup to ${fpr}? [y/N] " ans || ans=""
+      [[ "${ans}" =~ ^[yYdD] ]] || die "Nothing was changed."
+      install -d -m 755 "$(dirname "${BACKUP_RECIPIENT}")"
+      install -m 644 "$2" "${BACKUP_RECIPIENT}"
+      ok "Backups are encrypted to ${fpr} from the next one on." ;;
+    off)
+      [[ -s "${BACKUP_RECIPIENT}" ]] || { say "Backups are not encrypted (nothing to turn off)."; return 0; }
+      read -r -p "Stop encrypting backups (the next ones hold every password in plain form)? [y/N] " ans || ans=""
+      [[ "${ans}" =~ ^[yYdD] ]] || die "Nothing was changed."
+      rm -f "${BACKUP_RECIPIENT}"; warn "Backups are no longer encrypted. Older encrypted ones still need the key." ;;
+    *) die "Usage: hydra backup key [status | new | set <public key file> | off]" ;;
+  esac
+}
+
 # --- hydra signing: which key may sign the code that hydra update and hydra paste run (audit P4-07/P4-08) ---
 cmd_signing() {
   local f ans key name fp
@@ -1375,7 +1444,9 @@ main() {
     fix)            if [[ "${1:-}" == "zabbix" ]]; then shift; cmd_fix_zabbix "$@"; else warn "Known: hydra fix zabbix [user]"; exit 2; fi ;;
     move)           cmd_move "$@" ;;
     2fa|totp)       cmd_2fa "$@" ;;
-    backup)         need_env; exec "${HYDRA_DIR}/backup.sh" "${1:-backup}" "${@:2}" ;;
+    backup)         need_env
+                    if [[ "${1:-}" == "key" ]]; then cmd_backup_key "${@:2}"; return; fi
+                    exec "${HYDRA_DIR}/backup.sh" "${1:-backup}" "${@:2}" ;;
     restore)        need_env; exec "${HYDRA_DIR}/backup.sh" restore "$@" ;;
     standby)        need_env; exec "${HYDRA_DIR}/standby.sh" "${1:-status}" "${@:2}" ;;
     *) warn "Unknown command: ${cmd}"; usage; exit 2 ;;

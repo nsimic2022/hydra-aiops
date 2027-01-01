@@ -7,7 +7,7 @@
 #                                         comes every STANDBY_SYNC_MINUTES; prints the one command
 #                                         to run on the primary
 #    standby.sh pull                      fetch one copy now (the cron job runs this)
-#    standby.sh promote [--force]         the primary is gone: restore the newest copy and start
+#    standby.sh promote [--force] [--key <file>]   the primary is gone: restore the newest copy and start
 #                                         Hydra here (refused while the primary still answers)
 #  On the PRIMARY server:
 #    standby.sh allow <standby-ip> '<key>'   let that standby fetch copies (one SSH key, one command)
@@ -188,7 +188,11 @@ do_pull() {
 
 # STANDBY: the primary is lost — Hydra starts here from the newest copy.
 do_promote() {
-  local force="${1:-}" copy="${COPY_DIR}/latest.tar.gz" t
+  local force="" key="" copy="${COPY_DIR}/latest.tar.gz" t
+  while [[ $# -gt 0 ]]; do
+    case "$1" in --force) force="--force" ;; --key) key="${2:-}"; shift ;; *) die "Usage: hydra standby promote [--force] [--key <private key file>]" ;; esac
+    shift
+  done
   [[ "${ROLE}" == "standby" ]] || die "This server is not a standby (HYDRA_ROLE=${ROLE})."
   [[ -s "${copy}" ]] || die "No copy here yet (${copy}). hydra standby pull"
   t="$(stat -c %Y "${copy}")"
@@ -197,8 +201,12 @@ do_promote() {
   if [[ "${force}" != "--force" ]] && answers "${PEER}" 443; then
     die "${PEER} still answers. Two Hydras at once send every email twice. Stop it there first (hydra stop), or if it is broken but up: hydra standby promote --force"
   fi
+  if [[ "$(head -c 2 "${copy}" | od -An -tx1 | tr -d ' \n')" != "1f8b" && -z "${key}" ]]; then
+    die "The copy is encrypted (recovery key on the primary): hydra standby promote --key <private key file>"
+  fi
+  local args=(restore "${copy}" --yes); [[ -n "${key}" ]] && args+=(--key "${key}")
+  "${HYDRA_DIR}/backup.sh" "${args[@]}" || die "The restore failed — the copy is still here: ${copy}"
   rm -f "${CRON_FILE}"
-  "${HYDRA_DIR}/backup.sh" restore "${copy}" --yes || die "The restore failed — the copy is still here: ${copy}"
   # The restored .env is the primary's: this server now runs alone, with no standby yet.
   env_set HYDRA_ROLE single; env_set STANDBY_PEER ""
   dc up -d --pull never --no-build >/dev/null 2>&1 || warn "Start reported errors — hydra status"
@@ -259,7 +267,7 @@ case "${1:-status}" in
   allow)   do_allow "${2:-}" "${3:-}" ;;
   setup)   do_setup "${2:-}" "${3:-}" ;;
   pull)    do_pull ;;
-  promote) do_promote "${2:-}" ;;
+  promote) shift; do_promote "$@" ;;
   status)  do_status ;;
   off)     do_off ;;
   *)       die "Usage: hydra standby [status | setup <primary> | allow <standby-ip> '<key>' | pull | promote [--force] | off]" ;;

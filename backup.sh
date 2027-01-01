@@ -21,7 +21,9 @@
 #    - small Docker volumes (NetBox media, Authelia)
 #    - local ClickHouse: AI reports, alert history, ratings, inventory, memory vectors,
 #      dismissals, log statistics (logs only if asked)
-#  The archive CONTAINS PASSWORDS: it is chmod 600 in a root-only folder.
+#  The archive CONTAINS PASSWORDS: it is chmod 600 in a root-only folder. With a recovery key
+#  (hydra backup key new | set <public key>) every backup and standby copy is also ENCRYPTED to it
+#  (OpenPGP, gpg): a copied backup is then useless without the private key, which is kept OFF the server.
 #  Copy it to a second (offline) place regularly — a backup on the same disk does
 #  not survive the loss of that disk.
 # =============================================================================
@@ -33,6 +35,9 @@ STATUS_DIR="${HYDRA_DIR}/runtime/backup"
 QUIET=0
 STANDBY_COPY=0   # 1 = the copy for the standby server: BACKUP_DIR/standby, one file, the backup card is not touched
 ASSUME_YES=0     # restore --yes (hydra standby promote): no question
+KEY_FILE=""      # restore / verify --key <private key>: for an encrypted backup
+# The recovery PUBLIC key (audit P4-13). Outside the Hydra folder on purpose: not in the backup, not in git.
+RECIPIENT="${HYDRA_BACKUP_RECIPIENT:-/etc/hydra/backup-recipient.asc}"
 
 # shellcheck source=lib/common.sh
 . "${HYDRA_DIR}/lib/common.sh"
@@ -68,9 +73,43 @@ ch_client() {   # clickhouse-client in the local ClickHouse container, admin pas
   dc exec -T clickhouse sh -c 'umask 077; f=$(mktemp); printf "<clickhouse><password>%s</password></clickhouse>" "$(cat /run/secrets/ch_admin_password)" > "$f"; clickhouse-client --config-file "$f" "$@"; rc=$?; rm -f "$f"; exit $rc' sh "$@"
 }
 
+# --- encryption (gpg; a temporary keyring every time, nothing is left in root's keyring) ----------------------
+backups() {   # the backups in BACKUP_DIR, newest first: "<mtime> <path>"
+  find "${BACKUP_DIR}" -maxdepth 1 \( -name 'hydra-backup-*.tar.gz' -o -name 'hydra-backup-*.tar.gz.gpg' \) \
+    -printf '%T@ %p\n' 2>/dev/null | sort -rn
+}
+is_plain() { [[ "$(head -c 2 "$1" | od -An -tx1 | tr -d ' \n')" == "1f8b" ]]; }   # gzip, i.e. not encrypted
+encrypt_to() {   # encrypt_to <plain> <out>: to the recovery public key
+  local h; h="$(mktemp -d)"
+  gpg --homedir "${h}" --batch --yes --no-tty --quiet --trust-model always --recipient-file "${RECIPIENT}" \
+      --output "$2" --encrypt "$1" 2>/dev/null
+  local rc=$?; rm -rf "${h}"; return "${rc}"
+}
+encrypted_for_us() {   # is <file> an OpenPGP message for the recovery key? (no private key needed)
+  local h want got; h="$(mktemp -d)"
+  if [[ ! -s "${RECIPIENT}" ]]; then   # a standby server has no recovery key: an OpenPGP message at all
+    gpg --homedir "${h}" --batch --list-packets "$1" 2>&1 | grep -q "pubkey enc packet"; local rc=$?; rm -rf "${h}"; return "${rc}"
+  fi
+  want="$(gpg --homedir "${h}" --batch --with-colons --import-options show-only --import "${RECIPIENT}" 2>/dev/null \
+          | awk -F: '$1=="sub"||$1=="pub"{print $5}')"
+  got="$(gpg --homedir "${h}" --batch --list-packets "$1" 2>&1 | sed -n 's/.*pubkey enc packet: .* keyid \([0-9A-F]*\).*/\1/p')"
+  rm -rf "${h}"
+  [[ -n "${got}" ]] && grep -qx "${got}" <<< "${want}"
+}
+decrypt_to() {   # decrypt_to <encrypted> <out>: with KEY_FILE (asks its passphrase, or HYDRA_BACKUP_KEY_PASSPHRASE)
+  [[ -n "${KEY_FILE}" && -f "${KEY_FILE}" ]] || die "This backup is encrypted: add --key <private key file> (hydra backup key)"
+  local h pass="${HYDRA_BACKUP_KEY_PASSPHRASE-}"
+  if [[ -z "${HYDRA_BACKUP_KEY_PASSPHRASE+x}" ]]; then read -r -s -p "Passphrase of the recovery key: " pass; echo >&2; fi
+  h="$(mktemp -d)"
+  gpg --homedir "${h}" --batch --quiet --pinentry-mode loopback --passphrase-fd 3 --import "${KEY_FILE}" 3<<< "${pass}" 2>/dev/null \
+    && gpg --homedir "${h}" --batch --quiet --pinentry-mode loopback --passphrase-fd 3 --output "$2" --decrypt "$1" 3<<< "${pass}" 2>/dev/null
+  local rc=$?; rm -rf "${h}"; pass=""
+  [[ "${rc}" -eq 0 ]] || die "Could not decrypt (wrong key or passphrase?)"
+}
+
 write_status() {   # small JSON for the portal Settings page (no secrets, no paths of secrets)
   local state="$1" file="${2:-}" size="${3:-0}" msg="${4:-}" count
-  count="$(find "${BACKUP_DIR}" -maxdepth 1 -name 'hydra-backup-*.tar.gz' 2>/dev/null | wc -l)"
+  count="$(backups | wc -l)"
   mkdir -p "${STATUS_DIR}"
   printf '{"state":"%s","time":%s,"file":"%s","size":%s,"count":%s,"keep":%s,"dir":"%s","daily":"%s","message":"%s"}\n' \
     "${state}" "$(date +%s)" "${file}" "${size}" "${count}" "${BACKUP_KEEP}" "${BACKUP_DIR}" \
@@ -85,7 +124,10 @@ do_backup() {
   local dir="${BACKUP_DIR}"
   stamp="$(date +%Y%m%d-%H%M%S)"
   name="hydra-backup-${stamp}.tar.gz"
+  local enc=0; [[ -s "${RECIPIENT}" ]] && enc=1
+  [[ "${enc}" -eq 1 ]] && name="${name}.gpg"
   if [[ "${STANDBY_COPY}" -eq 1 ]]; then dir="${BACKUP_DIR}/standby"; name="standby-copy.tar.gz"; fi
+  [[ "${enc}" -eq 0 ]] || command -v gpg >/dev/null 2>&1 || die "gpg is missing (apt install gnupg) — backups are set to be encrypted"
   install -d -m 700 "${BACKUP_DIR}" "${dir}"
   work="$(mktemp -d "${dir}/.work-XXXXXX")"   # global on purpose: used by the EXIT trap
   # do_backup always runs in a subshell, so this EXIT trap only cleans up its own folder
@@ -146,21 +188,30 @@ do_backup() {
     printf 'skipped=%s\n' "${skipped[*]:-}"
   } > "${work}/MANIFEST"
   out="${dir}/${name}"
-  ( umask 077; tar -C "${work}" -czf "${out}.tmp" . ) || die "Could not write ${out}"
+  local plain="${dir}/.plain-${stamp}.tar.gz"
+  ( umask 077; tar -C "${work}" --exclude "./$(basename "${plain}")" -czf "${plain}" . ) || die "Could not write ${out}"
+  trap 'rm -rf "${work:-}" "${plain:-}"' EXIT
+
+  local s; for s in "${skipped[@]}"; do warn "skipped: ${s}"; done
+  # 7) read it back once (before it is encrypted): a backup nobody can restore is no backup
+  if ! ( do_verify "${plain}" ) >/dev/null 2>&1; then
+    [[ "${STANDBY_COPY}" -eq 1 ]] || write_status failed "${name}" "$(stat -c %s "${plain}")" "the backup failed its check — run: hydra backup verify"
+    die "The new backup failed its check (older backups were kept)"
+  fi
+  if [[ "${enc}" -eq 1 ]]; then
+    ( umask 077; encrypt_to "${plain}" "${out}.tmp" ) || die "Could not encrypt the backup (hydra backup key)"
+    encrypted_for_us "${out}.tmp" || die "The encrypted backup is not for the recovery key — nothing was kept"
+    rm -f "${plain}"
+  else
+    mv -f "${plain}" "${out}.tmp"
+  fi
   mv -f "${out}.tmp" "${out}"
   chmod 600 "${out}"
   size="$(stat -c %s "${out}")"
-
-  local s; for s in "${skipped[@]}"; do warn "skipped: ${s}"; done
-  # 7) read it back once: a backup nobody can restore is no backup
-  if ! ( do_verify "${out}" ) >/dev/null 2>&1; then
-    [[ "${STANDBY_COPY}" -eq 1 ]] || write_status failed "${name}" "${size}" "the backup failed its check — run: hydra backup verify"
-    die "The new backup failed its check: hydra backup verify ${name}  (older backups were kept)"
-  fi
+  [[ "${enc}" -eq 1 ]] && ok "encrypted to the recovery key (the private key is needed to restore)"
   # 8) only after a good new backup: keep the newest BACKUP_KEEP (a failing backup never pushes good ones out)
   if [[ "${BACKUP_KEEP}" -gt 0 && "${STANDBY_COPY}" -eq 0 ]]; then
-    find "${BACKUP_DIR}" -maxdepth 1 -name 'hydra-backup-*.tar.gz' -printf '%T@ %p\n' | sort -rn \
-      | tail -n +"$((BACKUP_KEEP + 1))" | cut -d' ' -f2- | xargs -r rm -f
+    backups | tail -n +"$((BACKUP_KEEP + 1))" | cut -d' ' -f2- | xargs -r rm -f
   fi
   [[ "${STANDBY_COPY}" -eq 1 ]] && return 0
   write_status ok "${name}" "${size}" "${skipped[*]:-}"
@@ -173,19 +224,33 @@ do_backup() {
 # read through (gzip -t), the parts a restore needs are there (.env, secrets, certificates, the
 # PostgreSQL dump), and how old it is. Runs by itself after every backup.
 do_verify() {
-  local file="${1:-}" vw bad=0 age p
+  local file="${1:-}" vw bad=0 age p file_plain=""
   if [[ -z "${file}" ]]; then
-    file="$(find "${BACKUP_DIR}" -maxdepth 1 -name 'hydra-backup-*.tar.gz' -printf '%T@ %p\n' 2>/dev/null | sort -rn | head -n 1 | cut -d' ' -f2-)"
+    file="$(backups | head -n 1 | cut -d' ' -f2-)"
     [[ -n "${file}" ]] || die "No backup in ${BACKUP_DIR} — make one: hydra backup"
   fi
   [[ -f "${file}" ]] || file="${BACKUP_DIR}/${file}"
   [[ -f "${file}" ]] || die "No such backup: ${file}   (list: hydra backup list)"
   say "Checking ${file} …"
-  gzip -t "${file}" 2>/dev/null || { warn "the archive is damaged (gzip)"; return 1; }
   vw="$(mktemp -d)"
   # shellcheck disable=SC2064  # the folder name is fixed now
   trap "rm -rf '${vw}'" RETURN
-  tar -C "${vw}" -xzf "${file}" || { warn "the archive cannot be unpacked"; return 1; }
+  if ! is_plain "${file}"; then
+    # encrypted: without the private key only the envelope can be checked (the content was checked when it was made)
+    if [[ -z "${KEY_FILE}" ]]; then
+      if encrypted_for_us "${file}"; then
+        ok "encrypted to the recovery key; its content was checked when it was made"
+        say "  Full check: hydra backup verify $(basename "${file}") --key <private key file>"
+        return 0
+      fi
+      warn "not a gzip archive, and not encrypted to this server's recovery key"; return 1
+    fi
+    ( umask 077; decrypt_to "${file}" "${vw}/.plain.tar.gz" ) || return 1
+    file_plain="${vw}/.plain.tar.gz"
+  fi
+  local src="${file_plain:-${file}}"
+  gzip -t "${src}" 2>/dev/null || { warn "the archive is damaged (gzip)"; return 1; }
+  tar -C "${vw}" --exclude ./.plain.tar.gz -xzf "${src}" || { warn "the archive cannot be unpacked"; return 1; }
   [[ -s "${vw}/MANIFEST" ]] && ok "made $(grep -m1 '^created=' "${vw}/MANIFEST" | cut -d= -f2), Hydra $(grep -m1 '^hydra_version=' "${vw}/MANIFEST" | cut -d= -f2)" \
     || { warn "MANIFEST is missing"; bad=1; }
   while IFS= read -r p; do
@@ -227,7 +292,13 @@ do_restore() {
   [[ -f "${file}" ]] || file="${BACKUP_DIR}/${file}"
   [[ -f "${file}" ]] || die "Not found: ${file}"
   work="$(mktemp -d)"; trap 'rm -rf "${work:-}"' EXIT
-  tar -C "${work}" -xzf "${file}" || die "The archive is damaged: ${file}"
+  local src="${file}"
+  if ! is_plain "${file}"; then
+    ( umask 077; decrypt_to "${file}" "${work}/.plain.tar.gz" ) || die "Nothing was changed."
+    src="${work}/.plain.tar.gz"
+  fi
+  tar -C "${work}" -xzf "${src}" || die "The archive is damaged: ${file}"
+  rm -f "${work}/.plain.tar.gz"
   [[ -f "${work}/files.tar.gz" ]] || die "Not a Hydra backup: ${file}"
   say "Backup: ${file}"; sed 's/^/  /' "${work}/MANIFEST" 2>/dev/null || true
   say ""
@@ -287,16 +358,23 @@ do_restore() {
 
 do_list() {
   say "Backups in ${BACKUP_DIR} (newest first; kept: ${BACKUP_KEEP}):"
-  find "${BACKUP_DIR}" -maxdepth 1 -name 'hydra-backup-*.tar.gz' -printf '%TY-%Tm-%Td %TH:%TM  %10s B  %f\n' 2>/dev/null | sort -r || true
+  find "${BACKUP_DIR}" -maxdepth 1 \( -name 'hydra-backup-*.tar.gz' -o -name 'hydra-backup-*.tar.gz.gpg' \) \
+    -printf '%TY-%Tm-%Td %TH:%TM  %10s B  %f\n' 2>/dev/null | sort -r || true
+  if [[ -s "${RECIPIENT}" ]]; then say "  (.gpg = encrypted to the recovery key: hydra restore <file> --key <private key file>)"; fi
 }
 
 case "${1:-backup}" in
   backup)  [[ "${2:-}" == "--quiet" ]] && QUIET=1
            if ! ( do_backup ); then write_status failed "" 0 "backup failed — run: hydra backup"; exit 1; fi ;;
-  restore) [[ "${3:-}" == "--yes" ]] && ASSUME_YES=1
-           do_restore "${2:-}" ;;
+  restore) f="${2:-}"; shift 2 || true
+           while [[ $# -gt 0 ]]; do
+             case "$1" in --yes) ASSUME_YES=1 ;; --key) KEY_FILE="${2:-}"; shift ;; esac; shift
+           done
+           do_restore "${f}" ;;
   standby-copy) QUIET=1; STANDBY_COPY=1; ( do_backup ) >&2 ;;
   list)    do_list ;;
-  verify)  do_verify "${2:-}" ;;
-  *)       die "Usage: backup.sh backup|restore <file> [--yes]|list|verify [file]|standby-copy" ;;
+  verify)  f="${2:-}"; [[ "${f}" == "--key" ]] && f=""
+           [[ "${2:-}" == "--key" ]] && KEY_FILE="${3:-}"; [[ "${3:-}" == "--key" ]] && KEY_FILE="${4:-}"
+           do_verify "${f}" ;;
+  *)       die "Usage: backup.sh backup|restore <file> [--yes] [--key <private key>]|list|verify [file] [--key <private key>]|standby-copy" ;;
 esac

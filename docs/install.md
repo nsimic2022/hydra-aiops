@@ -858,6 +858,25 @@ backup by hand (read-only).
 The backup contains passwords: it is `chmod 600` in a root-only folder. Copy it regularly
 to a second place (another disk or server).
 
+**Encrypt the backups (recommended).** A backup holds every password and the CA key. With a recovery key,
+every backup and standby copy is encrypted to it (OpenPGP, `gpg`), so a copied file is useless without the
+private key:
+
+```
+sudo hydra backup key new      # asks a passphrase; writes the PRIVATE key once to /root/hydra-backup-recovery-….asc
+```
+
+Then move that private-key file **off the server** (password safe, USB in a safe), keep its passphrase with it,
+and delete it on the server (`shred -u <file>`). Only the public key stays, in `/etc/hydra/backup-recipient.asc`,
+outside the Hydra folder, so it is not in any backup.
+
+- The encrypted backups are called `hydra-backup-…tar.gz.gpg`.
+- Every backup is still checked before it is encrypted. `hydra backup verify` then checks the envelope, and
+  `hydra backup verify <file> --key <private key>` checks everything.
+- A restore needs the private key: `hydra restore <file> --key <private key>`.
+- A key you made elsewhere: `hydra backup key set <public.asc>`. Back to plain backups: `hydra backup key off`.
+- **Without the private key and its passphrase, no encrypted backup can be restored.**
+
 ### When the Hydra server fails (one server)
 Hydra keeps working through restarts on its own: every container restarts after a crash or a reboot
 (`restart: unless-stopped`) and has a health check, hydra-intake keeps every alert on disk until it is handed on,
@@ -908,7 +927,8 @@ the primary shows the last copy, and an email goes to `MAIL_TO` when no good cop
 
 When the primary is lost:
 1. On the standby: `hydra standby promote`. It is refused while the primary still answers on 443; stop Hydra
-   there first (`hydra stop`), or use `--force` if it is broken but up.
+   there first (`hydra stop`), or use `--force` if it is broken but up. With encrypted backups the copy is
+   encrypted too: bring the private key, `hydra standby promote --key <private key>`.
 2. Point the Hydra names (DNS) to the standby, and check `ZABBIX_SOURCE_CIDRS` and the firewall if its IP is new
    to Zabbix.
 3. When the old primary comes back: `hydra stop` on it, then make it the new standby:

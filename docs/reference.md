@@ -236,7 +236,9 @@ loadtest, backup) shows one topic; `hydra help all | less` shows everything.
 | `hydra install` / `hydra setup` / `hydra bundle` | options 1 / 4 / 2 |
 | `hydra move /opt/hydra` | move the installation to another folder (data is kept) |
 | `hydra backup` / `hydra backup list` / `hydra restore <file>` | backup (automatic before every update and every night), list, restore |
-| `hydra backup verify [file]` | check a backup without changing anything (runs by itself after every backup) |
+| `hydra backup verify [file] [--key <private key>]` | check a backup without changing anything (runs by itself after every backup); an encrypted one fully only with `--key` |
+| `hydra backup key [status\|new\|set <public key>\|off]` | the recovery key every backup and standby copy is encrypted to ([install.md §17](install.md#17-moving-reinstalling-upgrading-backup)) |
+| `hydra restore <file> [--key <private key>]` | restore; an encrypted backup (`.gpg`) needs the private recovery key |
 | `hydra standby [status\|setup <primary>\|allow <ip> '<key>'\|pull\|promote [--force]\|off]` | the optional second (standby) server ([install.md §17](install.md#17-moving-reinstalling-upgrading-backup)) |
 | `hydra notify [check\|edit\|plan <level> <host> [group]\|test <webhook>\|webhook list\|add <name> [text\|json]\|remove <name>]` | who is told about an analysed alert, webhooks ([configuration.md §15a](configuration.md#15a-integrations-who-is-told-webhooks-export)) |
 | `hydra signing [status\|trust ['<ssh-ed25519 key>' <name>]\|off]` | signed updates: once a key is trusted, `hydra update` installs and `hydra paste` runs only commits signed with it ([install.md §17](install.md#17-moving-reinstalling-upgrading-backup)) |

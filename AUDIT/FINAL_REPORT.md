@@ -13,14 +13,15 @@
 model holds end to end, there is no SQL injection, secrets are generated and passed correctly, the databases are
 isolated, and the edge (Traefik + Authelia) is configured strictly.
 
-10 P1 problems were found:
-- **Fixed (7 + 1 partly):** P3-16, P5-06, P5-07, P3-02, P5-05, P4-07/P4-08, plus P4-11 (a P2 bug fixed with
-  them). P1-04/P2-01 is fixed for the portal and Superset; NetBox is still open.
-- **Also fixed:** P1-08 (approved).
-- **Open (1 + NetBox):** P4-13 (approved, in progress).
+10 P1 problems were found; 9 are fixed and tested, 1 is partly fixed:
+- **Fixed:** P3-16, P5-06, P5-07, P3-02 (safe, first round), P5-05, P4-07/P4-08, P1-08, P4-13 (approved), plus
+  P4-11 (a P2 bug). P4-07/P4-08 and P4-13 take effect once the admin runs `hydra signing trust` and
+  `hydra backup key new` on the server.
+- **Partly fixed:** P1-04/P2-01 — done for the portal (Traefik's proxy header) and Superset (own network);
+  NetBox still believes `Remote-User` from any container on `hydra_edge`.
 
-Verdict: ready for a **pilot** with the known limits written down. Ready for **production** once the remaining
-P1 problems are fixed and the live tests in §7 (BLOCKED) have been run on a test installation.
+Verdict: ready for a **pilot** with the known limits written down. Ready for **production** once the NetBox part
+of P1-04 is fixed and the live tests in §7 (BLOCKED) have been run on a test installation.
 
 ## 2. Architecture
 
@@ -70,6 +71,7 @@ Details are in 03_SECURITY.md.
 | P4-07 / P4-08 | P1 / P2 | `hydra paste` and `hydra update` ran unsigned code from git as root | **fixed**: `hydra signing trust` pins a key in `/etc/hydra/allowed_signers`; update = fetch → verify → move; paste verifies and always shows the commands | `test_security.SignedUpdates` (real signed, foreign-key and unsigned commits) |
 | P1-04 / P2-01 | P1 | Portal and Superset believed `Remote-*` from any container | **fixed** for the portal (Traefik's `X-Hydra-Proxy`, secret `proxy_key`) and Superset (network `hydra_web`); NetBox open | `test_security.OnlyThroughTraefik` (fails before, passes after), `test_security.TraefikProxyKey` |
 | P1-08 | P1 | Traefik had the CA private key; the CA could sign any name | **fixed**: Traefik mounts only its certificate and key; new CAs have name constraints for `HYDRA_DOMAIN` | `test_security.CaKeyStaysOut` (mount test fails before the fix) |
+| P4-13 | P1 | Backups and standby copies held every secret and the CA key in plain form | **fixed**: encrypted to a recovery key (`hydra backup key new`); checked before encryption; `--key` for verify/restore/promote | `test_standby.EncryptedBackups` (fails before the fix) |
 | P4-11 | P2 | Backup rotation before verification | **fixed** (`backup.sh` verifies first) | `test_static.BackupVerify.test_rotation_only_after_a_good_backup` (fails before, passes after) |
 | P2-02 | P2 | Traefik headers middleware overwrites the portal's CSP | open — confirm live (`curl -skI https://portal.<domain>/`) | — |
 | P4-12 | P2 | Partial backups/restores reported as success | open | — |
@@ -82,7 +84,6 @@ The other 20 P2 (P4-11 among them, now fixed) and 28 P3 findings are listed with
 | ID | Why it waits |
 |---|---|
 | P1-04 / P2-01 (NetBox part) | HolmesGPT reaches NetBox on `hydra_edge`; it needs to go through Traefik (TLS trust of the internal CA in the HolmesGPT container) or NetBox needs a proxy check — a live test is needed |
-| P4-13 | needs a recovery key pair (`age`) and a decision where the private key is kept |
 | P2/P3 hardening | Holmes non-root/read-only, Vector 8687 auth, 2FA default, digest pinning, split-brain fencing, email digest in storms: planned in 03_SECURITY.md |
 
 ## 6. Performance
@@ -156,8 +157,8 @@ Still open: a deprecation note for the legacy `keep-api` webhook route (A-06), a
 
 ## 10. Recommended next steps
 
-1. Turn on signed updates on the server: `sudo hydra signing trust`. Then approve the remaining P1 problems (§5):
-   P1-04/P2-01, P1-08, P4-13.
+1. On the server: `sudo hydra update`, `sudo hydra signing trust`, `sudo hydra backup key new` (and move the
+   private key off the server). Then the NetBox part of P1-04/P2-01.
 2. Run the BLOCKED tests of §7 on a test installation: restart drills, Zabbix scenarios, restore on a second
    machine (measure RPO/RTO), and the 10 → 1000-host load test.
 3. Live checks: `curl -skI` for the CSP, the container reachability matrix, the real token rights.
