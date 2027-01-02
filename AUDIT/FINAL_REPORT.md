@@ -74,8 +74,10 @@ Details are in 03_SECURITY.md.
 | P1-08 | P1 | Traefik had the CA private key; the CA could sign any name | **fixed**: Traefik mounts only its certificate and key; new CAs have name constraints for `HYDRA_DOMAIN` | `test_security.CaKeyStaysOut` (mount test fails before the fix) |
 | P4-13 | P1 | Backups and standby copies held every secret and the CA key in plain form | **fixed**: encrypted to a recovery key (`hydra backup key new`); checked before encryption; `--key` for verify/restore/promote | `test_standby.EncryptedBackups` (fails before the fix) |
 | P4-11 | P2 | Backup rotation before verification | **fixed** (`backup.sh` verifies first) | `test_static.BackupVerify.test_rotation_only_after_a_good_backup` (fails before, passes after) |
-| P2-02 | P2 | Traefik headers middleware overwrites the portal's CSP | open — confirm live (`curl -skI https://portal.<domain>/`) | — |
-| P4-12 | P2 | Partial backups/restores reported as success | open | — |
+| P2-02 | P2 | Traefik headers middleware overwrites the portal's CSP | **fixed** (the portal route has no Traefik CSP); confirm live with `curl -skI https://portal.<domain>/` | `test_security.TraefikProxyKey.test_traefik_keeps_the_portal_csp` |
+| P4-12 | P2 | Partial backups/restores reported as success | **fixed**: PARTIAL state; restore via a copy + EXCHANGE; PostgreSQL errors counted | `test_static.BackupVerify` (2 new, fail before) |
+| P3-14 | P2 | Raw Zabbix text in the prompt (prompt injection) | **fixed**: ALERT DATA block, data rule, cleaned and limited fields | `test_portal_units.PromptDataFraming`, `test_intake` (fail before) |
+| P3-15 | P2 | AI text to chat webhooks could carry data out (images, links) | **fixed**: `chat_safe`, previews off | `test_portal_units.NotifyRules` |
 | A-09 | P3 | Stale Keep fake in the golden test | **fixed** | golden re-run PASS |
 
 The other 20 P2 (P4-11 among them, now fixed) and 28 P3 findings are listed with locations and fixes in 03_SECURITY.md.

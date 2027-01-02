@@ -32,7 +32,7 @@ http:
     portal:
       rule: "Host(`portal.{{ $domain }}`)"
       entryPoints: [websecure]
-      middlewares: [strip-identity-headers, authelia, hydra-proxy-key, security-headers]
+      middlewares: [strip-identity-headers, authelia, hydra-proxy-key, security-headers-portal]
       service: portal
       tls: {}
 
@@ -127,6 +127,21 @@ http:
         referrerPolicy: "same-origin"
         customFrameOptionsValue: "SAMEORIGIN"
         contentSecurityPolicy: "frame-ancestors 'self' https://portal.{{ $domain }}"
+        permissionsPolicy: "camera=(), microphone=(), geolocation=(), payment=(), usb=()"
+        customResponseHeaders:
+          Server: ""
+          X-Powered-By: ""
+
+    # The same, WITHOUT a Content-Security-Policy: Traefik would replace the portal's own strict CSP (own
+    # files only, no inline script, frame-ancestors 'self') with the one-line policy above (audit P2-02)
+    security-headers-portal:
+      headers:
+        stsSeconds: 31536000
+        stsIncludeSubdomains: true
+        forceSTSHeader: true
+        contentTypeNosniff: true
+        referrerPolicy: "same-origin"
+        customFrameOptionsValue: "SAMEORIGIN"
         permissionsPolicy: "camera=(), microphone=(), geolocation=(), payment=(), usb=()"
         customResponseHeaders:
           Server: ""

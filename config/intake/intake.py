@@ -35,7 +35,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any
 
 sys.path.insert(0, os.environ.get("HYDRA_PORTAL_CODE", "/portal"))
-from alert_notify import message, recipients, send_retrying  # noqa: E402  (the portal's code)
+from alert_notify import message, prompt_fields, recipients, send_retrying  # noqa: E402  (the portal's code)
 from core import ENV, read_secret  # noqa: E402
 from zabbix_events import _LEVELS, alert_row, write_alert_rows  # noqa: E402
 
@@ -134,7 +134,7 @@ class _Safe(dict):
 def ask_body(info: dict[str, str]) -> dict[str, str]:
     """The portal's /internal/ask body (the alert facts, hydra_r_* for the report, the question)."""
     with open(QUESTION, encoding="utf-8") as fh:
-        question = fh.read().format_map(_Safe(info))
+        question = fh.read().format_map(_Safe(prompt_fields(info)))   # fields cleaned: audit P3-14
     body = {"hydra_dedup": info["host"], "hydra_event": info["event"], "hydra_host": info["host"],
             "hydra_ip": info["ip"], "hydra_alert": info["name"], "hydra_env": info["environment"],
             "hydra_async": "yes", "ask": question}

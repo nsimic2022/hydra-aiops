@@ -9,6 +9,7 @@ import fnmatch
 import io
 import json
 import os
+import re
 import shlex
 import threading
 import time
@@ -207,6 +208,25 @@ def deliveries(limit: int = 300) -> list[dict[str, Any]]:
     return rows
 
 
+_MD_IMAGE = re.compile(r"!\[([^\]]*)\]\(([^)\s]*)[^)]*\)")
+_MD_LINK = re.compile(r"\[([^\]]*)\]\(([^)\s]*)[^)]*\)")
+_URL = re.compile(r"(?i)\b(?:https?|ftp)://[^\s<>()\[\]\"']+")
+
+
+def chat_safe(text: str) -> str:
+    """AI text for a chat or ticket tool (audit P3-15): a chat client loads images and link previews by itself, so
+    an injected markdown image or link could carry data out in its address. Images are dropped, markdown links keep
+    their words only, and a bare address stays only when it points to Hydra's own domain."""
+    domain = ENV("HYDRA_DOMAIN", "").lower().strip(".")
+
+    def own(url: str) -> bool:
+        host = (urllib.parse.urlsplit(url).hostname or "").lower()
+        return bool(domain) and (host == domain or host.endswith("." + domain))
+    out = _MD_IMAGE.sub(lambda m: f"[image removed: {m.group(1)}]" if m.group(1) else "[image removed]", str(text or ""))
+    out = _MD_LINK.sub(lambda m: m.group(1) if not own(m.group(2)) else m.group(0), out)
+    return _URL.sub(lambda m: m.group(0) if own(m.group(0)) else "[link removed]", out)
+
+
 def post_webhook(name: str, info: dict[str, str], subject: str, text: str, analysis: str) -> tuple[bool, str]:
     """POST one alert to a webhook: format text = {"text": …} (Mattermost, Slack, Rocket.Chat, Teams incoming
     webhooks), json = every alert field and the analysis. (ok, short answer); never raises."""
@@ -215,10 +235,11 @@ def post_webhook(name: str, info: dict[str, str], subject: str, text: str, analy
         return False, f"no webhook '{name}' (hydra notify webhook add {name})"
     portal = f"https://portal.{ENV('HYDRA_DOMAIN', '')}"
     if hook["format"] == "json":
-        body = {"source": "hydra-aiops", "subject": subject, "portal": portal, "analysis": analysis[:20000],
+        body = {"source": "hydra-aiops", "subject": chat_safe(subject), "portal": portal, "analysis": chat_safe(analysis[:20000]),
                 **{k: info.get(k, "") for k in ("name", "host", "ip", "severity", "time", "event", "trigger", "environment")}}
     else:
-        body = {"text": f"{subject}\n\n{text[:3500]}"}
+        # no link or media previews either (Slack and Mattermost honour these; others ignore them)
+        body = {"text": chat_safe(f"{subject}\n\n{text[:3500]}"), "unfurl_links": False, "unfurl_media": False}
     req = urllib.request.Request(hook["url"], data=json.dumps(body).encode("utf-8"), method="POST",
                                  headers={"Content-Type": "application/json", "User-Agent": "hydra-aiops"})
     try:

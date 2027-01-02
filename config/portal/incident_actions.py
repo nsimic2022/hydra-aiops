@@ -16,6 +16,7 @@ from typing import Any
 from host_history import add_footer as history_footer, facts as history_facts, section as history_section, stages as history_stages
 from light_mode import light_on, light_question, mark as light_mark
 
+from alert_notify import prompt_fields
 from ai_queue import (
     HOLMES_MAX_PARALLEL,
     priority,
@@ -85,7 +86,7 @@ def alert_prompt(d: dict[str, Any]) -> str:
     values = {"name": d.get("name", ""), "host": d.get("host", ""), "ip": d.get("ip", ""),
               "severity": d.get("severity", ""), "time": d.get("first", ""), "event": d.get("id", ""),
               "trigger": d.get("trigger", ""), "environment": d.get("env", ""), "description": "", "message": ""}
-    return body.format_map(_Blank(values))
+    return body.format_map(_Blank(prompt_fields(values)))      # the same cleaning as hydra-intake (audit P3-14)
 
 
 def incident_details(event: str) -> dict[str, Any] | None:

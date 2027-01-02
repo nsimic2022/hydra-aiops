@@ -505,6 +505,26 @@ class OnlyThroughTraefik(RunningPortal):
 class TraefikProxyKey(unittest.TestCase):
     """The pieces of P1-04 outside the portal: Traefik adds the header on every portal route."""
 
+    def test_traefik_keeps_the_portal_csp(self):
+        """Audit P2-02: Traefik's headers middleware SETS Content-Security-Policy, so the portal's strict policy
+        was replaced by "frame-ancestors …" alone. The portal route uses a middleware without a CSP."""
+        import yaml
+        text = (ROOT / "config/traefik/dynamic.yml").read_text(encoding="utf-8")
+        lines = [ln for ln in text.splitlines() if not ln.strip().startswith("{{")]
+        cfg = yaml.safe_load(re.sub(r"\{\{[^}]*\}\}", "x", "\n".join(lines)))
+        mw = cfg["http"]["middlewares"]
+        portal = mw["security-headers-portal"]["headers"]
+        self.assertNotIn("contentSecurityPolicy", portal)
+        others = dict(mw["security-headers"]["headers"])
+        others.pop("contentSecurityPolicy")
+        self.assertEqual(portal, others, "everything else the same")
+        for name, r in cfg["http"]["routers"].items():
+            if r.get("service") == "portal":
+                self.assertIn("security-headers-portal", r["middlewares"], name)
+                self.assertNotIn("security-headers", r["middlewares"], name)
+        csp = (ROOT / "config/portal/http_app.py").read_text(encoding="utf-8")
+        self.assertIn("frame-ancestors 'self'", csp, "the portal's own CSP keeps the anti-framing rule")
+
     def test_superset_and_netbox_are_reachable_only_from_traefik_and_the_portal(self):
         import yaml
         d = yaml.safe_load((ROOT / "docker-compose.yml").read_text(encoding="utf-8"))

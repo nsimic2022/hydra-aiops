@@ -205,7 +205,12 @@ do_promote() {
     die "The copy is encrypted (recovery key on the primary): hydra standby promote --key <private key file>"
   fi
   local args=(restore "${copy}" --yes); [[ -n "${key}" ]] && args+=(--key "${key}")
-  "${HYDRA_DIR}/backup.sh" "${args[@]}" || die "The restore failed — the copy is still here: ${copy}"
+  local rc=0; "${HYDRA_DIR}/backup.sh" "${args[@]}" || rc=$?
+  case "${rc}" in
+    0) ;;
+    3) warn "The restore finished WITH ERRORS (see above) — Hydra runs here, check it: hydra diag quick" ;;
+    *) die "The restore failed — the copy is still here: ${copy}" ;;
+  esac
   rm -f "${CRON_FILE}"
   # The restored .env is the primary's: this server now runs alone, with no standby yet.
   env_set HYDRA_ROLE single; env_set STANDBY_PEER ""

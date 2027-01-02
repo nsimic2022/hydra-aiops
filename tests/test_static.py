@@ -579,6 +579,31 @@ AI_MIN_SEVERITY=warning
 class BackupVerify(unittest.TestCase):
     """hydra backup verify: a good backup passes; a damaged or incomplete one is reported (read-only)."""
 
+    def test_a_partial_backup_is_not_usable(self):
+        """Audit P4-12: a ClickHouse table that failed was only "skipped" and the backup was called OK."""
+        with tempfile.TemporaryDirectory() as t:
+            self.make(t, manifest_extra="failed=\nch_tables=ai_reports alert_events\n", ch=("ai_reports", "alert_events"))
+            self.assertEqual(self.run_verify(t).returncode, 0, "every table there: usable")
+        with tempfile.TemporaryDirectory() as t:
+            self.make(t, manifest_extra="failed=\nch_tables=ai_reports alert_events\n", ch=("ai_reports",))
+            out = self.run_verify(t)
+            self.assertNotEqual(out.returncode, 0)
+            self.assertIn("ClickHouse table alert_events is missing", out.stdout)
+        with tempfile.TemporaryDirectory() as t:
+            self.make(t, manifest_extra="failed=ClickHouse table alert_events\nch_tables=\n")
+            out = self.run_verify(t)
+            self.assertNotEqual(out.returncode, 0)
+            self.assertIn("PARTIAL", out.stdout)
+
+    def test_restore_reports_errors_and_keeps_tables(self):
+        body = (ROOT / "backup.sh").read_text(encoding="utf-8")
+        restore = body[body.index("do_restore() {"):body.index("\n}\n", body.index("do_restore() {"))]
+        self.assertNotIn("TRUNCATE", restore, "a failed load must not leave the table empty")
+        self.assertIn("EXCHANGE TABLES hydra.${t}__restore AND hydra.${t}", restore)
+        self.assertIn("grep -vc 'already exists'", restore, "PostgreSQL errors are counted")
+        self.assertIn("return 3", restore, "a restore with errors does not end with OK")
+        self.assertIn('write_status partial', body)
+
     def test_rotation_only_after_a_good_backup(self):
         """Audit P4-11: old backups were rotated out before the new one was checked, so failing nightly
         backups could push out every good one."""
@@ -587,7 +612,7 @@ class BackupVerify(unittest.TestCase):
         self.assertLess(do_backup.index('do_verify "${plain}"'), do_backup.index("xargs -r rm -f"),
                         "verify the new backup first, rotate afterwards")
 
-    def make(self, t, pg=True, damage=False):
+    def make(self, t, pg=True, damage=False, manifest_extra="", ch=None):
         import tarfile, gzip
         w = f"{t}/w"
         os.makedirs(f"{w}/in/secrets")
@@ -599,12 +624,18 @@ class BackupVerify(unittest.TestCase):
         if pg:
             with gzip.open(f"{w}/postgres.sql.gz", "wt") as fh:
                 fh.write("--\n-- PostgreSQL database cluster dump\n--\n")
-        open(f"{w}/MANIFEST", "w").write("created=2026-12-31T00:00:00Z\nhydra_version=abc\nskipped=\n")
+        open(f"{w}/MANIFEST", "w").write("created=2026-12-31T00:00:00Z\nhydra_version=abc\nskipped=\n" + manifest_extra)
+        for name in ch or ():
+            os.makedirs(f"{w}/clickhouse", exist_ok=True)
+            with gzip.open(f"{w}/clickhouse/{name}.native.gz", "wb") as fh:
+                fh.write(b"native")
         out = f"{t}/b/hydra-backup-20261231-000000.tar.gz"
         os.makedirs(f"{t}/b", exist_ok=True)
         with tarfile.open(out, "w:gz") as tf:
             for n in ("files.tar.gz", "MANIFEST") + (("postgres.sql.gz",) if pg else ()):
                 tf.add(f"{w}/{n}", n)
+            if ch:
+                tf.add(f"{w}/clickhouse", "clickhouse")
         if damage:
             with open(out, "r+b") as fh:
                 fh.seek(40)

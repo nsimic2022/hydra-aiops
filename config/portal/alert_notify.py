@@ -163,6 +163,24 @@ def header_text(value: str) -> str:
     return " ".join(_HEADER_BAD.sub(" ", str(value or "")).split())
 
 
+# Alert fields go into the AI question (audit P3-14): one line each, no control characters, no way to close the
+# ALERT DATA block early, and a length limit per field (a huge Zabbix message must not push the rules out).
+PROMPT_LIMITS = {"name": 255, "host": 255, "ip": 64, "severity": 32, "time": 40, "event": 32, "trigger": 32,
+                 "environment": 64, "description": 1000, "message": 2000}
+
+
+def prompt_text(value: Any, limit: int = 255) -> str:
+    """One alert field as safe data for the AI question."""
+    text = " ".join(_HEADER_BAD.sub(" ", str(value or "")).split())
+    text = text.replace("<<<", "‹‹‹").replace(">>>", "›››")
+    return text if len(text) <= limit else text[:limit - 1] + "…"
+
+
+def prompt_fields(values: dict[str, Any]) -> dict[str, str]:
+    """Every field the alert question uses, cleaned by prompt_text with its own limit."""
+    return {k: prompt_text(values.get(k, ""), lim) for k, lim in PROMPT_LIMITS.items()}
+
+
 def send_email(to: list[str], subject: str, text: str) -> None:
     """One email with Hydra's SMTP settings; nothing when SMTP is not set up."""
     host = ENV("SMTP_HOST", "")

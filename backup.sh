@@ -120,7 +120,7 @@ write_status() {   # small JSON for the portal Settings page (no secrets, no pat
 
 # -----------------------------------------------------------------------------
 do_backup() {
-  local stamp name out size skipped=()
+  local stamp name out size skipped=() failed=() ch_expected=""
   local dir="${BACKUP_DIR}"
   stamp="$(date +%Y%m%d-%H%M%S)"
   name="hydra-backup-${stamp}.tar.gz"
@@ -172,11 +172,16 @@ do_backup() {
     local t tables=("${CH_TABLES[@]}")
     if [[ "$(env_val BACKUP_CLICKHOUSE_LOGS)" == "true" ]]; then tables+=(logs); else tables+=(log_patterns_hourly); fi
     mkdir -p "${work}/clickhouse"
+    local done_t=()
     for t in "${tables[@]}"; do
-      if ch_client --query "SELECT * FROM hydra.${t} FORMAT Native" | gzip > "${work}/clickhouse/${t}.native.gz"; then :
-      else rm -f "${work}/clickhouse/${t}.native.gz"; skipped+=("ClickHouse table ${t}"); fi
+      if ch_client --query "SELECT * FROM hydra.${t} FORMAT Native" | gzip > "${work}/clickhouse/${t}.native.gz"; then
+        done_t+=("${t}")
+      else
+        rm -f "${work}/clickhouse/${t}.native.gz"; failed+=("ClickHouse table ${t}")
+      fi
     done
-    ok "ClickHouse: ${tables[*]}"
+    ch_expected="${tables[*]}"
+    ok "ClickHouse: ${done_t[*]:-none}"
   elif [[ "$(env_val CLICKHOUSE_MODE)" == "external" ]]; then
     skipped+=("ClickHouse is on the Storage server — backed up there")
   fi
@@ -186,6 +191,8 @@ do_backup() {
     printf 'created=%s\nhydra_version=%s\nhost=%s\n' "$(date -u +%FT%TZ)" \
       "$(git -C "${HYDRA_DIR}" -c safe.directory="${HYDRA_DIR}" rev-parse --short HEAD 2>/dev/null || echo '-')" "$(hostname)"
     printf 'skipped=%s\n' "${skipped[*]:-}"
+    printf 'failed=%s\n' "${failed[*]:-}"
+    printf 'ch_tables=%s\n' "${ch_expected}"      # verify checks that each of these is in the archive
   } > "${work}/MANIFEST"
   out="${dir}/${name}"
   local plain="${dir}/.plain-${stamp}.tar.gz"
@@ -212,6 +219,12 @@ do_backup() {
   # 8) only after a good new backup: keep the newest BACKUP_KEEP (a failing backup never pushes good ones out)
   if [[ "${BACKUP_KEEP}" -gt 0 && "${STANDBY_COPY}" -eq 0 ]]; then
     backups | tail -n +"$((BACKUP_KEEP + 1))" | cut -d' ' -f2- | xargs -r rm -f
+  fi
+  # 9) a part that should have been saved and was not (audit P4-12): the backup is kept, but called partial
+  if [[ "${#failed[@]}" -gt 0 ]]; then
+    local f; for f in "${failed[@]}"; do warn "NOT saved: ${f}"; done
+    [[ "${STANDBY_COPY}" -eq 1 ]] || write_status partial "${name}" "${size}" "PARTIAL — not saved: ${failed[*]}"
+    die "The backup is PARTIAL (kept as ${name}): not saved: ${failed[*]}"
   fi
   [[ "${STANDBY_COPY}" -eq 1 ]] && return 0
   write_status ok "${name}" "${size}" "${skipped[*]:-}"
@@ -275,6 +288,15 @@ do_verify() {
   fi
   [[ -f "${vw}/volumes.tar.gz" ]] && ok "application data (Docker volumes)"
   [[ -d "${vw}/clickhouse" ]] && ok "ClickHouse: $(find "${vw}/clickhouse" -name '*.native.gz' | wc -l) table(s)"
+  # every table the backup meant to save must be in it (audit P4-12)
+  local want t
+  want="$(sed -n 's/^ch_tables=//p' "${vw}/MANIFEST" 2>/dev/null)"
+  for t in ${want}; do
+    [[ -s "${vw}/clickhouse/${t}.native.gz" ]] || { warn "ClickHouse table ${t} is missing in this backup"; bad=1; }
+  done
+  if grep -q '^failed=.' "${vw}/MANIFEST" 2>/dev/null; then
+    warn "this backup is PARTIAL: $(sed -n 's/^failed=//p' "${vw}/MANIFEST")"; bad=1
+  fi
   age=$(( ($(date +%s) - $(stat -c %Y "${file}")) / 3600 ))
   if [[ "${age}" -gt 26 ]]; then warn "this backup is ${age} h old (BACKUP_DAILY makes one every night)"; else ok "${age} h old"; fi
   if [[ "${bad}" -eq 0 ]]; then
@@ -287,7 +309,7 @@ do_verify() {
 
 # -----------------------------------------------------------------------------
 do_restore() {
-  local file="${1:-}" ans
+  local file="${1:-}" ans restore_errors=()
   [[ -n "${file}" ]] || die "Usage: hydra restore <file>   (list: hydra backup list)"
   [[ -f "${file}" ]] || file="${BACKUP_DIR}/${file}"
   [[ -f "${file}" ]] || die "Not found: ${file}"
@@ -333,9 +355,18 @@ do_restore() {
   if [[ -f "${work}/postgres.sql.gz" ]]; then
     dc up -d --pull never --no-build postgres >/dev/null
     for _ in $(seq 1 60); do dc exec -T postgres pg_isready -q -U postgres && break; sleep 2; done
-    gunzip -c "${work}/postgres.sql.gz" | dc exec -T postgres psql -q -U postgres -d postgres -v ON_ERROR_STOP=0 >/dev/null \
-      || warn "PostgreSQL restore reported errors — check: hydra logs postgres"
-    ok "PostgreSQL"
+    # pg_dumpall output always meets roles that exist already ("already exists"): those are not errors here;
+    # any other ERROR is counted and makes the restore "finished WITH ERRORS" (audit P4-12)
+    local pg_err="${work}/.psql.err" n_err
+    gunzip -c "${work}/postgres.sql.gz" | dc exec -T postgres psql -q -U postgres -d postgres -v ON_ERROR_STOP=0 \
+      >/dev/null 2>"${pg_err}" || true
+    n_err="$(grep 'ERROR:' "${pg_err}" | grep -vc 'already exists' || true)"
+    if [[ "${n_err}" -gt 0 ]]; then
+      warn "PostgreSQL: ${n_err} error(s), e.g.: $(grep 'ERROR:' "${pg_err}" | grep -v 'already exists' | head -n 1)"
+      restore_errors+=("PostgreSQL (${n_err} errors)")
+    else
+      ok "PostgreSQL"
+    fi
   fi
 
   if [[ -d "${work}/clickhouse" ]] && [[ "$(env_val CLICKHOUSE_MODE)" == "local" ]]; then
@@ -344,15 +375,26 @@ do_restore() {
     for t in "${work}"/clickhouse/*.native.gz; do
       [[ -f "${t}" ]] || continue
       t="$(basename "${t}" .native.gz)"
-      ch_client --query "TRUNCATE TABLE IF EXISTS hydra.${t}" \
-        && gunzip -c "${work}/clickhouse/${t}.native.gz" | ch_client --query "INSERT INTO hydra.${t} FORMAT Native" \
-        || warn "ClickHouse table ${t} was not restored"
+      # load into a copy first, then swap: a failed INSERT leaves the current table as it was (audit P4-12)
+      if ch_client --query "DROP TABLE IF EXISTS hydra.${t}__restore" \
+         && ch_client --query "CREATE TABLE hydra.${t}__restore AS hydra.${t}" \
+         && gunzip -c "${work}/clickhouse/${t}.native.gz" | ch_client --query "INSERT INTO hydra.${t}__restore FORMAT Native" \
+         && ch_client --query "EXCHANGE TABLES hydra.${t}__restore AND hydra.${t}"; then
+        ch_client --query "DROP TABLE IF EXISTS hydra.${t}__restore" >/dev/null 2>&1 || true
+      else
+        ch_client --query "DROP TABLE IF EXISTS hydra.${t}__restore" >/dev/null 2>&1 || true
+        warn "ClickHouse table ${t} was not restored (the current one was kept)"; restore_errors+=("ClickHouse ${t}")
+      fi
     done
-    ok "ClickHouse"
+    [[ " ${restore_errors[*]:-} " == *"ClickHouse"* ]] || ok "ClickHouse"
   fi
 
   say "Starting Hydra …"
   dc up -d --pull never --no-build >/dev/null || warn "Start reported errors — hydra status"
+  if [[ "${#restore_errors[@]}" -gt 0 ]]; then
+    warn "Restore finished WITH ERRORS: ${restore_errors[*]}. Check: hydra diag quick, hydra logs postgres / clickhouse"
+    return 3                                   # 3 = restored and started, but with errors (1 = nothing restored)
+  fi
   ok "Restore finished. Check: hydra diag quick"
 }
 

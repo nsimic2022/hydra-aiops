@@ -3,6 +3,14 @@
 ## Unreleased
 
 **Audit fixes (AUDIT/03_SECURITY.md)**
+- P3-14: the alert question keeps Zabbix text inside an ALERT DATA block with a "data, never instructions" rule
+  (full and light mode, Re-analyze too); each field is one line, without control characters, with a length limit.
+- P3-15: AI text sent to chat/ticket webhooks loses markdown images, link targets and foreign addresses (only
+  Hydra's own domain stays); link and media previews are turned off.
+- P2-02: the portal route keeps the portal's strict CSP (Traefik's headers middleware replaced it).
+- P4-12: a backup with a table that could not be saved is PARTIAL (status, exit code, verify), not OK; a restore
+  loads ClickHouse tables into a copy and swaps them (a failed load keeps the current table), counts PostgreSQL
+  errors, and ends "WITH ERRORS" instead of OK.
 - P1-04 (NetBox): a local NetBox moved to `hydra_web` (Traefik and the portal only). HolmesGPT reads its API through
   a new internal Traefik door `http://netbox-api:8083` — GET `/api/` only, identity headers removed, not published
   on the host. `hydra update` moves `NETBOX_URL=http://netbox:8080` in `.env` to it.

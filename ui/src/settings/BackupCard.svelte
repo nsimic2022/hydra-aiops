@@ -17,7 +17,7 @@
 <section class={["set-card", { off: !x.state }]}>
   <div class="set-head">
     <h2 class="set-title">Backups</h2>
-    <span class={["set-chip", { ok }]}>{!x.state ? "NO BACKUP YET" : ok ? "OK" : "LAST BACKUP FAILED"}</span>
+    <span class={["set-chip", { ok }]}>{!x.state ? "NO BACKUP YET" : ok ? "OK" : x.state === "partial" ? "LAST BACKUP PARTIAL" : "LAST BACKUP FAILED"}</span>
   </div>
   <div class="set-body">
     <dl class="set-dl">
